@@ -1,0 +1,6 @@
+{
+  "name": "Tactica — Offline Chess Puzzles",
+  "description": "An infinite, 100% offline procedural chess puzzle trainer with local alpha-beta verification and Elo difficulty grading.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

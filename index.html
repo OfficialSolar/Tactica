@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tactica — Offline Chess Puzzles</title>
+    <meta name="description" content="An infinite, 100% offline procedural chess puzzle trainer with local alpha-beta verification and Elo difficulty grading." />
+    <meta property="og:title" content="Tactica — Offline Chess Puzzles" />
+    <meta property="og:description" content="An infinite, 100% offline procedural chess puzzle trainer with local alpha-beta verification and Elo difficulty grading." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('tactica_theme');
+          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          if (saved === 'dark' || (!saved && prefersDark)) {
+            document.documentElement.classList.add('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-[#F6F7F5] dark:bg-[#0E1116] text-[#111827] dark:text-[#F0F3F7] antialiased selection:bg-emerald-600/20">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
