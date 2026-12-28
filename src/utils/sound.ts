@@ -69,6 +69,10 @@ const PRIORITY_KEYS: SoundKey[] = [
   'puzzleWrong',
 ];
 
+const PUZZLE_COMPLETE_GAIN = 0.45;
+const PUZZLE_COMPLETE_MAX_DURATION_SEC = 0.26;
+const PUZZLE_COMPLETE_FADE_SEC = 0.04;
+
 function clamp01(v: number): number {
   if (!Number.isFinite(v)) return 0;
   return Math.max(0, Math.min(1, v));
@@ -343,16 +347,28 @@ class SoundEngine {
     ctx: AudioContext,
     buffer: AudioBuffer,
     category: SoundCategory,
-    gainTrim: number
+    gainTrim: number,
+    maxDurationSec?: number
   ): boolean {
     if (!this.categoryGains || this.settings.muted) return false;
     try {
       const source = ctx.createBufferSource();
       source.buffer = buffer;
+      const shouldTrimDuration =
+        typeof maxDurationSec === 'number' &&
+        maxDurationSec > 0.05 &&
+        buffer.duration > maxDurationSec;
       let trimNode: GainNode | null = null;
-      if (Math.abs(gainTrim - 1) > 0.005) {
+      if (Math.abs(gainTrim - 1) > 0.005 || shouldTrimDuration) {
         trimNode = ctx.createGain();
-        trimNode.gain.value = clamp01(gainTrim);
+        const baseGain = clamp01(gainTrim);
+        trimNode.gain.value = baseGain;
+        if (shouldTrimDuration) {
+          const now = ctx.currentTime;
+          const fadeStart = Math.max(now, now + maxDurationSec - PUZZLE_COMPLETE_FADE_SEC);
+          trimNode.gain.setValueAtTime(baseGain, fadeStart);
+          trimNode.gain.linearRampToValueAtTime(0.0001, now + maxDurationSec);
+        }
         source.connect(trimNode);
         trimNode.connect(this.categoryGains[category]);
       } else {
@@ -373,6 +389,9 @@ class SoundEngine {
         }
       };
       source.start(0);
+      if (shouldTrimDuration) {
+        source.stop(ctx.currentTime + maxDurationSec + 0.01);
+      }
       return true;
     } catch {
       return false;
@@ -383,13 +402,14 @@ class SoundEngine {
     key: SoundKey,
     buffer: AudioBuffer,
     category: SoundCategory,
-    gainTrim = 1
+    gainTrim = 1,
+    maxDurationSec?: number
   ): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.categoryGains || this.settings.muted) return;
 
     if (ctx.state === 'running') {
-      if (!this.startBufferNode(ctx, buffer, category, gainTrim)) {
+      if (!this.startBufferNode(ctx, buffer, category, gainTrim, maxDurationSec)) {
         this.playHtmlAudioFallback(key, category, gainTrim);
       }
       return;
@@ -401,7 +421,7 @@ class SoundEngine {
       .then(() => {
         if (ctx.state === 'running') {
           this.applyGains();
-          if (!this.startBufferNode(ctx, buffer, category, gainTrim)) {
+          if (!this.startBufferNode(ctx, buffer, category, gainTrim, maxDurationSec)) {
             this.playHtmlAudioFallback(key, category, gainTrim);
           }
         } else {
@@ -413,7 +433,12 @@ class SoundEngine {
       });
   }
 
-  private play(key: SoundKey, category: SoundCategory, gainTrim = 1): void {
+  private play(
+    key: SoundKey,
+    category: SoundCategory,
+    gainTrim = 1,
+    maxDurationSec?: number
+  ): void {
     if (typeof window === 'undefined' || this.settings.muted) return;
     if (this.settings.master <= 0.005 || this.settings[category] <= 0.005) return;
 
@@ -433,13 +458,13 @@ class SoundEngine {
 
     const cached = this.bufferCache.get(key);
     if (cached) {
-      this.playBuffer(key, cached, category, gainTrim);
+      this.playBuffer(key, cached, category, gainTrim, maxDurationSec);
       return;
     }
 
     void this.loadBuffer(key).then((decoded) => {
       if (decoded) {
-        this.playBuffer(key, decoded, category, gainTrim);
+        this.playBuffer(key, decoded, category, gainTrim, maxDurationSec);
       } else {
         this.playHtmlAudioFallback(key, category, gainTrim);
       }
@@ -495,7 +520,12 @@ class SoundEngine {
   playSuccess(): void {
     triggerHaptic('success');
     this.solveToggle = !this.solveToggle;
-    this.play(this.solveToggle ? 'puzzleCorrect' : 'puzzleCorrect2', 'puzzles');
+    this.play(
+      this.solveToggle ? 'puzzleCorrect' : 'puzzleCorrect2',
+      'puzzles',
+      PUZZLE_COMPLETE_GAIN,
+      PUZZLE_COMPLETE_MAX_DURATION_SEC
+    );
   }
 
   playWrong(): void {
@@ -590,7 +620,8 @@ class SoundEngine {
     this.hasUserGesture = true;
     this.unlockContextNow();
     if (category === 'moves') this.play('moveSelf', 'moves');
-    else if (category === 'puzzles') this.play('puzzleCorrect', 'puzzles');
+    else if (category === 'puzzles')
+      this.play('puzzleCorrect', 'puzzles', PUZZLE_COMPLETE_GAIN, PUZZLE_COMPLETE_MAX_DURATION_SEC);
     else this.play('achievement', 'events');
   }
 }

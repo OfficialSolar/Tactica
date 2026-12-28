@@ -225,7 +225,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+        <div className="flex-1 overflow-y-auto modern-scrollbar px-6 py-5 space-y-6">
           {/* 1. Appearance (Light / Dark) */}
           <section className="space-y-2.5">
             <h3 className="text-xs font-medium text-[#525866] dark:text-[#8B949E]">

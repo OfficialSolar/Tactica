@@ -412,9 +412,6 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back to Puzzle</span>
-            <kbd className="hidden sm:inline-block px-1 text-[9px] font-mono rounded bg-rose-500/15">
-              Space
-            </kbd>
           </button>
         </div>
       ) : (
@@ -620,11 +617,6 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
                 ? 'Next Missed Puzzle'
                 : 'Next Puzzle'}
             </span>
-            {spaceMeansNext && (
-              <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono font-medium rounded bg-white/18 text-white">
-                Space
-              </kbd>
-            )}
             <ArrowRight className="w-4 h-4" />
           </button>
         )}
@@ -637,7 +629,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
               onHint();
             }}
             disabled={!canHint || isBusy}
-            title="Show hint (H)"
+            title="Show hint"
             className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-medium border border-[#E4E7EC] dark:border-[#30363D] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50"
           >
             <Lightbulb className="w-3.5 h-3.5 shrink-0" />
@@ -651,7 +643,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
               onRetry();
             }}
             disabled={!canRetry || isBusy}
-            title={spaceMeansRetry ? 'Retry puzzle (Space or R)' : 'Retry puzzle (R)'}
+            title="Retry puzzle"
             className={`inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50 ${
               spaceMeansRetry
                 ? 'border-rose-500/40 bg-rose-500/10 text-rose-800 hover:bg-rose-500/15 dark:border-rose-400/40 dark:bg-rose-400/12 dark:text-rose-200 dark:hover:bg-rose-400/20'
@@ -660,11 +652,6 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
           >
             <RotateCcw className="w-3.5 h-3.5 shrink-0" />
             <span>Retry</span>
-            {spaceMeansRetry && (
-              <kbd className="hidden sm:inline-block px-1 py-0.2 text-[9px] font-mono rounded bg-rose-600/15 dark:bg-rose-300/20">
-                Space
-              </kbd>
-            )}
           </button>
 
           <button
@@ -706,24 +693,6 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
               {accuracy !== null ? `${accuracy}%` : '—'}
             </div>
           </div>
-        </div>
-
-        {/* Keyboard shortcuts hint (desktop only) */}
-        <div className="hidden lg:flex items-center flex-wrap gap-x-2 gap-y-1 text-[11px] text-[#8B949E] dark:text-[#6E7681] pt-0.5">
-          <span className="font-mono">Space</span>
-          <span>Retry / Next</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono">←/→</span>
-          <span>Step</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono">H</span>
-          <span>Hint</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono">R</span>
-          <span>Retry</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono">N</span>
-          <span>Next</span>
         </div>
       </div>
     </aside>

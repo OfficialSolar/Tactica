@@ -32,7 +32,10 @@ const STARTUP_CHECK_DELAY_MS = 4000;
 
 export function isTauriDesktop(): boolean {
   if (typeof window === 'undefined') return false;
-  return '__TAURI_INTERNALS__' in window;
+  return (
+    Boolean((globalThis as { isTauri?: unknown }).isTauri) ||
+    '__TAURI_INTERNALS__' in window
+  );
 }
 
 function isWindowsPlatform(): boolean {

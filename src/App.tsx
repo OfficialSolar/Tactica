@@ -427,6 +427,7 @@ export default function App() {
   const activeRequestIdRef = useRef<string>('');
   const activeRefuteIdRef = useRef<string>('');
   const timersRef = useRef<number[]>([]);
+  const successSoundTimersRef = useRef<number[]>([]);
   const feedbackTimerRef = useRef<number | null>(null);
   const shakeTimerRef = useRef<number | null>(null);
   const rushEndTimeMsRef = useRef<number>(0);
@@ -475,11 +476,24 @@ export default function App() {
     return id;
   }, []);
 
+  // Puzzle Complete chime runs independently of clearAllTimers() so fast switching never cuts it off
+  const scheduleSuccessSound = useCallback((ms = 100) => {
+    const id = window.setTimeout(() => {
+      successSoundTimersRef.current = successSoundTimersRef.current.filter((t) => t !== id);
+      soundEngine.playSuccess();
+    }, ms);
+    successSoundTimersRef.current.push(id);
+  }, []);
+
   const hasMountedThemeRef = useRef<boolean>(false);
   const themeTransitionTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
+      for (const id of successSoundTimersRef.current) {
+        window.clearTimeout(id);
+      }
+      successSoundTimersRef.current = [];
       if (themeTransitionTimerRef.current !== null) {
         window.clearTimeout(themeTransitionTimerRef.current);
       }
@@ -1029,21 +1043,19 @@ export default function App() {
             setPhase('solved');
             setStatusMessage('Solved!');
 
+            scheduleSuccessSound(100);
             scheduleTimer(() => {
-              soundEngine.playSuccess();
-              scheduleTimer(() => {
-                if (
-                  (appModeRef.current === 'rush' || appModeRef.current === 'survival') &&
-                  challengePhaseRef.current === 'active'
-                ) {
-                  requestPuzzle(challengeDifficultyForScore(nextScore));
-                }
-              }, 260);
-            }, 400);
+              if (
+                (appModeRef.current === 'rush' || appModeRef.current === 'survival') &&
+                challengePhaseRef.current === 'active'
+              ) {
+                requestPuzzle(challengeDifficultyForScore(nextScore));
+              }
+            }, 300);
             return;
           }
 
-          // Practice Mode: update Personal Elo & motif accuracy, then play solve chime after 400ms
+          // Practice Mode: update Personal Elo & motif accuracy, then play solve chime quickly
           setPhase('solved');
           setStatusMessage(
             chess.isCheckmate()
@@ -1053,9 +1065,7 @@ export default function App() {
                 : 'Brilliant! Puzzle solved.'
           );
 
-          scheduleTimer(() => {
-            soundEngine.playSuccess();
-          }, 400);
+          scheduleSuccessSound(100);
 
           if (!outcomeRecordedRef.current) {
             outcomeRecordedRef.current = true;
@@ -1222,6 +1232,7 @@ export default function App() {
       challengeStrikes,
       clearFeedbackTimers,
       scheduleTimer,
+      scheduleSuccessSound,
       requestPuzzle,
       finishChallengeRun,
       clearMissOnCleanSolve,
@@ -1400,9 +1411,7 @@ export default function App() {
           else soundEngine.playMove();
 
           if (idx === total - 1) {
-            scheduleTimer(() => {
-              soundEngine.playSuccess();
-            }, 400);
+            scheduleSuccessSound(100);
           }
         }
       } catch {
@@ -1413,7 +1422,7 @@ export default function App() {
     };
 
     scheduleTimer(() => stepMove(0), 240);
-  }, [appMode, puzzle, phase, clearAllTimers, scheduleTimer, recordMiss]);
+  }, [appMode, puzzle, phase, clearAllTimers, scheduleTimer, scheduleSuccessSound, recordMiss]);
 
   // Next Puzzle handler (Practice)
   const handleNextPuzzle = useCallback(() => {

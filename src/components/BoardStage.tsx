@@ -100,7 +100,7 @@ export const BoardStage: React.FC<BoardStageProps> = ({
       >
         <div className="w-[20px] sm:w-[24px] md:w-[26px] shrink-0 self-stretch flex items-stretch">
           {evalBar ?? (
-            <div className="w-full h-full rounded-[3px] ring-1 ring-black/10 dark:ring-white/10 bg-[#403D39]/25 dark:bg-[#2A2D32]/40" />
+            <div className="w-full h-full rounded-md border border-black/10 dark:border-white/10 bg-[#403D39]/25 dark:bg-[#2A2D32]/40" />
           )}
         </div>
       </div>

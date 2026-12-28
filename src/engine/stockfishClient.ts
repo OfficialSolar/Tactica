@@ -154,6 +154,8 @@ export class StockfishClient {
   private waitingJob: WaitingJob | null = null;
   private barrierSeq = 0;
   private pendingReadyAcks = 0;
+  private awaitingBestMove = false;
+  private stopSentForCurrentSearch = false;
   private pendingLiveRequest: { fen: string; depth: number; multiPv: number } | null = null;
 
   // Trailing throttle for live MultiPV UI updates
@@ -247,13 +249,29 @@ export class StockfishClient {
     return hadJob;
   }
 
+  private tryStartWaitingJob(): void {
+    if (this.disposed || this.awaitingInitReady) return;
+    if (this.awaitingBestMove || this.pendingReadyAcks > 0) return;
+    if (!this.waitingJob) return;
+
+    const job = this.waitingJob;
+    this.waitingJob = null;
+    if (job.seq === this.barrierSeq) {
+      this.stopSentForCurrentSearch = false;
+      job.start();
+    }
+  }
+
   private scheduleJob(start: () => void, cancel: () => void): void {
     this.cancelInFlightJobs();
 
     const seq = ++this.barrierSeq;
     this.waitingJob = { seq, start, cancel };
+    if (this.awaitingBestMove && !this.stopSentForCurrentSearch) {
+      this.stopSentForCurrentSearch = true;
+      this.send('stop');
+    }
     this.pendingReadyAcks++;
-    this.send('stop');
     this.send('isready');
   }
 
@@ -341,21 +359,19 @@ export class StockfishClient {
       if (this.pendingReadyAcks > 0) {
         this.pendingReadyAcks--;
       }
-      if (this.pendingReadyAcks > 0) {
-        return;
-      }
-
-      if (this.waitingJob) {
-        const job = this.waitingJob;
-        this.waitingJob = null;
-        if (job.seq === this.barrierSeq && !this.disposed) {
-          job.start();
-        }
-      }
+      this.tryStartWaitingJob();
       return;
     }
 
-    // Ignore stale info/bestmove lines while waiting for a stop/isready barrier
+    // Consume stale bestmove lines from a cancelled search before allowing the next job to start
+    if (line.startsWith('bestmove ') && (this.awaitingInitReady || this.pendingReadyAcks > 0 || this.waitingJob !== null || !this.activeJob)) {
+      this.awaitingBestMove = false;
+      this.stopSentForCurrentSearch = false;
+      this.tryStartWaitingJob();
+      return;
+    }
+
+    // Ignore stale info lines while waiting for a stop/isready barrier
     if (this.awaitingInitReady || this.pendingReadyAcks > 0 || this.waitingJob !== null) {
       return;
     }
@@ -410,6 +426,8 @@ export class StockfishClient {
       const parts = line.split(/\s+/);
       const bm = parts[1] && parts[1] !== '(none)' ? parts[1] : null;
       this.activeJob = null;
+      this.awaitingBestMove = false;
+      this.stopSentForCurrentSearch = false;
 
       if (job.kind === 'bot') {
         const lines: EngineLine[] = Array.from(job.lines.values())
@@ -574,6 +592,8 @@ export class StockfishClient {
         this.send('setoption name UCI_LimitStrength value false');
         this.send(`setoption name MultiPV value ${multiPv}`);
         this.send(`position fen ${fen}`);
+        this.awaitingBestMove = true;
+        this.stopSentForCurrentSearch = false;
         this.send(`go depth ${depth}`);
       },
       () => {
@@ -584,10 +604,10 @@ export class StockfishClient {
 
   stop(): void {
     this.pendingLiveRequest = null;
-    const hadActive = this.activeJob !== null;
     this.cancelInFlightJobs();
 
-    if (this.worker && this.ready && hadActive) {
+    if (this.worker && this.ready && this.awaitingBestMove && !this.stopSentForCurrentSearch) {
+      this.stopSentForCurrentSearch = true;
       this.pendingReadyAcks++;
       this.send('stop');
       this.send('isready');
@@ -661,6 +681,8 @@ export class StockfishClient {
           this.send('setoption name UCI_LimitStrength value false');
           this.send(`setoption name MultiPV value ${Math.max(1, multiPv)}`);
           this.send(`position fen ${fen}`);
+          this.awaitingBestMove = true;
+          this.stopSentForCurrentSearch = false;
           this.send(`go depth ${depth}`);
         },
         () => settle(null)
@@ -801,6 +823,8 @@ export class StockfishClient {
     }
     this.ready = false;
     this.pendingReadyAcks = 0;
+    this.awaitingBestMove = false;
+    this.stopSentForCurrentSearch = false;
     this.barrierSeq++;
     this.cancelInFlightJobs();
     this.rejectInit(new Error('Stockfish worker terminated.'));

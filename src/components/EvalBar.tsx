@@ -40,12 +40,12 @@ export const EvalBar: React.FC<EvalBarProps> = React.memo(({
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(whitePct)}
-      className="relative self-stretch w-full h-full rounded-[3px] overflow-hidden ring-1 ring-black/12 dark:ring-white/15 bg-[#403D39] select-none"
+      className="relative self-stretch w-full h-full rounded-md overflow-hidden border border-black/15 dark:border-white/15 bg-[#403D39] select-none"
     >
       {/* White fill */}
       <div
         className={`absolute left-0 right-0 bg-[#FFFFFF] transition-[height] duration-300 ease-out ${
-          whiteIsBottom ? 'bottom-0' : 'top-0'
+          whiteIsBottom ? 'bottom-0 rounded-b-[5px]' : 'top-0 rounded-t-[5px]'
         }`}
         style={{ height: `${whitePct}%` }}
       />
