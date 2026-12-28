@@ -38,6 +38,7 @@ import { DesktopUpdateBanner } from './components/DesktopUpdateBanner';
 import { useDesktopUpdater } from './hooks/useDesktopUpdater';
 import { usePuzzleLibraryState } from './hooks/usePuzzleLibraryState';
 import { pickNextDeckPuzzle } from './utils/puzzleLibrary';
+import { parseShareUrl } from './utils/exportShare';
 import { soundEngine } from './utils/sound';
 import { loadHapticsEnabled, saveHapticsEnabled, syncHapticsState } from './utils/haptics';
 import {
@@ -51,6 +52,7 @@ import {
   eloToAdaptiveDifficulty,
   exportBackupJson,
   loadAutoQueen,
+  loadBoardScale,
   loadBoardStyle,
   loadConfirmPromotion,
   loadDifficultyMode,
@@ -62,6 +64,7 @@ import {
   recordChallengeBestScore,
   recordPuzzleOutcome,
   saveAutoQueen,
+  saveBoardScale,
   saveBoardStyle,
   saveConfirmPromotion,
   saveDifficultyMode,
@@ -89,8 +92,8 @@ const LearnWorkspace = lazy(() =>
 
 function WorkspaceSkeleton() {
   return (
-    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,656px)_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center animate-pulse">
-      <div className="w-full max-w-[min(100%,calc(100dvh-210px))] lg:max-w-[656px] mx-auto">
+    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,calc(100dvh-210px),var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center animate-pulse">
+      <div className="w-full max-w-[min(100%,calc(100dvh-210px),var(--tactica-board-max,656px))] mx-auto">
         <div className="aspect-square w-full rounded-xl bg-[#E4E7EC]/75 dark:bg-[#1C2128]" />
       </div>
       <div className="hidden lg:block w-full h-[420px] rounded-xl bg-[#E4E7EC]/60 dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#21262D]" />
@@ -143,15 +146,19 @@ export default function App() {
   const [confirmPromotion, setConfirmPromotion] = useState<boolean>(() => loadConfirmPromotion());
   const [autoQueen, setAutoQueen] = useState<boolean>(() => loadAutoQueen());
   const [premovesEnabled, setPremovesEnabled] = useState<boolean>(() => loadPremovesEnabled());
+  const [boardScale, setBoardScale] = useState<number>(() => loadBoardScale());
   const [deckFilter, setDeckFilter] = useState<PuzzleDeckFilter>('all');
   const {
     library: puzzleLibrary,
     libraryRef: puzzleLibraryRef,
     savedCount,
     missedCount,
+    dueReviewCount,
+    nextReviewDueAt,
     isSaved: isPuzzleSaved,
     toggleBookmark,
     recordMiss,
+    recordReviewOutcome,
     clearMissOnCleanSolve,
     replaceLibrary,
   } = usePuzzleLibraryState();
@@ -167,11 +174,22 @@ export default function App() {
   const [statsDrawerOpen, setStatsDrawerOpen] = useState<boolean>(false);
   const [settingsDrawerOpen, setSettingsDrawerOpen] = useState<boolean>(false);
   const [pendingAnalysisPgn, setPendingAnalysisPgn] = useState<string | null>(null);
+  const [pendingAnalysisFen, setPendingAnalysisFen] = useState<string | null>(null);
   const [learnProgress, setLearnProgress] = useState<LearnProgressState>(() => loadLearnProgress());
 
   useEffect(() => {
     syncHapticsState(hapticsEnabled, volumeSettings.muted);
   }, [hapticsEnabled, volumeSettings.muted]);
+
+  useEffect(() => {
+    const px = Math.round((656 * boardScale) / 100);
+    document.documentElement.style.setProperty('--tactica-board-max', `${px}px`);
+  }, [boardScale]);
+
+  const handleBoardScaleChange = useCallback((nextScale: number) => {
+    setBoardScale(nextScale);
+    saveBoardScale(nextScale);
+  }, []);
 
   const handleHapticsChange = useCallback((enabled: boolean) => {
     setHapticsEnabled(enabled);
@@ -276,8 +294,30 @@ export default function App() {
     [handleWorkspaceEvalBarChange]
   );
   const onInitialPgnConsumed = useCallback(() => setPendingAnalysisPgn(null), []);
+  const onInitialFenConsumed = useCallback(() => setPendingAnalysisFen(null), []);
   const onCloseStats = useCallback(() => setStatsDrawerOpen(false), []);
   const onCloseSettings = useCallback(() => setSettingsDrawerOpen(false), []);
+
+  // Load shared analysis links (#analyze?fen=... or #analyze?pgn=...) once on startup
+  useEffect(() => {
+    const shared = parseShareUrl();
+    if (!shared) return;
+    if (shared.pgn) {
+      setPendingAnalysisPgn(shared.pgn);
+    } else if (shared.fen) {
+      setPendingAnalysisFen(shared.fen);
+    } else {
+      return;
+    }
+    setMountedTabs((prev) => (prev.analysis ? prev : { ...prev, analysis: true }));
+    transitionEvalBarForMode('analysis');
+    setAppMode('analysis');
+    try {
+      window.history.replaceState(null, '', window.location.pathname);
+    } catch {
+      // Ignore history errors
+    }
+  }, [transitionEvalBarForMode]);
 
   // Track which heavy workspaces have been opened so switching tabs keeps games & analysis alive
   useEffect(() => {
@@ -304,6 +344,7 @@ export default function App() {
           confirmPromotion,
           autoQueen,
           premovesEnabled,
+          boardScale,
         },
         savedGames,
         learnProgress,
@@ -318,6 +359,7 @@ export default function App() {
       confirmPromotion,
       autoQueen,
       premovesEnabled,
+      boardScale,
       savedGames,
       learnProgress,
       puzzleLibraryRef,
@@ -354,6 +396,10 @@ export default function App() {
       if (typeof backup.preferences.premovesEnabled === 'boolean') {
         setPremovesEnabled(backup.preferences.premovesEnabled);
         savePremovesEnabled(backup.preferences.premovesEnabled);
+      }
+      if (typeof backup.preferences.boardScale === 'number') {
+        setBoardScale(backup.preferences.boardScale);
+        saveBoardScale(backup.preferences.boardScale);
       }
       if (backup.savedGames) {
         savedGamesRef.current = backup.savedGames;
@@ -806,9 +852,11 @@ export default function App() {
             setBoardFen(null);
             setPhase('solving');
             setStatusMessage(
-              deckFilterRef.current === 'saved'
-                ? 'No saved puzzles yet.'
-                : 'No missed puzzles yet.'
+              deckFilterRef.current === 'review'
+                ? 'All caught up! No puzzles due for review.'
+                : deckFilterRef.current === 'saved'
+                  ? 'No saved puzzles yet.'
+                  : 'No missed puzzles yet.'
             );
           }
         } else {
@@ -951,7 +999,11 @@ export default function App() {
         setIsAnalyzingRefutation(false);
         setPhase('solving');
         setStatusMessage(
-          nextFilter === 'saved' ? 'No saved puzzles yet.' : 'No missed puzzles yet.'
+          nextFilter === 'review'
+            ? 'All caught up! No puzzles due for review.'
+            : nextFilter === 'saved'
+              ? 'No saved puzzles yet.'
+              : 'No missed puzzles yet.'
         );
       }
     },
@@ -1070,6 +1122,7 @@ export default function App() {
           if (!outcomeRecordedRef.current) {
             outcomeRecordedRef.current = true;
             const outcome = puzzleTaintedRef.current ? 'assisted-solve' : 'clean-solve';
+            recordReviewOutcome(puzzle, outcome);
             if (outcome === 'clean-solve' && deckFilterRef.current === 'missed') {
               clearMissOnCleanSolve(puzzle.fenHash);
             }
@@ -1199,6 +1252,7 @@ export default function App() {
         // Practice Mode: auto-capture first-attempt miss & save wrong move for "See why"
         if (!puzzleTaintedRef.current) {
           recordMiss(puzzle);
+          recordReviewOutcome(puzzle, 'miss');
         }
         puzzleTaintedRef.current = true;
         setWrongAttemptCount((c) => c + 1);
@@ -1237,6 +1291,7 @@ export default function App() {
       finishChallengeRun,
       clearMissOnCleanSolve,
       recordMiss,
+      recordReviewOutcome,
     ]
   );
 
@@ -1345,6 +1400,7 @@ export default function App() {
     if (!outcomeRecordedRef.current) {
       outcomeRecordedRef.current = true;
       recordMiss(puzzle);
+      recordReviewOutcome(puzzle, 'miss');
       const { stats: updated, eloDelta } = recordPuzzleOutcome(statsRef.current, {
         difficulty: puzzle.difficulty,
         puzzleElo: puzzle.elo,
@@ -1422,7 +1478,16 @@ export default function App() {
     };
 
     scheduleTimer(() => stepMove(0), 240);
-  }, [appMode, puzzle, phase, clearAllTimers, scheduleTimer, scheduleSuccessSound, recordMiss]);
+  }, [
+    appMode,
+    puzzle,
+    phase,
+    clearAllTimers,
+    scheduleTimer,
+    scheduleSuccessSound,
+    recordMiss,
+    recordReviewOutcome,
+  ]);
 
   // Next Puzzle handler (Practice)
   const handleNextPuzzle = useCallback(() => {
@@ -1443,7 +1508,11 @@ export default function App() {
         setBoardFen(null);
         setPhase('solving');
         setStatusMessage(
-          deckFilterRef.current === 'saved' ? 'No saved puzzles yet.' : 'No missed puzzles yet.'
+          deckFilterRef.current === 'review'
+            ? 'All caught up! No puzzles due for review.'
+            : deckFilterRef.current === 'saved'
+              ? 'No saved puzzles yet.'
+              : 'No missed puzzles yet.'
         );
       }
       return;
@@ -1656,7 +1725,11 @@ export default function App() {
       appMode === 'practice' &&
       !activeDrill &&
       deckFilter !== 'all' &&
-      (deckFilter === 'saved' ? puzzleLibrary.saved.length === 0 : puzzleLibrary.missed.length === 0);
+      (deckFilter === 'review'
+        ? dueReviewCount === 0
+        : deckFilter === 'saved'
+          ? puzzleLibrary.saved.length === 0
+          : puzzleLibrary.missed.length === 0);
     return {
       fen: puzzle ? boardFen : null,
       loading: !isEmptyDeckView && (phase === 'loading' || !puzzle),
@@ -1692,6 +1765,7 @@ export default function App() {
     hintStage,
     activeDrill,
     deckFilter,
+    dueReviewCount,
     puzzleLibrary.saved.length,
     puzzleLibrary.missed.length,
   ]);
@@ -1700,7 +1774,11 @@ export default function App() {
     !puzzle &&
     !activeDrill &&
     deckFilter !== 'all' &&
-    (deckFilter === 'saved' ? savedCount === 0 : missedCount === 0);
+    (deckFilter === 'review'
+      ? dueReviewCount === 0
+      : deckFilter === 'saved'
+        ? savedCount === 0
+        : missedCount === 0);
   const isCurrentBookmarked = isPuzzleSaved(puzzle?.fenHash);
 
   const handleOpenStats = useCallback(() => setStatsDrawerOpen(true), []);
@@ -1732,7 +1810,7 @@ export default function App() {
       />
 
       {/* Main Centered Two-Column Workspace (hidden mounted tabs preserve active games & analysis) */}
-      <main className="flex-1 w-full max-w-[1120px] mx-auto px-2.5 sm:px-6 pt-2.5 pb-4 sm:py-8 lg:py-10 flex items-start justify-center">
+      <main className="flex-1 w-full max-w-[min(96vw,calc(var(--tactica-board-max,656px)+464px))] mx-auto px-2.5 sm:px-6 pt-2.5 pb-4 sm:py-8 lg:py-10 flex items-start justify-center">
         {mountedTabs.analysis && (
           <div className={appMode === 'analysis' ? 'w-full' : 'hidden'}>
             <Suspense fallback={<WorkspaceSkeleton />}>
@@ -1746,6 +1824,8 @@ export default function App() {
                 onEvalBarStateChange={onAnalysisEvalBarChange}
                 initialPgn={pendingAnalysisPgn}
                 onInitialPgnConsumed={onInitialPgnConsumed}
+                initialFen={pendingAnalysisFen}
+                onInitialFenConsumed={onInitialFenConsumed}
               />
             </Suspense>
           </div>
@@ -1798,6 +1878,7 @@ export default function App() {
                 boardStyle={boardStyle}
                 confirmPromotion={confirmPromotion}
                 autoQueen={autoQueen}
+                isActive={appMode === 'learn' && !settingsDrawerOpen && !statsDrawerOpen}
                 stats={stats}
                 progress={learnProgress}
                 onProgressChange={setLearnProgress}
@@ -1809,7 +1890,7 @@ export default function App() {
         )}
 
         {appMode !== 'analysis' && appMode !== 'local' && appMode !== 'bot' && appMode !== 'learn' && (
-          <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,656px)_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
+          <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,calc(100dvh-210px),var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
             {/* Left Column: Mobile strip + Mathematically Centered BoardStage + Mobile dock */}
             <div className="w-full min-w-0 flex flex-col items-center">
               {appMode === 'practice' ? (
@@ -1819,10 +1900,15 @@ export default function App() {
                   deckFilter={deckFilter}
                   savedCount={savedCount}
                   missedCount={missedCount}
+                  dueReviewCount={dueReviewCount}
                   isBookmarked={isCurrentBookmarked}
                   deckEmpty={isDeckEmpty}
                   onDeckFilterChange={handleDeckFilterChange}
                   onToggleBookmark={handleToggleBookmark}
+                  boardStyle={boardStyle}
+                  boardFen={boardFen ?? ''}
+                  orientation={puzzle?.turn ?? 'w'}
+                  lastMove={lastMove}
                   activeDrill={activeDrill}
                   onExitDrill={handleExitDrill}
                   puzzle={puzzle}
@@ -1942,10 +2028,16 @@ export default function App() {
                   deckFilter={deckFilter}
                   savedCount={savedCount}
                   missedCount={missedCount}
+                  dueReviewCount={dueReviewCount}
+                  nextReviewDueAt={nextReviewDueAt}
                   isBookmarked={isCurrentBookmarked}
                   deckEmpty={isDeckEmpty}
                   onDeckFilterChange={handleDeckFilterChange}
                   onToggleBookmark={handleToggleBookmark}
+                  boardStyle={boardStyle}
+                  boardFen={boardFen ?? ''}
+                  orientation={puzzle?.turn ?? 'w'}
+                  lastMove={lastMove}
                   activeDrill={activeDrill}
                   onExitDrill={handleExitDrill}
                   puzzle={puzzle}
@@ -2019,6 +2111,7 @@ export default function App() {
         open={settingsDrawerOpen}
         theme={theme}
         boardStyle={boardStyle}
+        boardScale={boardScale}
         volumeSettings={volumeSettings}
         hapticsEnabled={hapticsEnabled}
         confirmPromotion={confirmPromotion}
@@ -2027,6 +2120,7 @@ export default function App() {
         onClose={onCloseSettings}
         onThemeChange={setTheme}
         onBoardStyleChange={handleBoardStyleChange}
+        onBoardScaleChange={handleBoardScaleChange}
         onVolumeChange={setVolumeSettings}
         onHapticsChange={handleHapticsChange}
         onConfirmPromotionChange={handleConfirmPromotionChange}

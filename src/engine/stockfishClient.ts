@@ -1,5 +1,10 @@
 import { Chess } from 'chess.js';
 import { BotProfile, EngineLine, PromotionPiece, StockfishVariant } from '../types/chess';
+import {
+  EngineNotDownloadedError,
+  getFullEngineWasmBlobUrl,
+  revokeFullEngineBlobUrl,
+} from './engineCache';
 
 export type EngineStatus = 'idle' | 'loading' | 'ready' | 'searching' | 'error';
 
@@ -144,6 +149,7 @@ export class StockfishClient {
   private onStatusCb: ((status: EngineStatus, message?: string) => void) | null = null;
 
   // Init handshake state
+  private initGen = 0;
   private waitingForUciOk = false;
   private awaitingInitReady = false;
   private initResolve: (() => void) | null = null;
@@ -277,6 +283,7 @@ export class StockfishClient {
 
   async init(variant: StockfishVariant): Promise<void> {
     this.disposed = false;
+    const gen = ++this.initGen;
     this.terminateWorker();
     this.variant = variant;
     this.ready = false;
@@ -285,12 +292,34 @@ export class StockfishClient {
       variant === 'full' ? 'Loading Stockfish 19 Full...' : 'Loading Stockfish 19 Lite...'
     );
 
+    let workerUrl = WORKER_URLS[variant];
+    if (variant === 'full') {
+      const wasmBlobUrl = await getFullEngineWasmBlobUrl();
+      if (this.disposed || this.initGen !== gen) {
+        if (wasmBlobUrl) revokeFullEngineBlobUrl();
+        throw new Error('Stockfish initialization cancelled.');
+      }
+      if (!wasmBlobUrl) {
+        const err = new EngineNotDownloadedError();
+        this.onStatusCb?.('error', err.message);
+        throw err;
+      }
+      workerUrl = `${WORKER_URLS.full}#${encodeURIComponent(wasmBlobUrl)}`;
+    } else {
+      revokeFullEngineBlobUrl();
+    }
+
     return new Promise<void>((resolve, reject) => {
+      if (this.disposed || this.initGen !== gen) {
+        reject(new Error('Stockfish initialization cancelled.'));
+        return;
+      }
+
       this.initResolve = resolve;
       this.initReject = reject;
 
       try {
-        const worker = new Worker(WORKER_URLS[variant]);
+        const worker = new Worker(workerUrl);
         this.worker = worker;
 
         worker.onerror = (err) => {

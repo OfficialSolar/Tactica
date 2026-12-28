@@ -105,7 +105,7 @@ function expEasyF7MateTrap(): CandidatePosition {
   b.set(0, 5, 'b');
   b.set(0, 6, 'n');
   b.set(0, 7, 'r');
-  const filler = pick<'a6' | 'b6' | 'nc6'>(['a6', 'b6', 'nc6']);
+  const filler = pick<'a6' | 'b6'>(['a6', 'b6']);
   if (filler === 'a6') {
     b.set(2, 0, 'p');
   } else {

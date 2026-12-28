@@ -2,11 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
+  Cpu,
   Download,
+  Loader2,
   Moon,
   RefreshCw,
   RotateCcw,
   Sun,
+  Trash2,
   Upload,
   Volume2,
   VolumeX,
@@ -15,7 +18,21 @@ import {
 import { BoardStyle, VolumeSettings } from '../types/chess';
 import { DEFAULT_VOLUME_SETTINGS, SoundCategory, soundEngine } from '../utils/sound';
 import { isHapticsSupported } from '../utils/haptics';
+import { DEFAULT_BOARD_SCALE, MAX_BOARD_SCALE, MIN_BOARD_SCALE } from '../utils/stats';
+import {
+  EngineCacheInfo,
+  EngineDownloadCancelledError,
+  EngineDownloadProgress,
+  STOCKFISH_FULL_EXPECTED_BYTES,
+  clearFullEngineCache,
+  downloadFullEngine,
+  formatBytesMb,
+  getEngineCacheInfo,
+  subscribeEngineCacheChange,
+} from '../engine/engineCache';
+import { stockfishService } from '../engine/stockfishService';
 import { DesktopUpdaterState } from '../hooks/useDesktopUpdater';
+import { useConfirmAction } from '../utils/useConfirmAction';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ToggleSwitch } from './ToggleSwitch';
 
@@ -23,6 +40,7 @@ interface SettingsDrawerProps {
   open: boolean;
   theme: 'light' | 'dark';
   boardStyle: BoardStyle;
+  boardScale: number;
   volumeSettings: VolumeSettings;
   hapticsEnabled: boolean;
   confirmPromotion: boolean;
@@ -31,6 +49,7 @@ interface SettingsDrawerProps {
   onClose: () => void;
   onThemeChange: (theme: 'light' | 'dark') => void;
   onBoardStyleChange: (style: BoardStyle) => void;
+  onBoardScaleChange: (scale: number) => void;
   onVolumeChange: (next: VolumeSettings) => void;
   onHapticsChange: (enabled: boolean) => void;
   onConfirmPromotionChange: (enabled: boolean) => void;
@@ -66,6 +85,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
   open,
   theme,
   boardStyle,
+  boardScale,
   volumeSettings,
   hapticsEnabled,
   confirmPromotion,
@@ -74,6 +94,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
   onClose,
   onThemeChange,
   onBoardStyleChange,
+  onBoardScaleChange,
   onVolumeChange,
   onHapticsChange,
   onConfirmPromotionChange,
@@ -86,6 +107,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
   const hapticsSupported = isHapticsSupported();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const engineAbortRef = useRef<AbortController | null>(null);
   const [pasteText, setPasteText] = useState<string>('');
   const [showPasteBox, setShowPasteBox] = useState<boolean>(false);
   const [copiedBackup, setCopiedBackup] = useState<boolean>(false);
@@ -94,13 +116,78 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
     message: string;
   } | null>(null);
 
+  const [engineInfo, setEngineInfo] = useState<EngineCacheInfo>({
+    installed: false,
+    bytes: 0,
+    version: '19.0.2',
+    expectedBytes: STOCKFISH_FULL_EXPECTED_BYTES,
+  });
+  const [engineDownloading, setEngineDownloading] = useState<boolean>(false);
+  const [engineProgress, setEngineProgress] = useState<EngineDownloadProgress>({
+    loaded: 0,
+    total: STOCKFISH_FULL_EXPECTED_BYTES,
+    percent: 0,
+  });
+  const [engineError, setEngineError] = useState<string | null>(null);
+
+  const refreshEngineInfo = () => {
+    void getEngineCacheInfo()
+      .then((info) => setEngineInfo(info))
+      .catch(() => undefined);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    refreshEngineInfo();
+    return subscribeEngineCacheChange(() => {
+      refreshEngineInfo();
+    });
+  }, [open]);
+
   useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
+      engineAbortRef.current?.abort();
     };
   }, []);
+
+  const handleEngineDownload = async () => {
+    const controller = new AbortController();
+    engineAbortRef.current = controller;
+    setEngineDownloading(true);
+    setEngineError(null);
+    setEngineProgress({ loaded: 0, total: STOCKFISH_FULL_EXPECTED_BYTES, percent: 0 });
+    try {
+      const info = await downloadFullEngine((p) => setEngineProgress(p), controller.signal);
+      setEngineInfo(info);
+    } catch (err) {
+      if (!(err instanceof EngineDownloadCancelledError)) {
+        setEngineError(err instanceof Error ? err.message : 'Download failed.');
+      }
+    } finally {
+      if (engineAbortRef.current === controller) {
+        engineAbortRef.current = null;
+      }
+      setEngineDownloading(false);
+    }
+  };
+
+  const handleEngineDelete = async () => {
+    setEngineError(null);
+    try {
+      stockfishService.resetToLiteIfFullCleared();
+      await clearFullEngineCache();
+      refreshEngineInfo();
+    } catch (err) {
+      setEngineError(err instanceof Error ? err.message : 'Could not delete cached engine.');
+    }
+  };
+
+  const deleteEngineConfirm = useConfirmAction(() => {
+    void handleEngineDelete();
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -316,6 +403,42 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
               })}
             </div>
 
+            {/* Board Size Slider (Board only, 75% - 125%) */}
+            <div className="pt-2.5 border-t border-[#ECEEEB] dark:border-[#242B35] space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <label
+                  htmlFor="board-scale-slider"
+                  className="font-medium text-[#111827] dark:text-[#E6EDF3]"
+                >
+                  Board Size
+                </label>
+                <div className="flex items-center gap-2">
+                  {boardScale !== DEFAULT_BOARD_SCALE && (
+                    <button
+                      type="button"
+                      onClick={() => onBoardScaleChange(DEFAULT_BOARD_SCALE)}
+                      className="text-[11px] font-medium text-[#2F6F4E] dark:text-emerald-400 hover:underline cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  )}
+                  <span className="w-9 text-right font-mono text-[11px] tabular-nums text-[#525866] dark:text-[#8B949E]">
+                    {boardScale}%
+                  </span>
+                </div>
+              </div>
+              <input
+                id="board-scale-slider"
+                type="range"
+                min={MIN_BOARD_SCALE}
+                max={MAX_BOARD_SCALE}
+                step={5}
+                value={boardScale}
+                onChange={(e) => onBoardScaleChange(Number(e.target.value))}
+                className="w-full h-1.5 rounded-full bg-[#E4E7EC] dark:bg-[#262C36] accent-[#2F6F4E] dark:accent-emerald-400 cursor-pointer"
+              />
+            </div>
+
             <div className="pt-2.5 border-t border-[#ECEEEB] dark:border-[#242B35] space-y-2.5">
               <div>
                 <ToggleSwitch
@@ -492,20 +615,113 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
               })}
             </div>
 
-            {/* Haptic Feedback Toggle */}
-            <div className="pt-2.5 border-t border-[#ECEEEB] dark:border-[#242B35]">
-              <ToggleSwitch
-                label="Haptic Feedback"
-                checked={hapticsEnabled}
-                onChange={() => onHapticsChange(!hapticsEnabled)}
-                compact
-              />
-              <p className="text-[11px] text-[#6B7280] dark:text-[#8B949E] px-1 mt-0.5 leading-snug">
-                {hapticsSupported
-                  ? 'Subtle vibration on moves, captures, checks, and puzzle results.'
-                  : 'Vibration is unavailable on this device or browser.'}
-              </p>
+            {/* Haptic Feedback Toggle (hidden when vibration is unsupported) */}
+            {hapticsSupported && (
+              <div className="pt-2.5 border-t border-[#ECEEEB] dark:border-[#242B35]">
+                <ToggleSwitch
+                  label="Haptic Feedback"
+                  checked={hapticsEnabled}
+                  onChange={() => onHapticsChange(!hapticsEnabled)}
+                  compact
+                />
+                <p className="text-[11px] text-[#6B7280] dark:text-[#8B949E] px-1 mt-0.5 leading-snug">
+                  Subtle vibration on moves, captures, checks, and puzzle results.
+                </p>
+              </div>
+            )}
+          </section>
+
+          <div className="h-px bg-[#E9ECEF] dark:bg-[#262C36]" />
+
+          {/* 3.5. Engine Cache (Stockfish 19 Full) */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Cpu className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-emerald-400" />
+                <h3 className="text-xs font-medium text-[#525866] dark:text-[#8B949E]">
+                  Manage Engine Cache
+                </h3>
+              </div>
+              <span className="text-[11px] font-mono tabular-nums text-[#6B7280] dark:text-[#8B949E]">
+                {engineInfo.installed ? formatBytesMb(engineInfo.bytes) : 'Not downloaded'}
+              </span>
             </div>
+
+            <p className="text-[11px] text-[#6B7280] dark:text-[#8B949E] leading-snug">
+              Stockfish 19 Lite (1.8 MB) is bundled offline. Download Stockfish 19 Full (~
+              {formatBytesMb(engineInfo.expectedBytes)}) once for maximum analysis strength.
+            </p>
+
+            {engineDownloading ? (
+              <div className="space-y-2 rounded-lg border border-[#E4E7EC] dark:border-[#262C36] bg-[#F6F7F5] dark:bg-[#0E1116] p-2.5">
+                <div className="flex items-center justify-between text-[11px] text-[#525866] dark:text-[#8B949E] tabular-nums">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Loader2 className="w-3 h-3 animate-spin text-[#2F6F4E] dark:text-emerald-400" />
+                    {engineProgress.percent >= 100 ? 'Verifying...' : 'Downloading Full...'}
+                  </span>
+                  <span>
+                    {formatBytesMb(engineProgress.loaded)} / {formatBytesMb(engineProgress.total)} (
+                    {engineProgress.percent}%)
+                  </span>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-[#E4E7EC] dark:bg-[#21262D] overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-[#2F6F4E] dark:bg-emerald-500 transition-[width] duration-150"
+                    style={{ width: `${Math.max(2, Math.min(100, engineProgress.percent))}%` }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => engineAbortRef.current?.abort()}
+                  className="w-full py-1.5 px-3 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-white dark:bg-[#161B22] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] text-[11px] font-medium text-[#374151] dark:text-[#C9D1D9] cursor-pointer"
+                >
+                  Cancel Download
+                </button>
+              </div>
+            ) : engineInfo.installed ? (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleEngineDownload();
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-white dark:bg-[#0E1116] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] text-xs font-medium transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Re-download</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={deleteEngineConfirm.trigger}
+                  onBlur={deleteEngineConfirm.disarm}
+                  className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                    deleteEngineConfirm.armed
+                      ? 'border-rose-500/50 bg-rose-500/12 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20'
+                      : 'border-[#D8DDE4] dark:border-[#30363D] bg-white dark:bg-[#0E1116] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] text-[#374151] dark:text-[#C9D1D9]'
+                  }`}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{deleteEngineConfirm.armed ? 'Confirm?' : 'Delete Cache'}</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  void handleEngineDownload();
+                }}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#2F6F4E] hover:bg-[#275C41] dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download Stockfish Full (~95 MB)</span>
+              </button>
+            )}
+
+            {engineError && (
+              <p className="text-[11px] text-rose-600 dark:text-rose-400 leading-snug">
+                {engineError}
+              </p>
+            )}
           </section>
 
           <div className="h-px bg-[#E9ECEF] dark:bg-[#262C36]" />

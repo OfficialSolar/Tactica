@@ -53,7 +53,7 @@ export const DEFAULT_VOLUME_SETTINGS: VolumeSettings = {
   master: 0.85,
   moves: 0.9,
   puzzles: 0.85,
-  events: 0.8,
+  events: 0.45,
 };
 
 const PRIORITY_KEYS: SoundKey[] = [
@@ -72,6 +72,7 @@ const PRIORITY_KEYS: SoundKey[] = [
 const PUZZLE_COMPLETE_GAIN = 0.45;
 const PUZZLE_COMPLETE_MAX_DURATION_SEC = 0.26;
 const PUZZLE_COMPLETE_FADE_SEC = 0.04;
+const EVENTS_GAIN_TRIM = 0.55;
 
 function clamp01(v: number): number {
   if (!Number.isFinite(v)) return 0;
@@ -548,71 +549,71 @@ class SoundEngine {
 
   // ---- Events & Alerts category ----
   playAchievement(): void {
-    this.play('achievement', 'events');
+    this.play('achievement', 'events', EVENTS_GAIN_TRIM);
   }
 
   playGameStart(): void {
-    this.play('gameStart', 'events');
+    this.play('gameStart', 'events', EVENTS_GAIN_TRIM);
   }
 
   playGameEnd(): void {
     triggerHaptic('end');
-    this.play('gameEnd', 'events');
+    this.play('gameEnd', 'events', EVENTS_GAIN_TRIM);
   }
 
   playGameWin(): void {
     triggerHaptic('success');
-    this.play('gameWin', 'events');
+    this.play('gameWin', 'events', EVENTS_GAIN_TRIM);
   }
 
   playGameLose(): void {
     triggerHaptic('wrong');
-    this.play('gameLose', 'events');
+    this.play('gameLose', 'events', EVENTS_GAIN_TRIM);
   }
 
   playGameDraw(): void {
     triggerHaptic('end');
-    this.play('gameDraw', 'events');
+    this.play('gameDraw', 'events', EVENTS_GAIN_TRIM);
   }
 
   playEventStart(): void {
-    this.play('eventStart', 'events');
+    this.play('eventStart', 'events', EVENTS_GAIN_TRIM);
   }
 
   playEventEnd(): void {
-    this.play('eventEnd', 'events');
+    this.play('eventEnd', 'events', EVENTS_GAIN_TRIM);
   }
 
   playEventWarning(): void {
-    this.play('eventWarning', 'events');
+    this.play('eventWarning', 'events', EVENTS_GAIN_TRIM);
   }
 
   playTenSeconds(): void {
-    this.play('tenSeconds', 'events');
+    this.play('tenSeconds', 'events', EVENTS_GAIN_TRIM);
   }
 
   playNotify(): void {
-    this.play('notify', 'events');
+    this.play('notify', 'events', EVENTS_GAIN_TRIM);
   }
 
   playNotification(): void {
-    this.play('notification', 'events');
+    this.play('notification', 'events', EVENTS_GAIN_TRIM);
   }
 
   playDecline(): void {
-    this.play('decline', 'events');
+    this.play('decline', 'events', EVENTS_GAIN_TRIM);
   }
 
   playDrawOffer(): void {
-    this.play('drawOffer', 'events');
+    this.play('drawOffer', 'events', EVENTS_GAIN_TRIM);
   }
 
   playScatter(): void {
-    this.play('scatter', 'events');
+    this.play('scatter', 'events', EVENTS_GAIN_TRIM);
   }
 
   playShoutout(): void {
-    this.play('shoutout', 'events');
+    this.play('shoutout', 'events', EVENTS_GAIN_TRIM);
   }
 
   /** Play a representative sample sound for a given mixer category */
@@ -622,7 +623,7 @@ class SoundEngine {
     if (category === 'moves') this.play('moveSelf', 'moves');
     else if (category === 'puzzles')
       this.play('puzzleCorrect', 'puzzles', PUZZLE_COMPLETE_GAIN, PUZZLE_COMPLETE_MAX_DURATION_SEC);
-    else this.play('achievement', 'events');
+    else this.play('achievement', 'events', EVENTS_GAIN_TRIM);
   }
 }
 

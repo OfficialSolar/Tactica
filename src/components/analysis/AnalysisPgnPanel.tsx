@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
-import { Check, Copy, FileUp } from 'lucide-react';
+import { Check, Copy, Download, FileUp } from 'lucide-react';
+import { downloadPgnFile } from '../../utils/exportShare';
 
 interface AnalysisPgnPanelProps {
   pgnText: string;
@@ -28,7 +29,7 @@ export const AnalysisPgnPanel: React.FC<AnalysisPgnPanelProps> = React.memo(
 
     return (
       <div className="p-4 space-y-3.5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">
             Import or Export Game
           </span>
@@ -46,7 +47,19 @@ export const AnalysisPgnPanel: React.FC<AnalysisPgnPanelProps> = React.memo(
               className="h-9 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <FileUp className="w-3.5 h-3.5" />
-              Upload .pgn
+              Upload
+            </button>
+            <button
+              type="button"
+              disabled={copyDisabled}
+              onClick={() => {
+                if (pgnText.trim()) downloadPgnFile(pgnText.trim(), 'tactica-analysis.pgn');
+              }}
+              title="Download .pgn file"
+              className="h-9 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              .pgn
             </button>
             <button
               type="button"
@@ -59,7 +72,7 @@ export const AnalysisPgnPanel: React.FC<AnalysisPgnPanelProps> = React.memo(
               ) : (
                 <Copy className="w-3.5 h-3.5" />
               )}
-              {copiedFlag === 'pgn' ? 'Copied' : 'Copy PGN'}
+              {copiedFlag === 'pgn' ? 'Copied' : 'Copy'}
             </button>
           </div>
         </div>

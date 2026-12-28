@@ -355,6 +355,34 @@ export function savePremovesEnabled(enabled: boolean): void {
   }
 }
 
+const BOARD_SCALE_KEY = 'tactica_board_scale_v1';
+export const DEFAULT_BOARD_SCALE = 100;
+export const MIN_BOARD_SCALE = 75;
+export const MAX_BOARD_SCALE = 125;
+
+export function sanitizeBoardScale(val: unknown): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return DEFAULT_BOARD_SCALE;
+  return Math.max(MIN_BOARD_SCALE, Math.min(MAX_BOARD_SCALE, Math.round(val / 5) * 5));
+}
+
+export function loadBoardScale(): number {
+  try {
+    const raw = localStorage.getItem(BOARD_SCALE_KEY);
+    if (!raw) return DEFAULT_BOARD_SCALE;
+    return sanitizeBoardScale(Number(raw));
+  } catch {
+    return DEFAULT_BOARD_SCALE;
+  }
+}
+
+export function saveBoardScale(scale: number): void {
+  try {
+    localStorage.setItem(BOARD_SCALE_KEY, String(sanitizeBoardScale(scale)));
+  } catch {
+    // Ignore
+  }
+}
+
 export interface BackupPreferences {
   theme: 'light' | 'dark';
   boardStyle: BoardStyle;
@@ -364,6 +392,7 @@ export interface BackupPreferences {
   confirmPromotion?: boolean;
   autoQueen?: boolean;
   premovesEnabled?: boolean;
+  boardScale?: number;
 }
 
 export interface BackupPayload {
@@ -514,6 +543,10 @@ export function createBackupPayload(
         typeof preferences.premovesEnabled === 'boolean'
           ? preferences.premovesEnabled
           : loadPremovesEnabled(),
+      boardScale:
+        preferences.boardScale !== undefined
+          ? sanitizeBoardScale(preferences.boardScale)
+          : loadBoardScale(),
     },
     ...(savedGames ? { savedGames: sanitizeGameArchive(savedGames) } : {}),
     ...(learnProgress ? { learnProgress: sanitizeLearnProgress(learnProgress) } : {}),
@@ -619,6 +652,10 @@ export function parseAndSanitizeBackup(rawJson: string): BackupPayload {
         typeof rawPrefs.premovesEnabled === 'boolean'
           ? rawPrefs.premovesEnabled
           : loadPremovesEnabled(),
+      boardScale:
+        rawPrefs.boardScale !== undefined
+          ? sanitizeBoardScale(rawPrefs.boardScale)
+          : loadBoardScale(),
     },
     ...(obj.savedGames !== undefined ? { savedGames: sanitizeGameArchive(obj.savedGames) } : {}),
     ...(obj.learnProgress !== undefined

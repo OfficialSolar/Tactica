@@ -1,3 +1,5 @@
+import { isTauriDesktop } from '../hooks/useDesktopUpdater';
+
 const HAPTICS_KEY = 'tactica_haptics_enabled';
 
 type HapticPattern = 'move' | 'capture' | 'check' | 'wrong' | 'success' | 'end';
@@ -39,12 +41,22 @@ export function syncHapticsState(enabled: boolean, isMuted: boolean): void {
 }
 
 export function isHapticsSupported(): boolean {
-  return typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+  if (typeof navigator === 'undefined' || typeof window === 'undefined') return false;
+  if (isTauriDesktop()) return false;
+  if (typeof navigator.vibrate !== 'function') return false;
+  const nav = navigator as Navigator & { userAgentData?: { mobile?: boolean } };
+  if (nav.userAgentData?.mobile === true) return true;
+  const coarsePointer =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+  return coarsePointer && (navigator.maxTouchPoints ?? 0) > 0;
 }
 
 export function triggerHaptic(pattern: HapticPattern): void {
   if (!hapticsEnabled || muted) return;
   if (!isHapticsSupported()) return;
+  const nav = navigator as Navigator & { userActivation?: { hasBeenActive?: boolean } };
+  if (nav.userActivation && !nav.userActivation.hasBeenActive) return;
   try {
     navigator.vibrate(PATTERNS[pattern]);
   } catch {

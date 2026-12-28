@@ -416,26 +416,29 @@ function tacMedRookForkCheck(): CandidatePosition {
 }
 
 /**
- * Medium 9: Trapped Queen (1-move quiet move 1. Nf3!! trapping greedy Black Queen on h2, verified 4/4 Medium!).
+ * Medium 9: Trapped Queen (quiet 1. Bf3! traps overextended Black Queen on h5;
+ * 1...Qxf3+ 2. Kxf3 wins the Queen cleanly, distinct from hard_trapped_queen).
  */
 function tacMedTrappedQueen(): CandidatePosition {
   const b = new BoardBuilder();
-  b.set(6, 7, 'q'); // h2 (greedy Black Queen!)
-  b.set(6, 5, 'K'); // f2 (defends g2, g3, g1)
-  b.set(7, 2, 'R'); // c1 (defends g1, h1)
-  b.set(6, 6, 'P'); // g2 (covers h3)
-  b.set(5, 6, 'P'); // g3 (covers h4)
-  b.set(4, 7, 'P'); // h4 (blocks h-file)
-  b.set(6, 3, 'N'); // d2 -> 1. Nf3!! (traps Qh2!)
-  b.set(7, 0, 'Q'); // equal Queen
-  b.set(0, 6, 'k');
-  b.set(1, 5, 'p');
-  b.set(1, 6, 'p');
-  b.set(1, 7, 'p');
-  b.set(0, 3, 'r');
-  b.set(2, 2, 'n');
+  b.set(3, 7, 'q'); // h5 (overextended Black Queen)
+  b.set(2, 7, 'p'); // h6 (blocks retreat)
+  b.set(2, 6, 'p'); // g6 (blocks retreat)
+  b.set(3, 5, 'p'); // f5 (blocks 5th rank)
+  b.set(0, 1, 'k'); // b8
+  b.set(1, 0, 'p'); // a7
+  b.set(1, 1, 'p'); // b7
+  b.set(1, 2, 'p'); // c7
+  b.set(0, 3, 'n'); // d8 (equal minor piece, passive)
+  b.set(6, 6, 'K'); // g2 (defends h3, g3, f3)
+  b.set(3, 3, 'B'); // d5 -> 1. Bf3! (traps Qh5!)
+  b.set(5, 7, 'P'); // h3
+  b.set(5, 6, 'P'); // g3
+  b.set(4, 5, 'P'); // f4
+  b.set(5, 4, 'P'); // e3
+  b.set(7, 0, 'Q'); // a1 (equal Queen, quiet)
   return finalizeBuilder(b, 'Trapped Piece', 'tac_m_trapped_queen', 5, 2, true, {
-    expectedFirstMoveUcis: ['d2f3'],
+    expectedFirstMoveUcis: ['d5f3'],
   });
 }
 

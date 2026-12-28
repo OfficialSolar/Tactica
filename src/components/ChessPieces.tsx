@@ -9,12 +9,12 @@ interface ChessPieceProps {
 
 const BASE_URL = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
 
-function assetUrl(relativePath: string): string {
+export function assetUrl(relativePath: string): string {
   const base = BASE_URL.endsWith('/') ? BASE_URL : `${BASE_URL}/`;
   return `${base}${relativePath.replace(/^\/+/, '')}`;
 }
 
-const PIECE_SPRITES: Record<'w' | 'b', Record<'p' | 'n' | 'b' | 'r' | 'q' | 'k', string>> = {
+export const PIECE_SPRITES: Record<'w' | 'b', Record<'p' | 'n' | 'b' | 'r' | 'q' | 'k', string>> = {
   w: {
     k: assetUrl('assets/aistudio/White_King.png_ba1e0c4e.png'),
     q: assetUrl('assets/aistudio/White_Queen.png_f61f8b19.png'),

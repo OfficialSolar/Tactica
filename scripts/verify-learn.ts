@@ -96,6 +96,58 @@ function checkAnnotations(
   }
 }
 
+function normalizeBoardFen(fen: string): string {
+  const [placement, turn] = fen.trim().split(/\s+/);
+  return `${placement} ${turn}`;
+}
+
+function mirrorPlacementHorizontally(placement: string): string {
+  return placement
+    .split('/')
+    .map((rank) => {
+      let expanded = '';
+      for (const ch of rank) {
+        if (ch >= '1' && ch <= '8') expanded += '.'.repeat(Number(ch));
+        else expanded += ch;
+      }
+      return expanded
+        .split('')
+        .reverse()
+        .join('')
+        .replace(/\.+/g, (m) => String(m.length));
+    })
+    .join('/');
+}
+
+function flipFenColor(placement: string, turn: string): string {
+  const flippedPlacement = placement
+    .split('/')
+    .reverse()
+    .map((rank) =>
+      rank
+        .split('')
+        .map((ch) => {
+          if (ch >= 'A' && ch <= 'Z') return ch.toLowerCase();
+          if (ch >= 'a' && ch <= 'z') return ch.toUpperCase();
+          return ch;
+        })
+        .join('')
+    )
+    .join('/');
+  const flippedTurn = turn === 'w' ? 'b' : 'w';
+  return `${flippedPlacement} ${flippedTurn}`;
+}
+
+function getFenEquivalents(fen: string): string[] {
+  const [placement, turn] = fen.trim().split(/\s+/);
+  const orig = `${placement} ${turn}`;
+  const mirrored = `${mirrorPlacementHorizontally(placement)} ${turn}`;
+  const colorFlipped = flipFenColor(placement, turn);
+  const [cfPlacement, cfTurn] = colorFlipped.split(' ');
+  const colorFlippedMirrored = `${mirrorPlacementHorizontally(cfPlacement)} ${cfTurn}`;
+  return [orig, mirrored, colorFlipped, colorFlippedMirrored];
+}
+
 function main() {
   const errors: string[] = [];
   const activeByDiff = getActiveMotifsByDifficulty();
@@ -116,6 +168,20 @@ function main() {
       errors.push(
         `[lesson:${lesson.id}] linkedMotifKey "${lesson.linkedMotifKey}" not found in ACTIVE_MOTIFS_BY_DIFFICULTY`
       );
+    }
+
+    const explainSteps = lesson.steps.filter((s) => s.type === 'explain');
+    const drillSteps = lesson.steps.filter((s) => s.type === 'drill');
+    for (const exp of explainSteps) {
+      const expKeys = new Set(getFenEquivalents(exp.fen));
+      for (const drill of drillSteps) {
+        const drillKey = normalizeBoardFen(drill.fen);
+        if (expKeys.has(drillKey)) {
+          errors.push(
+            `[lesson:${lesson.id}] explain step "${exp.id}" overlaps (exact/mirrored/color-flipped) with drill step "${drill.id}" (${drillKey})`
+          );
+        }
+      }
     }
 
     for (const step of lesson.steps) {

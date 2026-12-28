@@ -35,7 +35,7 @@ export const BoardStage: React.FC<BoardStageProps> = ({
   transitionHint = 'none',
   transitionSeq = 0,
   className = '',
-  boardMaxWidthClass = 'max-w-[min(100%,calc(100dvh-210px))] lg:max-w-[656px]',
+  boardMaxWidthClass = 'max-w-[min(100%,calc(100dvh-210px),var(--tactica-board-max,656px))]',
 }) => {
   const [slotOpen, setSlotOpen] = useState<boolean>(() => {
     if (!isActive) return showEvalBar;

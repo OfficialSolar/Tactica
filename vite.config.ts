@@ -16,7 +16,7 @@ export default defineConfig(() => {
       {
         name: 'serve-stockfish-wasm',
         configureServer(server) {
-          const sfDir = path.resolve(__dirname, 'node_modules/stockfish/bin');
+          const sfDir = path.resolve(import.meta.dirname, 'node_modules/stockfish/bin');
           const allowed = new Set([
             'stockfish-19-lite-single.js',
             'stockfish-19-lite-single.wasm',
@@ -43,15 +43,15 @@ export default defineConfig(() => {
           });
         },
         writeBundle(): void {
-          const sfDir = path.resolve(__dirname, 'node_modules/stockfish/bin');
-          const outDir = path.resolve(__dirname, 'dist/stockfish');
+          const sfDir = path.resolve(import.meta.dirname, 'node_modules/stockfish/bin');
+          const outDir = path.resolve(import.meta.dirname, 'dist/stockfish');
           if (!fs.existsSync(sfDir)) return;
           fs.mkdirSync(outDir, { recursive: true });
+          // stockfish-19-single.wasm (~95 MB) is downloaded once on demand instead of bundled
           for (const file of [
             'stockfish-19-lite-single.js',
             'stockfish-19-lite-single.wasm',
             'stockfish-19-single.js',
-            'stockfish-19-single.wasm',
           ]) {
             const src = path.join(sfDir, file);
             if (fs.existsSync(src)) {
@@ -130,8 +130,8 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
@@ -147,7 +147,7 @@ export default defineConfig(() => {
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {

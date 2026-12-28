@@ -34,6 +34,7 @@ interface LearnWorkspaceProps {
   boardStyle: BoardStyle;
   confirmPromotion?: boolean;
   autoQueen?: boolean;
+  isActive?: boolean;
   stats: SessionStats;
   progress: LearnProgressState;
   onProgressChange: React.Dispatch<React.SetStateAction<LearnProgressState>>;
@@ -45,6 +46,7 @@ const LearnWorkspaceInner: React.FC<LearnWorkspaceProps> = ({
   boardStyle,
   confirmPromotion = false,
   autoQueen = false,
+  isActive = true,
   stats,
   progress,
   onProgressChange,
@@ -135,6 +137,7 @@ const LearnWorkspaceInner: React.FC<LearnWorkspaceProps> = ({
         boardStyle={boardStyle}
         confirmPromotion={confirmPromotion}
         autoQueen={autoQueen}
+        isActive={isActive}
         isDailyReview={view.isDailyReview}
         onBack={() => setView(view.isDailyReview ? { kind: 'review' } : { kind: 'hub' })}
         onStepComplete={handleStepComplete}

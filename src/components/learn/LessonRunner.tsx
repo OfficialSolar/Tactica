@@ -36,6 +36,7 @@ interface LessonRunnerProps {
   boardStyle: BoardStyle;
   confirmPromotion?: boolean;
   autoQueen?: boolean;
+  isActive?: boolean;
   isDailyReview?: boolean;
   onBack: () => void;
   onStepComplete: (lessonId: string, stepId: string) => void;
@@ -80,6 +81,7 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
   boardStyle,
   confirmPromotion = false,
   autoQueen = false,
+  isActive = true,
   isDailyReview = false,
   onBack,
   onStepComplete,
@@ -88,6 +90,7 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
   onNextLesson,
 }) => {
   const [stepIdx, setStepIdx] = useState(0);
+  const [maxUnlockedStepIdx, setMaxUnlockedStepIdx] = useState(0);
   const [completedAll, setCompletedAll] = useState(false);
   const [totalMistakes, setTotalMistakes] = useState(0);
   const [totalHints, setTotalHints] = useState(0);
@@ -285,6 +288,7 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
   const finishStepSuccess = useCallback(
     (message?: string) => {
       setStepSolved(true);
+      setMaxUnlockedStepIdx((prev) => Math.max(prev, Math.min(lesson.steps.length - 1, stepIdx + 1)));
       onStepComplete(lesson.id, step.id);
       if (message) {
         setCoachMsg(message);
@@ -294,12 +298,14 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
         soundEngine.playLessonPass();
       }, 380);
     },
-    [lesson.id, step.id, onStepComplete, schedule]
+    [lesson.id, lesson.steps.length, step.id, stepIdx, onStepComplete, schedule]
   );
 
   const advanceOrFinishLesson = () => {
     if (stepIdx < lesson.steps.length - 1) {
-      setStepIdx((i) => i + 1);
+      const next = stepIdx + 1;
+      setMaxUnlockedStepIdx((prev) => Math.max(prev, next));
+      setStepIdx(next);
     } else {
       setCompletedAll(true);
       onLessonComplete(
@@ -664,6 +670,150 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
     }
   };
 
+  // Fresh callback refs so the scoped keyboard listener never uses stale closures
+  const keyStateRef = useRef({
+    completedAll,
+    step,
+    stepIdx,
+    maxUnlockedStepIdx,
+    stepSolved,
+    hintStage,
+    demoPlaying,
+    hasLastMove: Boolean(lastMove),
+    isPlayerTurn:
+      boardFen.split(' ')[1] === ((step.fen.split(' ')[1] as Side) || step.orientation),
+    canSparTakeback:
+      step.type === 'spar' &&
+      !stepSolved &&
+      !sparThinking &&
+      sparHistory.length >
+        (((boardFen.split(' ')[1] as Side) || 'w') === step.playerSide ? 2 : 1),
+    onBack,
+    onNextLesson,
+    onStepComplete,
+    advanceOrFinishLesson,
+    handlePlayDemo,
+    handleResetDemo,
+    handleHint,
+    handleSparRestart,
+    handleSparTakeback,
+  });
+  keyStateRef.current = {
+    completedAll,
+    step,
+    stepIdx,
+    maxUnlockedStepIdx,
+    stepSolved,
+    hintStage,
+    demoPlaying,
+    hasLastMove: Boolean(lastMove),
+    isPlayerTurn:
+      boardFen.split(' ')[1] === ((step.fen.split(' ')[1] as Side) || step.orientation),
+    canSparTakeback:
+      step.type === 'spar' &&
+      !stepSolved &&
+      !sparThinking &&
+      sparHistory.length >
+        (((boardFen.split(' ')[1] as Side) || 'w') === step.playerSide ? 2 : 1),
+    onBack,
+    onNextLesson,
+    onStepComplete,
+    advanceOrFinishLesson,
+    handlePlayDemo,
+    handleResetDemo,
+    handleHint,
+    handleSparRestart,
+    handleSparTakeback,
+  };
+
+  useEffect(() => {
+    if (!isActive) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      const s = keyStateRef.current;
+
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        s.onBack();
+        return;
+      }
+
+      if (e.key === 'ArrowLeft') {
+        if (!s.completedAll && s.stepIdx > 0) {
+          e.preventDefault();
+          setStepIdx((i) => Math.max(0, i - 1));
+        }
+        return;
+      }
+
+      if (e.key === 'ArrowRight') {
+        if (!s.completedAll && s.stepIdx < s.maxUnlockedStepIdx) {
+          e.preventDefault();
+          setStepIdx((i) => Math.min(s.maxUnlockedStepIdx, i + 1));
+        }
+        return;
+      }
+
+      if (e.code === 'Space' || e.key === ' ' || e.key === 'Enter') {
+        if (s.completedAll) {
+          e.preventDefault();
+          if (s.onNextLesson) s.onNextLesson();
+          else s.onBack();
+          return;
+        }
+        if (s.step.type === 'explain') {
+          e.preventDefault();
+          s.onStepComplete(lesson.id, s.step.id);
+          s.advanceOrFinishLesson();
+          return;
+        }
+        if (s.stepSolved) {
+          e.preventDefault();
+          s.advanceOrFinishLesson();
+        }
+        return;
+      }
+
+      if (s.completedAll) return;
+      const key = e.key.toLowerCase();
+
+      if (key === 'p' && s.step.type === 'explain' && s.step.demoLine?.length && !s.demoPlaying) {
+        e.preventDefault();
+        s.handlePlayDemo();
+      } else if (
+        key === 'h' &&
+        s.step.type === 'drill' &&
+        !s.stepSolved &&
+        s.hintStage < 2 &&
+        s.isPlayerTurn
+      ) {
+        e.preventDefault();
+        s.handleHint();
+      } else if (key === 'r') {
+        if (s.step.type === 'explain' && s.hasLastMove && !s.demoPlaying) {
+          e.preventDefault();
+          s.handleResetDemo();
+        } else if (s.step.type === 'spar') {
+          e.preventDefault();
+          s.handleSparRestart();
+        }
+      } else if (
+        (key === 'u' || key === 'z' || e.key === 'Backspace') &&
+        s.canSparTakeback
+      ) {
+        e.preventDefault();
+        s.handleSparTakeback();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isActive, lesson.id]);
+
   // ==================== LESSON COMPLETE SUMMARY ====================
   if (completedAll) {
     const stars = computeStarRating(totalMistakes, totalHints);
@@ -741,7 +891,7 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
       : null;
 
   return (
-    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,656px)_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
+    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,calc(100dvh-210px),var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
       {/* Left: Centered BoardStage */}
       <div className="w-full min-w-0 flex flex-col items-center">
         <BoardStage

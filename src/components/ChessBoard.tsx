@@ -49,7 +49,7 @@ interface BoardArrow {
 const ARROW_STROKE: Record<AnnotationColor, string> = {
   amber: 'rgba(217, 119, 6, 0.82)',
   emerald: 'rgba(16, 185, 129, 0.84)',
-  rose: 'rgba(225, 29, 72, 0.84)',
+  rose: 'rgba(220, 38, 38, 0.84)',
   sky: 'rgba(14, 165, 233, 0.82)',
 };
 
@@ -117,10 +117,10 @@ interface RightDragState {
 }
 
 function getAnnotationColorFromEvent(e: React.PointerEvent | PointerEvent): AnnotationColor {
-  if (e.shiftKey) return 'rose';
+  if (e.shiftKey) return 'amber';
   if (e.altKey) return 'sky';
   if (e.ctrlKey || e.metaKey) return 'emerald';
-  return 'amber';
+  return 'rose';
 }
 
 const EMPTY_PREMOVES: PremoveItem[] = [];

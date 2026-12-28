@@ -1,0 +1,47 @@
+# Changelog
+
+All notable changes to Tactica are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.2] - 2026-12-28
+
+### Added
+- **On-demand Stockfish 19 Full engine download:** Stockfish 19 Full (~95 MB) now downloads once on demand from the `engine-sf19-full` GitHub Release and caches locally across updates, reducing installer sizes by ~95 MB. Added **Manage Engine Cache** in Settings.
+- **Missed-puzzle / Spaced-Repetition Review queue:** Added SM-2 scheduling and a dedicated **Review** tab for revisiting missed puzzles.
+- **Export / Share menu:** Copy FEN/PGN, Download `.pgn`, Copy Analysis Link, and export a Clean Board PNG snapshot.
+- **Board Size scaling slider:** Resize the board between 75% and 125% in Settings.
+- **Learn lesson keyboard shortcuts:** Added intuitive keyboard shortcuts for stepping through interactive lessons.
+- **Apple Silicon macOS builds & automated release notes:** Added unsigned `aarch64-apple-darwin` DMG builds in CI and automated GitHub Releases / `latest.json` release notes extracted from `CHANGELOG.md`.
+- **Third-party notices:** Added `THIRD_PARTY_NOTICES.md` with open-source license attributions and an audit of `public/assets/aistudio/`.
+
+### Changed
+- Lowered the default and playback volume for **Events & Alerts** audio cues.
+- Changed the default right-click annotation highlight and arrow color to **red** (hold `Shift` for amber).
+- Hidden the **Haptic Feedback** setting on unsupported devices.
+- Authored 21 distinct **Learn** concept FENs to eliminate Drill #1 spoilers.
+
+### Fixed
+- Resolved 6 canonical-FEN puzzle motif overlaps.
+- Fixed Vite `__dirname` warnings during build.
+
+### Notes
+- **macOS first launch (unsigned Apple Silicon DMG):** Because the macOS build is unsigned, Gatekeeper may block it on first launch. Either **Right-click → Open** `Tactica.app` in Applications, or run:
+  ```bash
+  xattr -dr com.apple.quarantine /Applications/Tactica.app
+  ```
+
+## [0.1.1] - 2026-12-28
+
+### Fixed
+- Resolved an Analyze engine race condition.
+- Cleared stale WebView2 service worker caches in the Tauri desktop app.
+
+### Changed
+- UI and sound polish: removed the puzzle keybind guide, rounded the top and bottom edges of the EvalBar, trimmed and lowered the Puzzle Complete sound, and modernized the Settings scrollbar.
+
+## [0.1.0] - 2026-12-28
+
+### Added
+- Initial Tauri v2 Windows desktop release (`.exe` NSIS & `.msi`) with signed in-app auto-updater.
+- Offline procedural puzzles, **Play** (local & calibrated bots), **Analyze**, **Learn**, and bundled **Stockfish 19**.

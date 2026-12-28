@@ -186,6 +186,20 @@ class StockfishService {
     }
   }
 
+  /**
+   * Terminates an active Full worker cleanly when the cached Full WASM is deleted.
+   */
+  resetToLiteIfFullCleared(): void {
+    if (this.currentVariant === 'full') {
+      this.currentVariant = null;
+      this.initPromise = null;
+      this.client?.dispose();
+      this.client = null;
+      this.lastStatus = 'idle';
+      this.lastStatusMessage = undefined;
+    }
+  }
+
   analyzePosition(ownerId: string, fen: string, depth = 18, multiPv = 3): void {
     if (this.activeOwner !== ownerId) return;
     this.client?.analyzePosition(fen, depth, multiPv);

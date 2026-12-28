@@ -15,14 +15,17 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  BoardStyle,
   DifficultyMode,
   Puzzle,
   PuzzleDeckFilter,
   RefutationResult,
   SessionStats,
+  Side,
 } from '../types/chess';
 import { DifficultyBadge } from './DifficultyBadge';
 import { PlayPhase } from './ControlPanel';
+import { ShareExportMenu } from './ShareExportMenu';
 
 interface ActiveDrill {
   motifKey: string;
@@ -36,10 +39,15 @@ interface MobilePuzzleTopStripProps {
   deckFilter: PuzzleDeckFilter;
   savedCount: number;
   missedCount: number;
+  dueReviewCount: number;
   isBookmarked: boolean;
   deckEmpty: boolean;
   onDeckFilterChange: (filter: PuzzleDeckFilter) => void;
   onToggleBookmark: () => void;
+  boardStyle: BoardStyle;
+  boardFen: string;
+  orientation: Side;
+  lastMove?: { from: string; to: string } | null;
   activeDrill: ActiveDrill | null;
   onExitDrill: () => void;
   puzzle: Puzzle | null;
@@ -60,10 +68,15 @@ export const MobilePuzzleTopStrip: React.FC<MobilePuzzleTopStripProps> = ({
   deckFilter,
   savedCount,
   missedCount,
+  dueReviewCount,
   isBookmarked,
   deckEmpty,
   onDeckFilterChange,
   onToggleBookmark,
+  boardStyle,
+  boardFen,
+  orientation,
+  lastMove,
   activeDrill,
   onExitDrill,
   puzzle,
@@ -75,13 +88,15 @@ export const MobilePuzzleTopStrip: React.FC<MobilePuzzleTopStripProps> = ({
       ? 'White to move'
       : 'Black to move'
     : deckEmpty && deckFilter !== 'all'
-    ? deckFilter === 'saved'
+    ? deckFilter === 'review'
+      ? 'All caught up'
+      : deckFilter === 'saved'
       ? 'No saved puzzles'
       : 'No missed puzzles'
     : 'Loading...';
 
   return (
-    <div className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px))] mx-auto mb-2 flex flex-col gap-1.5">
+    <div className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px),var(--tactica-board-max,656px))] mx-auto mb-2 flex flex-col gap-1.5">
       {/* Row 1: Turn indicator + Streak + Difficulty badge (right-aligned so Elo tooltip never clips) */}
       <div className="flex items-center justify-between gap-2 px-0.5 min-h-[28px]">
         <div className="flex items-center gap-2 min-w-0">
@@ -113,12 +128,21 @@ export const MobilePuzzleTopStrip: React.FC<MobilePuzzleTopStripProps> = ({
           </span>
           {puzzle && (
             <>
+              <ShareExportMenu
+                fen={boardFen || puzzle.fen}
+                orientation={orientation}
+                boardStyle={boardStyle}
+                lastMove={lastMove}
+                filenamePrefix={`tactica-puzzle-${puzzle.motifKey}`}
+                compact
+                align="right"
+              />
               <button
                 type="button"
                 onClick={onToggleBookmark}
                 aria-pressed={isBookmarked}
                 aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark puzzle'}
-                className={`min-w-[40px] h-10 -my-1.5 inline-flex items-center justify-center rounded-xl transition-colors cursor-pointer ${
+                className={`min-w-[36px] h-9 inline-flex items-center justify-center rounded-xl transition-colors cursor-pointer ${
                   isBookmarked
                     ? 'text-amber-600 dark:text-amber-400 bg-amber-500/12'
                     : 'text-[#6B7280] dark:text-[#8B949E] hover:bg-[#ECEEEB] dark:hover:bg-[#1F2630]'
@@ -184,12 +208,13 @@ export const MobilePuzzleTopStrip: React.FC<MobilePuzzleTopStripProps> = ({
           <div
             role="radiogroup"
             aria-label="Puzzle deck filter"
-            className="grid grid-cols-3 p-0.5 rounded-xl bg-[#ECEEEB]/80 dark:bg-[#161B22] border border-[#E4E7EC]/80 dark:border-[#242B35]"
+            className="grid grid-cols-4 p-0.5 rounded-xl bg-[#ECEEEB]/80 dark:bg-[#161B22] border border-[#E4E7EC]/80 dark:border-[#242B35]"
           >
             {([
-              { value: 'all', label: 'All', count: null },
-              { value: 'saved', label: 'Saved', count: savedCount },
-              { value: 'missed', label: 'Missed', count: missedCount },
+              { value: 'all', label: 'All', count: null, highlight: false },
+              { value: 'review', label: 'Review', count: dueReviewCount, highlight: dueReviewCount > 0 },
+              { value: 'saved', label: 'Saved', count: savedCount, highlight: false },
+              { value: 'missed', label: 'Missed', count: missedCount, highlight: false },
             ] as const).map((item) => {
               const active = deckFilter === item.value;
               return (
@@ -199,15 +224,21 @@ export const MobilePuzzleTopStrip: React.FC<MobilePuzzleTopStripProps> = ({
                   role="radio"
                   aria-checked={active}
                   onClick={() => onDeckFilterChange(item.value)}
-                  className={`h-9 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                  className={`h-9 px-1 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-1 ${
                     active
                       ? 'bg-white dark:bg-[#242B35] text-[#111827] dark:text-[#F0F3F7] shadow-xs font-semibold'
                       : 'text-[#525866] dark:text-[#8B949E]'
                   }`}
                 >
                   <span>{item.label}</span>
-                  {item.count !== null && (
-                    <span className="text-[11px] font-mono tabular-nums opacity-75">
+                  {item.count !== null && item.count > 0 && (
+                    <span
+                      className={`text-[10px] font-mono tabular-nums px-1 rounded-full ${
+                        item.highlight
+                          ? 'bg-[#2F6F4E]/15 text-[#2F6F4E] dark:bg-emerald-400/20 dark:text-emerald-300 font-semibold'
+                          : 'opacity-75'
+                      }`}
+                    >
                       {item.count}
                     </span>
                   )}

@@ -1,6 +1,6 @@
 [package]
 name = "tactica"
-version = "0.1.1"
+version = "0.1.2"
 description = "Offline procedural chess puzzle trainer, bot games, and Stockfish 19 analysis."
 authors = ["OfficialSolar"]
 edition = "2021"
@@ -15,7 +15,11 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+reqwest = { version = "0.12", features = ["stream"] }
+sha2 = "0.10"
+futures-util = "0.3"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"

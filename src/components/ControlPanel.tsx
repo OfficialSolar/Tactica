@@ -16,13 +16,17 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  BoardStyle,
   DifficultyMode,
   Puzzle,
   PuzzleDeckFilter,
   RefutationResult,
   SessionStats,
+  Side,
 } from '../types/chess';
+import { formatNextReviewTime } from '../utils/puzzleLibrary';
 import { DifficultyBadge } from './DifficultyBadge';
+import { ShareExportMenu } from './ShareExportMenu';
 
 export type PlayPhase =
   | 'loading'
@@ -41,10 +45,16 @@ interface ControlPanelProps {
   deckFilter: PuzzleDeckFilter;
   savedCount: number;
   missedCount: number;
+  dueReviewCount: number;
+  nextReviewDueAt: number | null;
   isBookmarked: boolean;
   deckEmpty: boolean;
   onDeckFilterChange: (filter: PuzzleDeckFilter) => void;
   onToggleBookmark: () => void;
+  boardStyle: BoardStyle;
+  boardFen: string;
+  orientation: Side;
+  lastMove?: { from: string; to: string } | null;
   activeDrill: { motifKey: string; label: string } | null;
   onExitDrill: () => void;
   puzzle: Puzzle | null;
@@ -84,10 +94,16 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
   deckFilter,
   savedCount,
   missedCount,
+  dueReviewCount,
+  nextReviewDueAt,
   isBookmarked,
   deckEmpty,
   onDeckFilterChange,
   onToggleBookmark,
+  boardStyle,
+  boardFen,
+  orientation,
+  lastMove,
   activeDrill,
   onExitDrill,
   puzzle,
@@ -209,12 +225,13 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
           <div
             role="tablist"
             aria-label="Puzzle deck filter"
-            className="mt-2.5 grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#F1F3F2] dark:bg-[#0E1116]"
+            className="mt-2.5 grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#F1F3F2] dark:bg-[#0E1116]"
           >
             {([
-              { value: 'all', label: 'All', count: null },
-              { value: 'saved', label: 'Saved', count: savedCount },
-              { value: 'missed', label: 'Missed', count: missedCount },
+              { value: 'all', label: 'All', count: null, highlight: false },
+              { value: 'review', label: 'Review', count: dueReviewCount, highlight: dueReviewCount > 0 },
+              { value: 'saved', label: 'Saved', count: savedCount, highlight: false },
+              { value: 'missed', label: 'Missed', count: missedCount, highlight: false },
             ] as const).map((item) => {
               const active = deckFilter === item.value;
               return (
@@ -227,15 +244,21 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
                     e.currentTarget.blur();
                     onDeckFilterChange(item.value);
                   }}
-                  className={`py-1.5 px-2 text-xs font-medium rounded-md transition-all duration-150 whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50 ${
+                  className={`py-1.5 px-1 text-[11px] font-medium rounded-md transition-all duration-150 whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50 ${
                     active
                       ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
                       : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
                   }`}
                 >
                   <span>{item.label}</span>
-                  {item.count !== null && (
-                    <span className="text-[11px] font-mono tabular-nums opacity-75">
+                  {item.count !== null && item.count > 0 && (
+                    <span
+                      className={`text-[10px] font-mono tabular-nums px-1 rounded-full ${
+                        item.highlight
+                          ? 'bg-[#2F6F4E]/15 text-[#2F6F4E] dark:bg-emerald-400/20 dark:text-emerald-300 font-semibold'
+                          : 'opacity-75'
+                      }`}
+                    >
                       {item.count}
                     </span>
                   )}
@@ -277,10 +300,16 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
           ) : deckEmpty && deckFilter !== 'all' ? (
             <div className="space-y-1">
               <h2 className="text-base font-semibold tracking-tight text-[#111827] dark:text-[#F0F3F7]">
-                {deckFilter === 'saved' ? 'No saved puzzles' : 'No missed puzzles'}
+                {deckFilter === 'review'
+                  ? 'All caught up'
+                  : deckFilter === 'saved'
+                  ? 'No saved puzzles'
+                  : 'No missed puzzles'}
               </h2>
               <p className="text-xs text-[#525866] dark:text-[#8B949E] leading-relaxed">
-                {deckFilter === 'saved'
+                {deckFilter === 'review'
+                  ? formatNextReviewTime(nextReviewDueAt)
+                  : deckFilter === 'saved'
                   ? 'Tap the bookmark icon on any puzzle to save it for later replay.'
                   : 'Wrong first attempts and revealed solutions are collected here automatically.'}
               </p>
@@ -295,6 +324,15 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
 
         {puzzle && (
           <div className="flex items-center gap-1.5 shrink-0">
+            <ShareExportMenu
+              fen={boardFen || puzzle.fen}
+              orientation={orientation}
+              boardStyle={boardStyle}
+              lastMove={lastMove}
+              filenamePrefix={`tactica-puzzle-${puzzle.motifKey}`}
+              compact
+              align="right"
+            />
             <button
               type="button"
               onClick={(e) => {
@@ -611,7 +649,9 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
             }`}
           >
             <span>
-              {deckFilter === 'saved'
+              {deckFilter === 'review'
+                ? 'Next Due Puzzle'
+                : deckFilter === 'saved'
                 ? 'Next Saved Puzzle'
                 : deckFilter === 'missed'
                 ? 'Next Missed Puzzle'

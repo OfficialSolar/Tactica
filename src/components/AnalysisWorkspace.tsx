@@ -28,7 +28,10 @@ import {
   StockfishVariant,
 } from '../types/chess';
 import { EngineStatus, SingleEvalResult } from '../engine/stockfishClient';
+import { isFullEngineCached, subscribeEngineCacheChange } from '../engine/engineCache';
 import { stockfishService } from '../engine/stockfishService';
+import { EngineDownloadModal } from './EngineDownloadModal';
+import { ShareExportMenu } from './ShareExportMenu';
 import {
   AnalysisTree,
   START_FEN,
@@ -116,6 +119,8 @@ interface AnalysisWorkspaceProps {
   onEvalBarStateChange?: (visible: boolean) => void;
   initialPgn?: string | null;
   onInitialPgnConsumed?: () => void;
+  initialFen?: string | null;
+  onInitialFenConsumed?: () => void;
 }
 
 const SF_OWNER_ID = 'analysis';
@@ -134,6 +139,8 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
   onEvalBarStateChange,
   initialPgn,
   onInitialPgnConsumed,
+  initialFen,
+  onInitialFenConsumed,
 }) => {
   // Core analysis tree & navigation state
   const [tree, setTree] = useState<AnalysisTree>(() => createTreeFromFen(START_FEN));
@@ -144,6 +151,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
   // Stockfish 19 engine state
   const [engineEnabled, setEngineEnabled] = useState<boolean>(true);
   const [variant, setVariant] = useState<StockfishVariant>('lite');
+  const [downloadModalOpen, setDownloadModalOpen] = useState<boolean>(false);
   const [engineStatus, setEngineStatus] = useState<EngineStatus>('loading');
   const [engineStatusMessage, setEngineStatusMessage] = useState<string>('Loading Stockfish 19 Lite...');
   const [depthForFen, setDepthForFen] = useState<{ fen: string; depth: number }>({
@@ -376,6 +384,31 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
       stockfishService.release(SF_OWNER_ID);
     };
   }, [isActive, variant]);
+
+  // If the user clears the cached Stockfish 19 Full binary from Settings, switch cleanly back to Lite
+  useEffect(() => {
+    return subscribeEngineCacheChange(() => {
+      void isFullEngineCached().then((cached) => {
+        if (!cached) {
+          setVariant((curr) => (curr === 'full' ? 'lite' : curr));
+        }
+      });
+    });
+  }, []);
+
+  const handleSelectVariant = useCallback((next: StockfishVariant) => {
+    if (next === 'lite') {
+      setVariant('lite');
+      return;
+    }
+    void isFullEngineCached().then((cached) => {
+      if (cached) {
+        setVariant('full');
+      } else {
+        setDownloadModalOpen(true);
+      }
+    });
+  }, []);
 
   // Clear hovered engine line when position changes
   useEffect(() => {
@@ -894,6 +927,25 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
     onInitialPgnConsumed?.();
   }, [initialPgn, loadPgnString, onInitialPgnConsumed]);
 
+  useEffect(() => {
+    if (!initialFen) return;
+    try {
+      const nextTree = createTreeFromFen(initialFen);
+      reviewTokenRef.current++;
+      setIsReviewing(false);
+      setHasCompletedReview(false);
+      setTree(nextTree);
+      setCurrentNodeId('root');
+      setPanelTab('analyze');
+      setPgnText('');
+      setPgnError(null);
+      setPgnNotice(null);
+    } catch {
+      // Ignore invalid shared FEN
+    }
+    onInitialFenConsumed?.();
+  }, [initialFen, onInitialFenConsumed]);
+
   const handlePgnFileChange = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
@@ -1140,7 +1192,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
     : 'Calculating...';
 
   return (
-    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,656px)_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
+    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,calc(100dvh-210px),var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
       {/* Left Column: Mobile top engine line + Centered animated BoardStage + Mobile 1-row controls */}
       <div className="w-full min-w-0 flex flex-col items-center">
         {/* Mobile slim single-line top engine bar */}
@@ -1149,7 +1201,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
             type="button"
             disabled={positionMeta.isTerminal || !topLine || topLine.pvUci.length === 0}
             onClick={() => !positionMeta.isTerminal && topLine && handlePlayEngineLine(topLine)}
-            className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px))] mx-auto mb-1.5 h-9 px-2.5 rounded-xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#242B35] flex items-center gap-2 text-left disabled:cursor-default cursor-pointer"
+            className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px),var(--tactica-board-max,656px))] mx-auto mb-1.5 h-9 px-2.5 rounded-xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#242B35] flex items-center gap-2 text-left disabled:cursor-default cursor-pointer"
           >
             <span
               className={`min-w-[44px] px-1.5 text-center py-0.5 rounded text-[11px] font-mono font-semibold tabular-nums shrink-0 ${
@@ -1181,7 +1233,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
           const resultBadge =
             tree.headers.Result && tree.headers.Result !== '*' ? tree.headers.Result : null;
           return (
-            <div className="w-full max-w-[min(100%,calc(100dvh-210px))] lg:max-w-[656px] mx-auto mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-[#111827] dark:text-[#F0F3F7] px-0.5 select-none">
+            <div className="w-full max-w-[min(100%,calc(100dvh-210px),var(--tactica-board-max,656px))] mx-auto mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-[#111827] dark:text-[#F0F3F7] px-0.5 select-none">
               <div className="flex items-center gap-2 min-w-0">
                 <span
                   aria-hidden="true"
@@ -1245,7 +1297,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
           const nameFor = (side: Side) =>
             side === 'w' ? tree.headers.White || 'White' : tree.headers.Black || 'Black';
           return (
-            <div className="w-full max-w-[min(100%,calc(100dvh-210px))] lg:max-w-[656px] mx-auto mt-1.5 flex items-center gap-2 text-xs font-medium text-[#111827] dark:text-[#F0F3F7] px-0.5 select-none">
+            <div className="w-full max-w-[min(100%,calc(100dvh-210px),var(--tactica-board-max,656px))] mx-auto mt-1.5 flex items-center gap-2 text-xs font-medium text-[#111827] dark:text-[#F0F3F7] px-0.5 select-none">
               <span
                 aria-hidden="true"
                 className={`w-3 h-3 rounded-[2px] border shrink-0 ${
@@ -1329,7 +1381,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
       </div>
 
       {/* Right Column: Clean Single-Surface Analysis / Board Editor / PGN Panel */}
-      <aside className="w-full max-w-[656px] lg:max-w-none mx-auto bg-white dark:bg-[#161B22] rounded-2xl border border-[#E4E7EC] dark:border-[#242B35] shadow-[0_8px_24px_-14px_rgba(15,23,42,0.12)] dark:shadow-none flex flex-col overflow-hidden">
+      <aside className="w-full max-w-[var(--tactica-board-max,656px)] lg:max-w-none mx-auto bg-white dark:bg-[#161B22] rounded-2xl border border-[#E4E7EC] dark:border-[#242B35] shadow-[0_8px_24px_-14px_rgba(15,23,42,0.12)] dark:shadow-none flex flex-col">
         {/* Top Sub-Tab Switcher: Analyze | Edit Board | PGN */}
         <div className="px-4 pt-3.5 pb-3 border-b border-[#ECEEEB] dark:border-[#242B35] flex items-center justify-between gap-2">
           <div
@@ -1476,11 +1528,11 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
                         <button
                           key={opt.value}
                           type="button"
-                          onClick={() => setVariant(opt.value)}
+                          onClick={() => handleSelectVariant(opt.value)}
                           title={
                             opt.value === 'lite'
-                              ? 'Stockfish 19 Lite (fast, ~1.8 MB)'
-                              : 'Stockfish 19 Full (maximum strength, larger WASM)'
+                              ? 'Stockfish 19 Lite (fast, ~1.8 MB bundled)'
+                              : 'Stockfish 19 Full (maximum strength, ~95 MB one-time download)'
                           }
                           className={`px-2 py-1 text-[11px] font-medium rounded-md transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                             active
@@ -1800,6 +1852,17 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
                   )}
                   <span>{copiedFlag === 'fen' ? 'Copied' : 'FEN'}</span>
                 </button>
+                <ShareExportMenu
+                  fen={currentFen}
+                  pgn={exportablePgn || undefined}
+                  orientation={orientation}
+                  boardStyle={boardStyle}
+                  lastMove={lastMove}
+                  filenamePrefix="tactica-analysis"
+                  compact
+                  align="right"
+                  direction="up"
+                />
               </div>
 
             </div>
@@ -1842,6 +1905,15 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
           />
         )}
       </aside>
+
+      <EngineDownloadModal
+        open={downloadModalOpen}
+        onClose={() => setDownloadModalOpen(false)}
+        onCompleted={() => {
+          setDownloadModalOpen(false);
+          setVariant('full');
+        }}
+      />
     </div>
   );
 });

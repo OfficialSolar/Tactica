@@ -122,9 +122,6 @@ export const CLASSIC_BANK: Record<Difficulty, ClassicBankEntry[]> = {
       maxPlayerMoves: 2,
       expectedFirstMoveUcis: ['c4f7'],
       allowStartingDeficit: true,
-      variants: [
-        { fen: 'rn1qkbnr/ppp2ppp/3p4/4N3/2B1P3/2N5/PPPP1PPP/R1BbK2R w KQkq - 0 5', expectedFirstMoveUcis: ['c4f7'] },
-      ],
     },
     // Legal's Trap post-Bxd1 exact mate in 2
     { fen: 'rn1qkbnr/ppp2ppp/3p4/4N3/2B1P3/2N5/PPPP1PPP/R1BbK2R w KQkq - 0 5', motifHint: 'Opening Trap', motifKey: 'classic_m_legals_m2', searchDepth: 6, maxPlayerMoves: 2, expectedFirstMoveUcis: ['c4f7'], allowStartingDeficit: true },
@@ -149,22 +146,16 @@ export const CLASSIC_BANK: Record<Difficulty, ClassicBankEntry[]> = {
       maxPlayerMoves: 3,
       expectedFirstMoveUcis: ['f7h6'],
       allowStartingDeficit: true,
-      variants: [
-        { fen: 'q4rk1/1n3Npp/8/8/2Q5/7P/5PP1/6K1 w - - 0 1', expectedFirstMoveUcis: ['f7h6'] },
-      ],
     },
     // Classic Underpromotion Study (alternate Queen placement)
     {
-      fen: '7b/5Ppk/7p/8/6R1/1B1q4/PPP5/1K6 w - - 0 1',
+      fen: '7b/5Ppk/7p/8/6R1/1B6/PPP1q3/1K6 w - - 0 1',
       motifHint: 'Underpromotion Mate',
       motifKey: 'classic_h_underpromo_var',
       searchDepth: 5,
       maxPlayerMoves: 1,
       expectedFirstMoveUcis: ['f7f8n'],
       allowStartingDeficit: true,
-      variants: [
-        { fen: '7b/5Ppk/7p/8/6R1/1B6/PPP1q3/1K6 w - - 0 1', expectedFirstMoveUcis: ['f7f8n'] },
-      ],
     },
   ],
 };

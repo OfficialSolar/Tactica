@@ -960,7 +960,7 @@ function synthHardInterference(): CandidatePosition {
  * 1. Qxh7+! Kxh7 2. Rh3+ Kg8 3. Rh8# (White pawn on f5 covers g6!)
  */
 function synthHardArabianSacMate(): CandidatePosition {
-  const rf = randInt(2, 4);
+  const rf = randInt(4, 5);
   const b2 = new BoardBuilder();
   b2.set(0, 6, 'k'); // g8
   b2.set(0, 5, 'r'); // f8

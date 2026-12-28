@@ -199,50 +199,52 @@ function procMedBishopSkewerM2(): CandidatePosition {
 
 function procMedKnightForkKQM2(): CandidatePosition {
   const b = new BoardBuilder();
-  const useQueen = Math.random() < 0.7;
-  // 1. Ne7+! forks g8 & c8
-  b.set(0, 6, 'k');
-  b.set(0, 2, useQueen ? 'q' : 'r');
-  b.set(1, 6, 'p');
-  b.set(1, 7, 'p');
-  b.set(2, 6, 'p');
-  const [nr, nf] = pick<Array<number>>([[3, 5], [2, 2]]);
-  b.set(nr, nf, 'N');
-  b.set(7, 6, 'K');
-  b.set(6, 5, 'P');
-  b.set(6, 6, 'P');
-  b.set(5, 7, 'P');
-  b.set(7, 1, useQueen ? 'Q' : 'R');
-  b.set(7, 0, 'R');
-  b.set(0, 0, 'r');
-  b.set(1, 0, 'n');
-  b.set(2, 1, 'p');
-  b.set(5, 1, 'P');
+  // 1. Nf6+! forks Kh7 and Qd7 (distinct from easy_knight_fork and expanded rank/file forks)
+  b.set(1, 7, 'k'); // h7
+  b.set(1, 3, 'q'); // d7
+  b.set(1, 5, 'p'); // f7
+  b.set(2, 6, 'p'); // g6
+  b.set(2, 7, 'p'); // h6
+  b.set(4, 4, 'N'); // e4 -> 1. Nf6+!
+  b.set(7, 1, 'K'); // b1
+  b.set(7, 0, 'Q'); // a1 (balanced, passive behind a2/b2)
+  b.set(6, 0, 'P'); // a2
+  b.set(6, 1, 'P'); // b2
+  b.set(5, 2, 'P'); // c3 (luft)
+  b.set(0, 0, 'n'); // a8 (balances Knight; cannot defend d7 or f6)
+  const qside = pick<'a6' | 'b7'>(['a6', 'b7']);
+  if (qside === 'a6') {
+    b.set(2, 0, 'p'); // a6
+    b.set(6, 3, 'P'); // d2
+  } else {
+    b.set(1, 1, 'p'); // b7
+    b.set(6, 3, 'P'); // d2
+  }
   return finalizeBuilder(b, 'Knight Fork', 'proc_m_knight_fork_kq_m2', 6, 2, true, {
-    expectedFirstMoveUcis: [`${String.fromCharCode(97 + nf)}${8 - nr}e7`],
+    expectedFirstMoveUcis: ['e4f6'],
   });
 }
 
 function procMedKnightForkKRM2(): CandidatePosition {
   const b = new BoardBuilder();
-  // 1. Nc7+! forks e8 & a8
-  b.set(0, 4, 'k');
-  b.set(0, 0, 'r');
-  b.set(1, 4, 'p');
-  b.set(1, 5, 'p');
-  b.set(1, 0, 'p');
-  const [nr, nf] = pick<Array<number>>([[3, 1], [3, 3]]);
+  // 1. Nd7+! forks Kf8 and Rb8 (distinct from easy_knight_fork and expanded forks)
+  b.set(0, 5, 'k'); // f8
+  b.set(0, 1, 'r'); // b8
+  b.set(1, 4, 'p'); // e7
+  b.set(1, 5, 'p'); // f7
+  b.set(1, 6, 'p'); // g7
+  b.set(1, 0, 'p'); // a7
+  const [nr, nf] = pick<Array<number>>([[3, 2], [3, 4]]); // c5 or e5 -> 1. Nd7+!
   b.set(nr, nf, 'N');
-  b.set(7, 6, 'K');
-  b.set(6, 5, 'P');
-  b.set(6, 6, 'P');
-  b.set(5, 7, 'P');
-  b.set(7, 0, 'R');
-  b.set(0, 7, 'n');
-  b.set(5, 0, 'P');
-  b.set(2, 7, 'p');
+  b.set(7, 2, 'K'); // c1
+  b.set(7, 0, 'R'); // a1 (balanced Rook)
+  b.set(6, 0, 'P'); // a2
+  b.set(6, 1, 'P'); // b2
+  b.set(6, 2, 'P'); // c2
+  b.set(5, 3, 'P'); // d3 (luft)
+  b.set(0, 7, 'n'); // h8 (balances Knight; cannot reach d7 or b8)
   return finalizeBuilder(b, 'Knight Fork', 'proc_m_knight_fork_kr_m2', 6, 2, true, {
-    expectedFirstMoveUcis: [`${String.fromCharCode(97 + nf)}${8 - nr}c7`],
+    expectedFirstMoveUcis: [`${String.fromCharCode(97 + nf)}${8 - nr}d7`],
   });
 }
 
@@ -521,25 +523,23 @@ function procHardUnderpromoMateM1(): CandidatePosition {
 
 function procHardArabianSacM3(): CandidatePosition {
   const b = new BoardBuilder();
-  // 1. Qxh7+! Kxh7 2. Rh3+ Kg8 3. Rh8# (Bb2 defends h8)
-  b.set(0, 6, 'k');
-  b.set(0, 5, 'r');
-  b.set(1, 5, 'p');
-  b.set(1, 7, 'p');
-  b.set(2, 6, 'p');
-  b.set(3, 7, 'Q');
-  const rf = randInt(2, 4);
-  b.set(5, rf, 'R');
-  b.set(6, 1, 'B');
-  b.set(7, 2, 'K');
-  b.set(6, 2, 'P');
-  b.set(6, 3, 'P');
-  b.set(5, 3, 'P');
-  b.set(0, 0, 'r');
-  b.set(2, 0, 'q');
-  b.set(2, 1, 'p');
-  return finalizeBuilder(b, 'Arabian Mate', 'proc_h_arabian_sac_m3', 6, 3, true, {
-    expectedFirstMoveUcis: ['h5h7'],
+  // Damiano corridor sacrifice M3: 1. Rh8+! Kxh8 2. Qh4+ Kg8 3. Qh7#
+  // Black queen on d3 eyes g6, refuting quiet moves with ...Qxg6!
+  b.set(0, 6, 'k'); // g8
+  b.set(0, 5, 'r'); // f8
+  b.set(1, 6, 'p'); // g7
+  b.set(2, 5, 'p'); // f6 (keeps f7 empty and covered by Pg6)
+  b.set(2, 6, 'P'); // g6 (covers f7 & h7; cannot move)
+  const rRank = pick([3, 4]); // h5 or h4 -> 1. Rh8+! (h4 also clears h4 for Qh4+)
+  b.set(rRank, 7, 'R');
+  b.set(6, 5, 'Q'); // f2 -> 2. Qh4+!
+  b.set(7, 0, 'K'); // a1 (safe off d3-b1 diagonal)
+  b.set(6, 0, 'P'); // a2
+  b.set(6, 1, 'P'); // b2
+  b.set(5, 3, 'q'); // d3 (eyes g6 along d3-g6; cannot stop Qh4+ -> Qh7#)
+  b.set(pick([1, 2]), 0, 'p'); // a7 or a6 (balances pawns 3v3)
+  return finalizeBuilder(b, 'Corridor Sacrifice', 'proc_h_arabian_sac_m3', 6, 3, true, {
+    expectedFirstMoveUcis: [`h${8 - rRank}h8`],
     allowStartingDeficit: true,
   });
 }

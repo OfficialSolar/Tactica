@@ -90,6 +90,38 @@ jobs:
             src-tauri/target/release/bundle/msi/*.sig
           if-no-files-found: error
 
+      - name: Extract release notes from CHANGELOG.md
+        id: changelog
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tagVersion = "${{ github.ref_name }}".TrimStart('v')
+          if (-not (Test-Path "CHANGELOG.md")) {
+            Write-Error "CHANGELOG.md not found."
+            exit 1
+          }
+          $content = Get-Content -Raw -Encoding utf8 "CHANGELOG.md"
+          $escaped = [regex]::Escape($tagVersion)
+          $pattern = "(?ms)^## \[$escaped\][^\r\n]*\r?\n(.*?)(?=\r?\n## \[|\z)"
+          $match = [regex]::Match($content, $pattern)
+          if (-not $match.Success) {
+            Write-Error "Section '## [$tagVersion]' not found in CHANGELOG.md."
+            exit 1
+          }
+          $body = ($match.Groups[1].Value -replace "\r\n", "`n").Trim()
+          if ([string]::IsNullOrWhiteSpace($body)) {
+            Write-Error "Section '## [$tagVersion]' in CHANGELOG.md is empty."
+            exit 1
+          }
+          $delimiter = "EOF_CHANGELOG"
+          if ($body -match "(?m)^$delimiter$") {
+            Write-Error "Section '## [$tagVersion]' in CHANGELOG.md contains reserved delimiter '$delimiter'."
+            exit 1
+          }
+          $entry = "body<<$delimiter`n$body`n$delimiter`n"
+          [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, $entry, [System.Text.UTF8Encoding]::new($false))
+          Write-Host "Extracted changelog notes for v$tagVersion ($($body.Length) chars)"
+
       - name: Build signed installers & publish GitHub Release (on v* tag)
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -101,10 +133,129 @@ jobs:
           args: --bundles nsis,msi
           tagName: ${{ github.ref_name }}
           releaseName: Tactica v__VERSION__
+          releaseBody: ${{ steps.changelog.outputs.body }}
           releaseDraft: false
           prerelease: false
-          generateReleaseNotes: true
+          generateReleaseNotes: false
           uploadUpdaterJson: true
           updaterJsonPreferNsis: true
           uploadUpdaterSignatures: true
           uploadWorkflowArtifacts: true
+
+  build-macos:
+    name: macOS DMG (Apple Silicon)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 26.x
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26.x'
+
+      - name: Verify release tag matches app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          APP_VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          if [ "$APP_VERSION" != "$TAG_VERSION" ]; then
+            echo "::error::Tag version ($TAG_VERSION) does not match src-tauri/tauri.conf.json version ($APP_VERSION)."
+            exit 1
+          fi
+          echo "Verified version v$TAG_VERSION"
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install frontend dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Typecheck & verify curriculum
+        run: |
+          npm run lint
+          npx tsx scripts/verify-learn.ts
+
+      - name: Build unsigned Apple Silicon DMG
+        shell: bash
+        run: |
+          echo '{"bundle":{"createUpdaterArtifacts":false}}' > "$RUNNER_TEMP/tauri-macos-unsigned.json"
+          npx @tauri-apps/cli build --target aarch64-apple-darwin --bundles dmg --config "$RUNNER_TEMP/tauri-macos-unsigned.json"
+
+      - name: Upload macOS DMG as workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: Tactica-macOS-AppleSilicon-DMG
+          path: src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+  attach-macos-release:
+    name: Attach macOS DMG to GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-windows, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download macOS DMG artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: Tactica-macOS-AppleSilicon-DMG
+
+      - name: Upload macOS DMG to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "${{ github.ref_name }}" ./*.dmg --clobber
+
+  ensure-engine-release:
+    name: Ensure Stockfish 19 Full Release Asset
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check if engine-sf19-full asset exists
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view engine-sf19-full --json assets -q '.assets[].name' 2>/dev/null | grep -qx 'stockfish-19-single.wasm'; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "engine-sf19-full already has stockfish-19-single.wasm"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js 26.x
+        if: steps.check.outputs.exists == 'false'
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26.x'
+
+      - name: Download stockfish@19.0.2 and publish engine-sf19-full release
+        if: steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/sf-asset"
+          cd "$RUNNER_TEMP/sf-asset"
+          npm init -y >/dev/null
+          npm install --no-save stockfish@19.0.2
+          WASM="node_modules/stockfish/bin/stockfish-19-single.wasm"
+          ACTUAL_SHA="$(sha256sum "$WASM" | awk '{print $1}')"
+          EXPECTED_SHA="991bede2f253ebb08ff01fcc48270f4b9c8e66b12d5bd5f8d6f52eb3e3b3a740"
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::SHA-256 mismatch: expected $EXPECTED_SHA, got $ACTUAL_SHA"
+            exit 1
+          fi
+          gh release create engine-sf19-full "$WASM" \
+            --title "Stockfish 19 Full Engine Asset" \
+            --notes "Permanent asset release for the optional Stockfish 19 Full WASM binary (stockfish.js v19.0.2, GPL-3.0). Downloaded once on demand by Tactica so app updates never force a re-download." \
+            --latest=false

@@ -8,7 +8,7 @@ export type BoardMarkColor = 'amber' | 'emerald' | 'rose' | 'sky';
 const SQUARE_MARK_BG: Record<BoardMarkColor, string> = {
   amber: 'bg-amber-500/42',
   emerald: 'bg-emerald-500/40',
-  rose: 'bg-rose-500/44',
+  rose: 'bg-red-500/45',
   sky: 'bg-sky-500/40',
 };
 

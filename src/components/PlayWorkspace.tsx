@@ -55,6 +55,7 @@ import { BoardStage, EvalBarTransitionHint } from './BoardStage';
 import { BoardArrowOverlay, ChessBoard } from './ChessBoard';
 import { EvalBar } from './EvalBar';
 import { MoveBadgeGlyph, ReviewSummaryCard } from './ReviewSummaryCard';
+import { ShareExportMenu } from './ShareExportMenu';
 import { ToggleSwitch } from './ToggleSwitch';
 import { PlaySetupPanel } from './play/PlaySetupPanel';
 import { PremoveQueueBanner } from './play/PremoveQueueBanner';
@@ -1377,6 +1378,16 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
         : `Bot (${botProfile.elo})`
       : 'Black';
 
+  const shareablePgn = useMemo(() => {
+    if (history.length === 0) return '';
+    return buildPgn(history, {
+      Event: mode === 'bot' ? `Tactica vs Bot (${botProfile.elo})` : 'Tactica Local Game',
+      White: whiteLabel,
+      Black: blackLabel,
+      Result: status === 'ended' ? pgnResult : '*',
+    });
+  }, [history, mode, botProfile.elo, whiteLabel, blackLabel, status, pgnResult]);
+
   const currentOpeningName = useMemo(() => {
     if (viewPly <= 0 || history.length === 0) return null;
     const slice = history
@@ -1497,7 +1508,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
   );
 
   return (
-    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,656px)_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
+    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,calc(100dvh-210px),var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
       {/* Left Column: Mobile player bars + Centered animated BoardStage + Mobile action bar */}
       <div className="w-full min-w-0 flex flex-col items-center">
         {status !== 'setup' && (
@@ -1618,7 +1629,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
         </BoardStage>
 
         {mode === 'bot' && status === 'playing' && premoveQueue.length > 0 && (
-          <div className="w-full max-w-[min(100%,calc(100dvh-210px))] lg:max-w-[656px] mx-auto mt-1.5">
+          <div className="w-full max-w-[min(100%,calc(100dvh-210px),var(--tactica-board-max,656px))] mx-auto mt-1.5">
             <PremoveQueueBanner queue={premoveQueue} onClear={clearPremoves} />
           </div>
         )}
@@ -2008,16 +2019,28 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                 )}
               </div>
 
-              {history.length > 0 && !isReviewing && (
-                <button
-                  type="button"
-                  onClick={handleQuickAnalysis}
-                  className="w-full h-10 rounded-xl border border-[#E4E7EC] dark:border-[#2A323E] text-xs font-medium text-[#374151] dark:text-[#C9D1D9] inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-emerald-400" />
-                  {hasQuickReview ? 'Re-analyze Game' : 'Quick Analysis'}
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {history.length > 0 && !isReviewing && (
+                  <button
+                    type="button"
+                    onClick={handleQuickAnalysis}
+                    className="flex-1 h-10 rounded-xl border border-[#E4E7EC] dark:border-[#2A323E] text-xs font-medium text-[#374151] dark:text-[#C9D1D9] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-emerald-400" />
+                    {hasQuickReview ? 'Re-analyze Game' : 'Quick Analysis'}
+                  </button>
+                )}
+                <ShareExportMenu
+                  fen={displayedFen}
+                  pgn={shareablePgn || undefined}
+                  orientation={orientation}
+                  boardStyle={boardStyle}
+                  lastMove={lastMove}
+                  filenamePrefix={mode === 'bot' ? 'tactica-bot-game' : 'tactica-local-game'}
+                  align="right"
+                  direction="up"
+                />
+              </div>
             </div>
           </div>
         )}
@@ -2025,7 +2048,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
 
       {/* Right Column: Setup (both viewports) / Active Play & Summary (desktop only) */}
       <aside
-        className={`w-full max-w-[656px] lg:max-w-none mx-auto bg-white dark:bg-[#161B22] rounded-2xl border border-[#E4E7EC] dark:border-[#242B35] shadow-[0_8px_24px_-14px_rgba(15,23,42,0.12)] dark:shadow-none overflow-hidden ${
+        className={`w-full max-w-[var(--tactica-board-max,656px)] lg:max-w-none mx-auto bg-white dark:bg-[#161B22] rounded-2xl border border-[#E4E7EC] dark:border-[#242B35] shadow-[0_8px_24px_-14px_rgba(15,23,42,0.12)] dark:shadow-none ${
           status !== 'setup' ? 'hidden lg:block' : ''
         }`}
       >
@@ -2157,6 +2180,17 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                       {resultText}
                     </div>
                   </div>
+                  <ShareExportMenu
+                    fen={displayedFen}
+                    pgn={shareablePgn || undefined}
+                    orientation={orientation}
+                    boardStyle={boardStyle}
+                    lastMove={lastMove}
+                    filenamePrefix={mode === 'bot' ? 'tactica-bot-game' : 'tactica-local-game'}
+                    compact
+                    align="right"
+                    direction="down"
+                  />
                 </div>
 
                 {isReviewing ? (
@@ -2556,13 +2590,26 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                 </>
               )}
 
-              <button
-                type="button"
-                onClick={handleNewGame}
-                className="w-full h-8 rounded-lg text-[11px] font-medium text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] transition-colors cursor-pointer"
-              >
-                New Game Settings
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleNewGame}
+                  className="flex-1 h-8 rounded-lg text-[11px] font-medium text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] transition-colors cursor-pointer"
+                >
+                  New Game Settings
+                </button>
+                <ShareExportMenu
+                  fen={displayedFen}
+                  pgn={shareablePgn || undefined}
+                  orientation={orientation}
+                  boardStyle={boardStyle}
+                  lastMove={lastMove}
+                  filenamePrefix={mode === 'bot' ? 'tactica-bot-game' : 'tactica-local-game'}
+                  compact
+                  align="right"
+                  direction="up"
+                />
+              </div>
             </div>
           </div>
         )}

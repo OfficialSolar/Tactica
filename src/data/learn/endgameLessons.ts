@@ -64,18 +64,19 @@ export const ENDGAME_LESSONS: LearnLesson[] = [
         id: 'end-sq-1',
         type: 'explain',
         title: 'Draw the Diagonal Box',
-        fen: '8/8/8/P7/8/5k2/8/6K1 w - - 0 1',
+        fen: '8/8/8/6P1/3k4/8/K7/8 w - - 0 1',
         orientation: 'w',
         coaching:
-          'Draw a square from the passed pawn to its promotion rank (a5–a8–d8–d5). If the defending king steps inside that square on its turn, it catches the pawn; if it stays outside, the pawn queens untouchable.',
-        arrows: [{ from: 'a5', to: 'a6', color: 'emerald' }],
+          'Draw a square from the passed pawn to its promotion rank (g5–g8–d8–d5). If Black were to move, ...Ke5 would step inside and catch the pawn; with White to move, g6 shrinks the square to e6–g8–e8–g6 so the king on d4 stays permanently outside.',
+        arrows: [{ from: 'g5', to: 'g6', color: 'emerald' }],
         squareHighlights: [
-          { square: 'a5', color: 'amber' },
+          { square: 'g5', color: 'amber' },
           { square: 'd5', color: 'amber' },
-          { square: 'a8', color: 'amber' },
+          { square: 'g8', color: 'amber' },
           { square: 'd8', color: 'amber' },
+          { square: 'd4', color: 'rose' },
         ],
-        demoLine: ['a6'],
+        demoLine: ['g6', 'Ke5', 'g7', 'Kf6', 'g8=Q'],
       },
       {
         id: 'end-sq-2',
@@ -118,16 +119,18 @@ export const ENDGAME_LESSONS: LearnLesson[] = [
       {
         id: 'end-key-1',
         type: 'explain',
-        title: 'Two Ranks Ahead Rule',
-        fen: '8/3k4/8/8/3P4/3K4/8/8 w - - 0 1',
+        title: 'One Rank Ahead on the 5th',
+        fen: '2k5/8/1K6/2P5/8/8/8/8 w - - 0 1',
         orientation: 'w',
         coaching:
-          'For a pawn on its own half (ranks 2–4), its three key squares lie two ranks ahead on its file and both adjacent files (here c6, d6, e6). Reach any key square with your king and the pawn wins regardless of whose move it is!',
+          'For a pawn on its own half (ranks 2–4), its three key squares lie two ranks ahead. Once a non-rook pawn crosses to the 5th rank (here c5), the key squares sit just one rank ahead (b6, c6, d6). Occupying b6 already wins — stepping to c6 guarantees promotion!',
+        arrows: [{ from: 'b6', to: 'c6', color: 'emerald' }],
         squareHighlights: [
+          { square: 'b6', color: 'emerald' },
           { square: 'c6', color: 'emerald' },
           { square: 'd6', color: 'emerald' },
-          { square: 'e6', color: 'emerald' },
         ],
+        demoLine: ['Kc6', 'Kb8', 'Kd7'],
       },
       {
         id: 'end-key-2',
@@ -157,15 +160,20 @@ export const ENDGAME_LESSONS: LearnLesson[] = [
         id: 'end-luc-1',
         type: 'explain',
         title: 'Building the Bridge',
-        fen: '1K1k4/1P6/8/8/8/8/r7/2R5 w - - 0 1',
+        fen: '5K2/2k2P2/8/8/8/8/r7/3R4 w - - 0 1',
         orientation: 'w',
         coaching:
-          'The Lucena Position arises when your pawn reaches the 7th rank, your king sits in front of it, and the enemy king is cut off by a file. Lift your rook to the 4th rank so it can later step sideways to block rear checks — that is building the bridge.',
+          'The Lucena Position arises when your pawn reaches the 7th rank, your king sits in front of it, and the enemy king is cut off (here on the c-file by the rook on d1). Lift your rook to the 4th rank with Rd4 so it can later swing to f4 and shield rear checks — building the bridge!',
         arrows: [
-          { from: 'c1', to: 'c4', color: 'emerald' },
-          { from: 'b8', to: 'a7', color: 'amber', opacity: 0.7 },
+          { from: 'd1', to: 'd4', color: 'emerald' },
+          { from: 'd4', to: 'f4', color: 'sky', opacity: 0.7 },
+          { from: 'f8', to: 'g7', color: 'amber', opacity: 0.7 },
         ],
-        squareHighlights: [{ square: 'c4', color: 'emerald' }],
+        squareHighlights: [
+          { square: 'd4', color: 'emerald' },
+          { square: 'f4', color: 'sky' },
+        ],
+        demoLine: ['Rd4', 'Rf2', 'Kg7', 'Rg2+', 'Kf6', 'Rf2+', 'Kg6', 'Rg2+', 'Kf5', 'Rf2+', 'Rf4'],
       },
       {
         id: 'end-luc-2',
@@ -206,16 +214,20 @@ export const ENDGAME_LESSONS: LearnLesson[] = [
       {
         id: 'end-ph-1',
         type: 'explain',
-        title: 'The 6th-Rank Wall',
-        fen: '3k4/8/r7/3P4/4K3/8/8/7R b - - 0 1',
+        title: 'Phase 2: Drop to the Back Rank',
+        fen: '2k5/6R1/2P4r/3K4/8/8/8/8 b - - 0 1',
         orientation: 'b',
         coaching:
-          'When defending a pawn down with rooks, park your rook on the 6th rank (your 3rd rank). That blocks the enemy king from ever stepping ahead of its pawn — and the instant the pawn pushes to the 6th rank, drop your rook to the back rank and check endlessly.',
-        arrows: [{ from: 'a6', to: 'f6', color: 'emerald' }],
-        squareHighlights: [
-          { square: 'd6', color: 'emerald' },
-          { square: 'e6', color: 'emerald' },
+          'The Philidor Defense has two phases. First, park your rook on the 6th rank (your 3rd rank) to keep the enemy king behind its pawn. The moment the pawn pushes onto the 6th rank (here c6), drop your rook all the way to the 1st rank with ...Rh1 to unleash endless rear checks.',
+        arrows: [
+          { from: 'h6', to: 'h1', color: 'emerald' },
+          { from: 'h1', to: 'c1', color: 'amber', opacity: 0.7 },
         ],
+        squareHighlights: [
+          { square: 'c6', color: 'amber' },
+          { square: 'c1', color: 'emerald' },
+        ],
+        demoLine: ['Rh1', 'Kc5', 'Rc1+', 'Kd6', 'Rd1+'],
       },
       {
         id: 'end-ph-2',
@@ -258,12 +270,19 @@ export const ENDGAME_LESSONS: LearnLesson[] = [
         id: 'end-qp7-1',
         type: 'explain',
         title: 'Force the King Onto the Promotion Square',
-        fen: '8/8/8/8/6Q1/8/2K1pk2/8 w - - 0 1',
+        fen: '8/8/8/5K2/8/8/1pk5/5Q2 w - - 0 1',
         orientation: 'w',
         coaching:
-          'Against a central pawn on the 7th rank, give precise checks to drive the defending king away or block its own pawn. Every time it steps in front of the pawn, bring your own king one square closer.',
-        arrows: [{ from: 'g4', to: 'f4', color: 'emerald' }],
-        squareHighlights: [{ square: 'e1', color: 'amber' }],
+          'Against a knight or central pawn on the 7th rank (b, d, e, or g files — watch out for stalemate draws with rook or bishop pawns!), use checks and pins to drive the enemy king onto the promotion square. Once it blocks its own pawn on b1, march your king closer.',
+        arrows: [
+          { from: 'f1', to: 'c4', color: 'emerald' },
+          { from: 'c4', to: 'b3', color: 'amber', opacity: 0.7 },
+        ],
+        squareHighlights: [
+          { square: 'b1', color: 'amber' },
+          { square: 'b2', color: 'rose' },
+        ],
+        demoLine: ['Qc4+', 'Kd2', 'Qb3', 'Kc1', 'Qc3+', 'Kb1', 'Ke4'],
       },
       {
         id: 'end-qp7-2',
@@ -289,13 +308,20 @@ export const ENDGAME_LESSONS: LearnLesson[] = [
         id: 'end-rm-1',
         type: 'explain',
         title: 'Open Files & Passed Pawns',
-        fen: '6k1/5ppp/8/8/3b4/8/5PPP/3R2K1 w - - 0 1',
+        fen: '8/p4p1k/6p1/8/2n5/7P/5PP1/4R1K1 w - - 0 1',
         orientation: 'w',
         coaching:
-          'A rook shines on open files and when attacking scattered pawns on both flanks. Keep your rook active, avoid passive blockades, and target squares the minor piece cannot defend simultaneously.',
-        arrows: [{ from: 'd1', to: 'd4', color: 'emerald' }],
-        squareHighlights: [{ square: 'd4', color: 'amber' }],
-        demoLine: ['Rxd4'],
+          'A rook shines on open files and the 7th rank, especially when attacking scattered pawns on both flanks. Here Re7 targets both a7 and f7 at once — Black’s short-range knight cannot defend both sides simultaneously, so one pawn must fall.',
+        arrows: [
+          { from: 'e1', to: 'e7', color: 'emerald' },
+          { from: 'e7', to: 'a7', color: 'amber', opacity: 0.75 },
+          { from: 'e7', to: 'f7', color: 'amber', opacity: 0.75 },
+        ],
+        squareHighlights: [
+          { square: 'a7', color: 'rose' },
+          { square: 'f7', color: 'rose' },
+        ],
+        demoLine: ['Re7', 'Kg7', 'Rxa7'],
       },
       {
         id: 'end-rm-2',

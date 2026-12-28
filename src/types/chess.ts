@@ -165,12 +165,22 @@ export interface PremoveItem {
   promotion?: PromotionPiece;
 }
 
-export type PuzzleDeckFilter = 'all' | 'saved' | 'missed';
+export type PuzzleDeckFilter = 'all' | 'review' | 'saved' | 'missed';
+
+export interface PuzzleReviewMeta {
+  intervalDays: number;
+  easeFactor: number;
+  nextReviewAt: number; // epoch ms
+  streak: number;
+  lastReviewedAt: number; // epoch ms
+  lastResult: 'solved' | 'missed';
+}
 
 export interface StoredPuzzleEntry {
   puzzle: Puzzle;
   addedAt: string;
   missCount?: number;
+  review?: PuzzleReviewMeta;
 }
 
 export interface SavedGameRecord {
