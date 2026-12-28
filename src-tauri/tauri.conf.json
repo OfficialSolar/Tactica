@@ -51,7 +51,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERFNDE5NzdFRkYyRkRFQUQKUldTdDNpLy9mcGRCM3ZSYUZsd0pyVzh5eFA1bmxaNkJRbStyTjFoU0t3b3JWZWNvMEVHcVZ1ME0K",
       "endpoints": [
         "https://github.com/OfficialSolar/Tactica/releases/latest/download/latest.json"
       ],
