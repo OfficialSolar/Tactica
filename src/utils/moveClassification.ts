@@ -149,16 +149,19 @@ function isSacrificeMove(
   moverSide: Side
 ): boolean {
   try {
-    const before = new Chess(fenBefore);
     const after = new Chess(fenAfter);
-    const oppSide: Side = moverSide === 'w' ? 'b' : 'w';
-
     // Check if the moved piece itself lands on a square where the opponent can win it
     const landed = after.get(playedTo as Parameters<Chess['get']>[0]);
     if (!landed || landed.color !== moverSide || landed.type === 'k' || landed.type === 'p') {
       return false;
     }
 
+    const oppSide: Side = moverSide === 'w' ? 'b' : 'w';
+    const oppMoves = after.moves({ verbose: true });
+    const capturesOnLanded = oppMoves.filter((m) => m.to === playedTo && m.captured);
+    if (capturesOnLanded.length === 0) return false;
+
+    const before = new Chess(fenBefore);
     const landedVal = PIECE_VALUES[landed.type] ?? 0;
     const matDiffBefore = countMaterialForSide(before, moverSide) - countMaterialForSide(before, oppSide);
     const matDiffAfter = countMaterialForSide(after, moverSide) - countMaterialForSide(after, oppSide);
@@ -166,33 +169,40 @@ function isSacrificeMove(
     // Don't label simple recaptures or massive already-up-a-queen positions as brilliant unless truly sacrificing
     if (matDiffBefore > 6) return false;
 
-    const oppMoves = after.moves({ verbose: true });
-    const capturesOnLanded = oppMoves.filter((m) => m.to === playedTo && m.captured);
-    if (capturesOnLanded.length === 0) return false;
+    const capturedVal = Math.max(0, matDiffAfter - matDiffBefore);
 
-    const minAttackerVal = Math.min(...capturesOnLanded.map((m) => PIECE_VALUES[m.piece] ?? 9));
+    let minAttacker = capturesOnLanded[0];
+    let minAttackerVal = PIECE_VALUES[minAttacker.piece] ?? 9;
+    for (let i = 1; i < capturesOnLanded.length; i++) {
+      const val = PIECE_VALUES[capturesOnLanded[i].piece] ?? 9;
+      if (val < minAttackerVal) {
+        minAttacker = capturesOnLanded[i];
+        minAttackerVal = val;
+      }
+    }
 
-    // Either a lower-value piece attacks the moved piece (e.g. pawn/knight attacks queen/rook),
-    // or the piece is left completely hanging for a capture.
-    if (minAttackerVal < landedVal) {
+    // Lower-value attacker wins net material even if recaptured
+    if (landedVal - minAttackerVal > capturedVal) {
       return true;
     }
 
-    // Check if the piece is undefended (opponent capturing leaves us unable to recapture safely)
-    const testAfterCapture = new Chess(fenAfter);
-    try {
-      const cap = testAfterCapture.move({
-        from: capturesOnLanded[0].from,
-        to: capturesOnLanded[0].to,
-        promotion: capturesOnLanded[0].promotion,
-      });
-      if (!cap) return false;
-      const recaptures = testAfterCapture.moves({ verbose: true }).filter((m) => m.to === playedTo);
-      if (recaptures.length === 0 && matDiffAfter <= matDiffBefore) {
-        return true;
+    // Check if the piece is undefended against the lowest-value capturer
+    if (landedVal > capturedVal) {
+      const testAfterCapture = new Chess(fenAfter);
+      try {
+        const cap = testAfterCapture.move({
+          from: minAttacker.from,
+          to: minAttacker.to,
+          promotion: minAttacker.promotion,
+        });
+        if (!cap) return false;
+        const recaptures = testAfterCapture.moves({ verbose: true }).filter((m) => m.to === playedTo);
+        if (recaptures.length === 0) {
+          return true;
+        }
+      } catch {
+        return false;
       }
-    } catch {
-      return false;
     }
 
     return false;
@@ -313,7 +323,8 @@ export function classifyMoveEnhanced(input: EnhancedClassifyInput): EnhancedClas
     return { classification: 'good', accuracy };
   }
 
-  // 6. Miss: Opponent just blundered / missed, or we threw away a crushing win/mate into equality/loss
+  // 6. Miss: Opponent just blundered / missed, or we threw away a crushing win/mate into equality/loss.
+  // Restrict "miss" to non-losing outcomes; catastrophic drops into lost/mated positions are blunders.
   const prevWasBlunderOrMistake =
     prevOpponentClassification === 'blunder' || prevOpponentClassification === 'miss';
   const threwClearWin =
@@ -321,12 +332,20 @@ export function classifyMoveEnhanced(input: EnhancedClassifyInput): EnhancedClas
     (mateBefore !== null &&
       ((moverSide === 'w' && mateBefore > 0) || (moverSide === 'b' && mateBefore < 0)) &&
       (mateAfter === null || (moverSide === 'w' ? mateAfter <= 0 : mateAfter >= 0)));
+  const allowsMateAgainstMover =
+    mateAfter !== null && (moverSide === 'w' ? mateAfter < 0 : mateAfter > 0);
 
   if ((prevWasBlunderOrMistake && winLoss >= 14) || (threwClearWin && winLoss >= 12)) {
-    return { classification: 'miss', accuracy };
+    if (moverProbAfter >= 35 && !allowsMateAgainstMover) {
+      return { classification: 'miss', accuracy };
+    }
+    return { classification: 'blunder', accuracy };
   }
 
   // 7. Inaccuracy / Mistake / Blunder
+  if (allowsMateAgainstMover && mateBefore === null) {
+    return { classification: 'blunder', accuracy };
+  }
   if (winLoss <= 12.5) {
     return { classification: 'inaccuracy', accuracy };
   }

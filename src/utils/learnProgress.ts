@@ -136,6 +136,11 @@ export function computeStarRating(mistakes: number, hintsUsed: number): 1 | 2 | 
   return 1;
 }
 
+/** Compute accuracy percentage (25..100) from total mistakes and hints used during a lesson */
+export function computeLessonAccuracy(mistakes: number, hintsUsed: number): number {
+  return Math.max(25, Math.min(100, Math.round(100 - mistakes * 18 - hintsUsed * 10)));
+}
+
 /**
  * SM-2-style spaced repetition update.
  * quality: 5 = clean solve, 3 = solved with minor hints/mistakes, 1 = struggled/multiple errors
@@ -146,7 +151,7 @@ export function updateSm2Schedule(
   now = Date.now()
 ): ReviewSchedule {
   const easePrev = prev?.easeFactor ?? 2.5;
-  const intervalPrev = prev?.intervalDays ?? 0;
+  const intervalPrev = Math.max(1, prev?.intervalDays ?? 0);
   const streakPrev = prev?.streak ?? 0;
 
   let nextEase = easePrev + (0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02));
@@ -188,7 +193,7 @@ export function recordLessonStepProgress(
   const completedStepIds = existing
     ? Array.from(new Set([...existing.completedStepIds, stepId]))
     : [stepId];
-  const next: LearnProgressState = {
+  return {
     ...state,
     lessons: {
       ...state.lessons,
@@ -204,8 +209,6 @@ export function recordLessonStepProgress(
       },
     },
   };
-  saveLearnProgress(next);
-  return next;
 }
 
 export function recordLessonCompleted(
@@ -218,14 +221,11 @@ export function recordLessonCompleted(
 ): LearnProgressState {
   const existing = state.lessons[lessonId];
   const stars = computeStarRating(mistakes, hintsUsed);
-  const accuracy = Math.max(
-    25,
-    Math.min(100, Math.round(100 - mistakes * 18 - hintsUsed * 10))
-  );
+  const accuracy = computeLessonAccuracy(mistakes, hintsUsed);
   const quality: 1 | 3 | 5 =
-    mistakes === 0 && hintsUsed === 0 ? 5 : mistakes <= 2 ? 3 : 1;
+    mistakes === 0 && hintsUsed === 0 ? 5 : mistakes <= 2 && hintsUsed <= 1 ? 3 : 1;
 
-  const next: LearnProgressState = {
+  return {
     ...state,
     totalReviewsDone: state.totalReviewsDone + (isDailyReview ? 1 : 0),
     lessons: {
@@ -244,8 +244,6 @@ export function recordLessonCompleted(
       },
     },
   };
-  saveLearnProgress(next);
-  return next;
 }
 
 export function recordOpeningLearned(
@@ -253,7 +251,7 @@ export function recordOpeningLearned(
   openingId: string
 ): LearnProgressState {
   const existing = state.openings[openingId];
-  const next: LearnProgressState = {
+  return {
     ...state,
     openings: {
       ...state.openings,
@@ -268,8 +266,6 @@ export function recordOpeningLearned(
       },
     },
   };
-  saveLearnProgress(next);
-  return next;
 }
 
 export function recordOpeningDrillCompleted(
@@ -286,9 +282,9 @@ export function recordOpeningDrillCompleted(
     Math.min(100, Math.round(100 - mistakes * 16 - hintsUsed * 10))
   );
   const quality: 1 | 3 | 5 =
-    mistakes === 0 && hintsUsed === 0 ? 5 : mistakes <= 2 ? 3 : 1;
+    mistakes === 0 && hintsUsed === 0 ? 5 : mistakes <= 2 && hintsUsed <= 1 ? 3 : 1;
 
-  const next: LearnProgressState = {
+  return {
     ...state,
     totalReviewsDone: state.totalReviewsDone + (isDailyReview ? 1 : 0),
     openings: {
@@ -304,8 +300,6 @@ export function recordOpeningDrillCompleted(
       },
     },
   };
-  saveLearnProgress(next);
-  return next;
 }
 
 export function recordVisionBest(
@@ -314,15 +308,13 @@ export function recordVisionBest(
   score: number
 ): LearnProgressState {
   if (score <= state.visionBest[key]) return state;
-  const next: LearnProgressState = {
+  return {
     ...state,
     visionBest: {
       ...state.visionBest,
       [key]: score,
     },
   };
-  saveLearnProgress(next);
-  return next;
 }
 
 export interface DueReviewItem {

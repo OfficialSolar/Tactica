@@ -225,6 +225,10 @@ interface MobilePuzzleDockProps {
   phase: PlayPhase;
   puzzle: Puzzle | null;
   hintStage: 0 | 1 | 2;
+  deckFilter?: PuzzleDeckFilter;
+  deckEmpty?: boolean;
+  hasPlayedMoves?: boolean;
+  onDeckFilterChange?: (filter: PuzzleDeckFilter) => void;
   onHint: () => void;
   onRetry: () => void;
   onShowSolution: () => void;
@@ -235,6 +239,10 @@ export const MobilePuzzleDock: React.FC<MobilePuzzleDockProps> = ({
   phase,
   puzzle,
   hintStage,
+  deckFilter = 'all',
+  deckEmpty = false,
+  hasPlayedMoves = false,
+  onDeckFilterChange,
   onHint,
   onRetry,
   onShowSolution,
@@ -243,25 +251,48 @@ export const MobilePuzzleDock: React.FC<MobilePuzzleDockProps> = ({
   const isSolvedOrShown = phase === 'solved' || phase === 'solution-shown';
   const isBusy = phase === 'loading' || phase === 'showing-solution';
   const canHint = Boolean(puzzle) && (phase === 'solving' || phase === 'wrong') && hintStage < 2;
-  const canRetry = Boolean(puzzle) && !isBusy && phase !== 'opponent-replying';
+  const canRetry =
+    Boolean(puzzle) &&
+    phase !== 'loading' &&
+    phase !== 'setup-animating' &&
+    (hasPlayedMoves ||
+      phase === 'wrong' ||
+      phase === 'refuting' ||
+      phase === 'solved' ||
+      phase === 'solution-shown');
   const canShowSolution =
     Boolean(puzzle) && !isBusy && !isSolvedOrShown && phase !== 'opponent-replying';
+
+  if (deckEmpty && deckFilter !== 'all' && onDeckFilterChange) {
+    return (
+      <div className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px))] mx-auto mt-2.5">
+        <button
+          type="button"
+          onClick={() => onDeckFilterChange('all')}
+          className="w-full h-11 rounded-xl bg-[#2F6F4E] hover:bg-[#275D41] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition cursor-pointer"
+        >
+          <span>Back to All Puzzles</span>
+          <ArrowRight className="w-4 h-4 shrink-0" />
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px))] mx-auto mt-2.5 grid grid-cols-4 gap-1.5">
       <button
         type="button"
         onClick={onHint}
-        disabled={!canHint}
+        disabled={!canHint || isBusy}
         className="h-11 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-xs font-medium text-[#111827] dark:text-[#F0F3F7] inline-flex items-center justify-center gap-1 disabled:opacity-40 active:scale-[0.98] transition cursor-pointer"
       >
         <Lightbulb className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-        <span>Hint</span>
+        <span>{hintStage === 1 ? 'Target' : 'Hint'}</span>
       </button>
       <button
         type="button"
         onClick={onRetry}
-        disabled={!canRetry}
+        disabled={!canRetry || isBusy}
         className="h-11 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-xs font-medium text-[#111827] dark:text-[#F0F3F7] inline-flex items-center justify-center gap-1 disabled:opacity-40 active:scale-[0.98] transition cursor-pointer"
       >
         <RotateCcw className="w-3.5 h-3.5 shrink-0" />
@@ -310,6 +341,7 @@ interface MobilePuzzlePopupsProps {
   onExitRefutation: () => void;
   onRefutationScrub: (ply: number) => void;
   hintStage: 0 | 1 | 2;
+  wrongAttemptCount?: number;
   onRetry: () => void;
   onNextPuzzle: () => void;
 }
@@ -331,11 +363,12 @@ export const MobilePuzzlePopups: React.FC<MobilePuzzlePopupsProps> = ({
   onExitRefutation,
   onRefutationScrub,
   hintStage,
+  wrongAttemptCount = 0,
   onRetry,
   onNextPuzzle,
 }) => {
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
-  const currentPopupKey = `${puzzle?.id ?? ''}-${phase}`;
+  const currentPopupKey = `${puzzle?.id ?? ''}-${phase}-${phase === 'wrong' ? wrongAttemptCount : 0}`;
   const isDismissed = dismissedKey === currentPopupKey;
 
   // Reset dismissal when moving to a new puzzle or phase
@@ -568,15 +601,15 @@ export const MobilePuzzlePopups: React.FC<MobilePuzzlePopupsProps> = ({
                   <span className="text-sm font-semibold text-[#111827] dark:text-[#F0F3F7]">
                     {isSolved ? 'Solved' : 'Solution Shown'}
                   </span>
-                  {lastPuzzleEloDelta !== null && (
+                  {lastPuzzleEloDelta !== null && lastPuzzleEloDelta !== 0 && (
                     <span
                       className={`text-xs font-mono font-semibold tabular-nums ${
-                        lastPuzzleEloDelta >= 0
+                        lastPuzzleEloDelta > 0
                           ? 'text-[#2F6F4E] dark:text-emerald-400'
                           : 'text-rose-600 dark:text-rose-400'
                       }`}
                     >
-                      {lastPuzzleEloDelta >= 0 ? `+${lastPuzzleEloDelta}` : lastPuzzleEloDelta} Elo
+                      {lastPuzzleEloDelta > 0 ? `+${lastPuzzleEloDelta}` : `−${Math.abs(lastPuzzleEloDelta)}`} Elo
                     </span>
                   )}
                 </div>

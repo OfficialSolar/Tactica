@@ -25,31 +25,28 @@ export function usePuzzleLibraryState() {
   );
 
   const toggleBookmark = useCallback((puzzle: Puzzle) => {
-    setLibrary((prev) => {
-      const { list } = toggleSavedPuzzle(prev.saved, puzzle);
-      const next = { ...prev, saved: list };
-      libraryRef.current = next;
-      return next;
-    });
+    const prev = libraryRef.current;
+    const { list } = toggleSavedPuzzle(prev.saved, puzzle);
+    const next = { ...prev, saved: list };
+    libraryRef.current = next;
+    setLibrary(next);
   }, []);
 
   const recordMiss = useCallback((puzzle: Puzzle) => {
-    setLibrary((prev) => {
-      const missed = recordMissedPuzzle(prev.missed, puzzle);
-      const next = { ...prev, missed };
-      libraryRef.current = next;
-      return next;
-    });
+    const prev = libraryRef.current;
+    const missed = recordMissedPuzzle(prev.missed, puzzle);
+    const next = { ...prev, missed };
+    libraryRef.current = next;
+    setLibrary(next);
   }, []);
 
   const clearMissOnCleanSolve = useCallback((fenHash: string) => {
-    setLibrary((prev) => {
-      const missed = removeMissedPuzzle(prev.missed, fenHash);
-      if (missed === prev.missed) return prev;
-      const next = { ...prev, missed };
-      libraryRef.current = next;
-      return next;
-    });
+    const prev = libraryRef.current;
+    const missed = removeMissedPuzzle(prev.missed, fenHash);
+    if (missed === prev.missed) return;
+    const next = { ...prev, missed };
+    libraryRef.current = next;
+    setLibrary(next);
   }, []);
 
   const replaceLibrary = useCallback((next: PuzzleLibraryState) => {

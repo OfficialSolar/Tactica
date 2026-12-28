@@ -105,17 +105,23 @@ function expEasyF7MateTrap(): CandidatePosition {
   b.set(0, 5, 'b');
   b.set(0, 6, 'n');
   b.set(0, 7, 'r');
-  b.set(1, 0, 'p');
-  b.set(1, 1, 'p');
+  const filler = pick<'a6' | 'b6' | 'nc6'>(['a6', 'b6', 'nc6']);
+  if (filler === 'a6') {
+    b.set(2, 0, 'p');
+  } else {
+    b.set(1, 0, 'p');
+  }
+  if (filler === 'b6') {
+    b.set(2, 1, 'p');
+  } else {
+    b.set(1, 1, 'p');
+  }
   b.set(1, 2, 'p');
   b.set(1, 3, 'p');
   b.set(1, 5, 'p');
   b.set(1, 6, 'p');
   b.set(1, 7, 'p');
   b.set(3, 4, 'p');
-  const filler = pick<'a6' | 'b6' | 'nc6'>(['a6', 'b6', 'nc6']);
-  if (filler === 'a6') b.set(2, 0, 'p');
-  if (filler === 'b6') b.set(2, 1, 'p');
   b.set(2, 2, 'n');
   b.set(3, 7, 'Q');
   b.set(4, 2, 'B');
@@ -796,17 +802,20 @@ function expHardKpPromoOpp(): CandidatePosition {
   return finalizeBuilder(b, 'Opposition', 'exp_h_kp_promo_opp', 8, 3, true);
 }
 
-/** Hard: 3v3 Kingside Pawn Breakthrough sacrifice winning decisive material (+550cp) */
+/** Hard: 3v3 Kingside Pawn Breakthrough sacrifice with extra flank pawns winning decisive material */
 function expHardKpBreakG(): CandidatePosition {
   const b = new BoardBuilder();
-  b.set(3, 5, 'P');
-  b.set(3, 6, 'P');
-  b.set(3, 7, 'P');
-  b.set(1, 5, 'p');
-  b.set(1, 6, 'p');
-  b.set(1, 7, 'p');
-  b.set(5, 1, 'K');
-  b.set(2, 1, 'k');
+  b.set(3, 5, 'P'); // f5
+  b.set(3, 6, 'P'); // g5
+  b.set(3, 7, 'P'); // h5
+  b.set(1, 5, 'p'); // f7
+  b.set(1, 6, 'p'); // g7
+  b.set(1, 7, 'p'); // h7
+  // Extra symmetric flank pawn pair keeps kingside breakthrough identical while making position canonically distinct
+  b.set(4, 0, 'P'); // a4
+  b.set(3, 0, 'p'); // a5
+  b.set(5, 1, 'K'); // b3
+  b.set(2, 1, 'k'); // b6
   return finalizeBuilder(b, 'Pawn Breakthrough', 'exp_h_kp_break_g', 8, 3, true, {
     expectedFirstMoveUcis: ['g5g6'],
   });
@@ -859,23 +868,27 @@ function expHardDeflectE4M2(): CandidatePosition {
   });
 }
 
-/** Hard: Underpromotion Knight Mate in 1 (1. f8=N#!) */
+/** Hard: Underpromotion Knight Mate in 1 (1. c8=N#!, distinct from classic f8=N#) */
 function expHardUnderpromoKnightM1(): CandidatePosition {
+  const variant = pick<0 | 1 | 2>([0, 1, 2]);
   const b = new BoardBuilder();
-  b.set(0, 7, 'b');
-  b.set(1, 5, 'P');
-  b.set(1, 6, 'p');
-  b.set(1, 7, 'k');
-  b.set(2, 7, 'p');
-  b.set(4, 6, 'R');
-  b.set(5, 1, 'B');
-  b.set(5, 3, 'q');
-  b.set(6, 0, 'P');
-  b.set(6, 1, 'P');
-  b.set(6, 2, 'P');
-  b.set(7, 1, 'K');
+  b.set(0, 0, variant === 2 ? 'n' : 'b'); // a8
+  b.set(1, 0, 'k'); // a7
+  b.set(1, 2, 'P'); // c7 -> 1. c8=N#!
+  b.set(2, 0, 'p'); // a6
+  b.set(4, 1, 'R'); // b4
+  b.set(5, 6, 'B'); // g3
+  if (variant === 1) {
+    b.set(6, 1, 'q'); // b2
+  } else {
+    b.set(5, 3, 'q'); // d3
+  }
+  b.set(6, 5, 'P');
+  b.set(6, 6, 'P');
+  b.set(6, 7, 'P');
+  b.set(7, 6, 'K');
   return finalizeBuilder(b, 'Underpromotion Mate', 'exp_h_underpromo_n_m1', 4, 1, true, {
-    expectedFirstMoveUcis: ['f7f8n'],
+    expectedFirstMoveUcis: ['c7c8n'],
     allowStartingDeficit: true,
   });
 }

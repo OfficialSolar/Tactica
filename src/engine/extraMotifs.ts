@@ -21,7 +21,7 @@ function synthEasySmotheredM1(): CandidatePosition {
   b.set(1, 6, 'p'); // g7
   b.set(1, 7, 'p'); // h7
   const nStarts: Array<[number, number]> = [
-    [2, 4], // e6 -> Nf7#
+    [2, 7], // h6 -> Nf7#
     [3, 4], // e5 -> Nf7#
     [3, 6], // g5 -> Nf7#
     [0, 3], // d8 -> Nf7#
@@ -133,7 +133,7 @@ function synthEasyScholarM1(): CandidatePosition {
 }
 
 /**
- * 4. Rook Ladder / Back-Rank Mate in 1.
+ * 4. Back-Rank Mate in 1 (Rook swings to rank 8).
  */
 function synthEasyRookBatteryM1(): CandidatePosition {
   const b2 = new BoardBuilder();
@@ -895,30 +895,17 @@ function synthHardDamianoQSac(): CandidatePosition {
 }
 
 /**
- * 7. Underpromotion Stalemate Avoidance: 1. c8=R! (whereas 1. c8=Q?? allows draw/stalemate!).
- * Uses a pure endgame where 1. g8=R! avoids stalemate against Black's cornered King.
+ * 7. Underpromotion Stalemate Avoidance (1895 Saavedra study):
+ * 1. c8=R! (whereas 1. c8=Q?? allows 1... Rc4+! 2. Qxc4 stalemate!).
  */
 function synthHardUnderpromoRook(): CandidatePosition {
-  const b2 = new BoardBuilder();
-  b2.set(1, 7, 'k'); // h7
-  b2.set(0, 7, 'b'); // h8
-  b2.set(1, 6, 'p'); // g7
-  b2.set(2, 7, 'p'); // h6
-  b2.set(5, 1, 'B'); // b3
-  b2.set(1, 5, 'P'); // f7 -> 1. f8=N#!
-  b2.set(4, 6, 'R'); // g4
-  b2.set(7, 1, 'K');
-  b2.set(6, 0, 'P');
-  b2.set(6, 1, 'P');
-  b2.set(6, 2, 'P');
-  b2.set(5, 3, 'q'); // d3 (threatens Qd1# if White doesn't mate with f8=N#!)
-  b2.addSurroundingNoise({
-    protectedSquares: [[0, 5], [0, 6], [1, 5], [2, 4], [3, 3], [4, 2], [5, 1], [2, 6], [3, 6], [4, 6], [5, 3], [6, 3], [7, 3]],
-    extraPawns: 0,
-    avoidRanks: [0, 1, 7],
-  });
-  return finalizeBuilder(b2, 'Underpromotion Mate', 'hard_underpromo_rook', 4, 1, true, {
-    expectedFirstMoveUcis: ['f7f8n'],
+  const b = new BoardBuilder();
+  b.set(1, 2, 'P'); // c7 -> 1. c8=R!
+  b.set(4, 3, 'r'); // d4 -> threatens ...Rc4+ stalemate if 1. c8=Q??
+  b.set(6, 2, 'K'); // c2
+  b.set(7, 0, 'k'); // a1
+  return finalizeBuilder(b, 'Underpromotion', 'hard_underpromo_rook', 7, 2, true, {
+    expectedFirstMoveUcis: ['c7c8r'],
     allowStartingDeficit: true,
   });
 }

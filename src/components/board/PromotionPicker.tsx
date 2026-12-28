@@ -19,7 +19,8 @@ const PROMO_LABELS: Record<PromotionPiece, string> = {
   n: 'Knight',
 };
 
-const PROMO_PIECES: PromotionPiece[] = ['q', 'r', 'b', 'n'];
+const PROMO_PIECES_TOP: PromotionPiece[] = ['q', 'r', 'b', 'n'];
+const PROMO_PIECES_BOTTOM: PromotionPiece[] = ['n', 'b', 'r', 'q'];
 
 interface PromotionPickerProps {
   pending: PendingPromotion;
@@ -48,6 +49,7 @@ export const PromotionPicker: React.FC<PromotionPickerProps> = React.memo(
     const colCenterPct = pending.colIndex * 12.5 + 6.25;
     const cardWidthPct = 16.5;
     const clampedLeftPct = Math.min(100 - cardWidthPct - 1, Math.max(1, colCenterPct - cardWidthPct / 2));
+    const promoPieces = pending.isTop ? PROMO_PIECES_TOP : PROMO_PIECES_BOTTOM;
 
     return (
       <div
@@ -75,14 +77,20 @@ export const PromotionPicker: React.FC<PromotionPickerProps> = React.memo(
             width: `${cardWidthPct}%`,
             minWidth: '56px',
             maxWidth: '88px',
-            transformOrigin: 'top center',
+            transformOrigin: pending.isTop ? 'top center' : 'bottom center',
           }}
           className={`absolute flex flex-col bg-[#FFFFFF] dark:bg-[#161B22] opacity-100 rounded-[10px] border border-[#D0D7DE] dark:border-[#30363D] shadow-[0_16px_38px_-8px_rgba(0,0,0,0.52)] overflow-hidden divide-y divide-[#E5E7EB] dark:divide-[#2A323E] chess-piece-static select-none ${
-            isPromoClosing ? 'animate-promo-fold-out' : 'animate-promo-unfold'
+            isPromoClosing
+              ? pending.isTop
+                ? 'animate-promo-fold-out'
+                : 'animate-promo-fold-out-bottom'
+              : pending.isTop
+              ? 'animate-promo-unfold'
+              : 'animate-promo-unfold-bottom'
           }`}
         >
-          {PROMO_PIECES.map((promoType, idx) => {
-            const staggerDelay = idx * 22;
+          {promoPieces.map((promoType, idx) => {
+            const staggerDelay = (pending.isTop ? idx : promoPieces.length - 1 - idx) * 22;
             const isArmed = confirmPromotion && armedPromo === promoType;
             const pieceName = PROMO_LABELS[promoType];
             return (

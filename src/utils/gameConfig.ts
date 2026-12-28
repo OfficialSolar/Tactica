@@ -153,7 +153,8 @@ export const BOT_LEVELS: BotProfile[] = BOT_ELOS.map((elo, idx) => {
 });
 
 export function getBotProfile(level: number): BotProfile {
-  const clamped = Math.max(1, Math.min(25, Math.round(level)));
+  const safeLevel = Number.isFinite(level) ? level : 1;
+  const clamped = Math.max(1, Math.min(25, Math.round(safeLevel)));
   return BOT_LEVELS[clamped - 1];
 }
 

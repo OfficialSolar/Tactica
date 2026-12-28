@@ -15,7 +15,7 @@ interface EvalBarProps {
  * dark charcoal (#403D39) for Black, pure white (#FFFFFF) for White, sharp minimal radius,
  * bold compact score label anchored at the winning/equal side's end, zero middle divider line.
  */
-export const EvalBar: React.FC<EvalBarProps> = ({
+export const EvalBar: React.FC<EvalBarProps> = React.memo(({
   scoreCp,
   mateIn,
   orientation,
@@ -60,4 +60,6 @@ export const EvalBar: React.FC<EvalBarProps> = ({
       </span>
     </div>
   );
-};
+});
+
+EvalBar.displayName = 'EvalBar';

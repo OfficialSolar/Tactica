@@ -4,8 +4,11 @@ import { OPENING_LINE_SEQUENCES } from '../utils/openingBook';
 import {
   FastBoard,
   FLAG_CAPTURE,
+  FLAG_EP,
+  PAWN,
   moveFlags,
   moveFrom,
+  movePromo,
   moveTo,
   moveToUci,
   PIECE_VALUES,
@@ -165,12 +168,12 @@ function runSinglePlayout(targetDifficulty: Difficulty): MinedCandidate | null {
   }
 
   const fast = new FastBoard();
+  if (!fast.loadFen(chess.fen())) return null;
 
   // Play 4..7 balanced plies to diversify away from the seed without aborting mid-trade
   const warmupPlies = randInt(4, 7);
   for (let ply = 0; ply < warmupPlies; ply++) {
-    if (chess.isGameOver()) return null;
-    fast.loadFen(chess.fen());
+    if (fast.halfmove >= 100 || fast.isInsufficientMaterial() || fast.isRepetition()) return null;
     const legal = fast.generateLegalMoves();
     if (legal.length < 4) return null;
 
@@ -184,46 +187,24 @@ function runSinglePlayout(targetDifficulty: Difficulty): MinedCandidate | null {
       chosenMove = plausible.length > 0 ? pick(plausible) : pick(legal);
     }
 
-    const uci = moveToUci(chosenMove);
-    try {
-      chess.move({
-        from: uci.slice(0, 2),
-        to: uci.slice(2, 4),
-        promotion: uci.length === 5 ? (uci[4] as 'q' | 'r' | 'b' | 'n') : undefined,
-      });
-    } catch {
-      return null;
-    }
+    if (!fast.makeMove(chosenMove)) return null;
   }
 
   // If warmup ended mid-trade, play 1 quick recapture move so preFen starts material-balanced
-  if (!chess.isGameOver()) {
-    fast.loadFen(chess.fen());
-    if (Math.abs(fast.materialBalance()) > 150) {
-      const quick = findQuickBestMove(fast, 1, 2200);
-      if (quick) {
-        const uci = moveToUci(quick.move);
-        try {
-          chess.move({
-            from: uci.slice(0, 2),
-            to: uci.slice(2, 4),
-            promotion: uci.length === 5 ? (uci[4] as 'q' | 'r' | 'b' | 'n') : undefined,
-          });
-        } catch {
-          return null;
-        }
-      }
+  if (fast.hasAnyLegalMove() && Math.abs(fast.materialBalance()) > 150) {
+    const quick = findQuickBestMove(fast, 1, 2200);
+    if (quick) {
+      fast.makeMove(quick.move);
     }
   }
 
-  if (chess.isGameOver()) return null;
-
-  const preFen = chess.fen();
-  fast.loadFen(preFen);
+  if (fast.halfmove >= 100 || fast.isInsufficientMaterial() || fast.isRepetition()) return null;
   if (Math.abs(fast.materialBalance()) > 170) return null;
 
   const legalMoves = fast.generateLegalMoves();
   if (legalMoves.length < 4) return null;
+
+  const preFen = fast.toFen();
 
   let candidates: number[];
   if (targetDifficulty === 'easy') {
@@ -243,25 +224,13 @@ function runSinglePlayout(targetDifficulty: Difficulty): MinedCandidate | null {
 
   for (const candMove of candidates) {
     const setupUci = moveToUci(candMove);
-    let applied: ReturnType<Chess['move']> | null = null;
-    try {
-      applied = chess.move({
-        from: setupUci.slice(0, 2),
-        to: setupUci.slice(2, 4),
-        promotion: setupUci.length === 5 ? (setupUci[4] as 'q' | 'r' | 'b' | 'n') : undefined,
-      });
-    } catch {
+    if (!fast.makeMove(candMove)) continue;
+    if (!fast.hasAnyLegalMove() || fast.isInsufficientMaterial() || fast.halfmove >= 100) {
+      fast.unmakeMove();
       continue;
     }
-    if (!applied) continue;
-
-    if (chess.isGameOver()) {
-      chess.undo();
-      continue;
-    }
-
-    const postFen = chess.fen();
-    chess.undo();
+    const postFen = fast.toFen();
+    fast.unmakeMove();
 
     // On full 26+ piece boards, use a fast depth-2 pre-screen; on lean boards go straight to depth 3
     if (!isLeanSeed && targetDifficulty !== 'hard') {
@@ -290,19 +259,21 @@ function runSinglePlayout(targetDifficulty: Difficulty): MinedCandidate | null {
 
     fastPost.loadFen(postFen);
     const bestMove = probe.bestMove.move;
-    const isCapture = (moveFlags(bestMove) & FLAG_CAPTURE) !== 0;
+    const flags = moveFlags(bestMove);
+    const isCapture = (flags & FLAG_CAPTURE) !== 0;
+    const isPromo = movePromo(bestMove) !== 0;
     const movedType = Math.abs(fastPost.board[moveFrom(bestMove)]);
-    const capturedType = Math.abs(fastPost.board[moveTo(bestMove)]);
+    const capturedType = (flags & FLAG_EP) !== 0 ? PAWN : Math.abs(fastPost.board[moveTo(bestMove)]);
     const solverColor = fastPost.turn;
 
     if (!fastPost.makeMove(bestMove)) continue;
     const givesCheck = fastPost.inCheck(fastPost.turn);
-    const isMateIn1 = givesCheck && fastPost.generateLegalMoves().length === 0;
+    const isMateIn1 = givesCheck && !fastPost.hasAnyLegalMove();
     const destAttackedByOpp = fastPost.isSquareAttacked(moveTo(bestMove), fastPost.turn);
     const destDefendedBySolver = fastPost.isSquareAttacked(moveTo(bestMove), solverColor);
     fastPost.unmakeMove();
 
-    const isQuiet = !isCapture && !givesCheck;
+    const isQuiet = !isCapture && !givesCheck && !isPromo;
     const isSacrifice =
       destAttackedByOpp &&
       PIECE_VALUES[movedType] > PIECE_VALUES[capturedType] + 100 &&

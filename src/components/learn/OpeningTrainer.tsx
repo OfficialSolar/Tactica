@@ -60,14 +60,19 @@ export const OpeningTrainer: React.FC<OpeningTrainerProps> = ({
   const [shaking, setShaking] = useState(false);
   const [drillMsg, setDrillMsg] = useState<string | null>(null);
   const [drillDone, setDrillDone] = useState(false);
+  const [reviewConsumed, setReviewConsumed] = useState(false);
 
-  const timersRef = useRef<number[]>([]);
+  const timersRef = useRef<Set<number>>(new Set());
   const clearTimers = useCallback(() => {
     for (const id of timersRef.current) window.clearTimeout(id);
-    timersRef.current = [];
+    timersRef.current.clear();
   }, []);
   const schedule = useCallback((fn: () => void, ms: number) => {
-    timersRef.current.push(window.setTimeout(fn, ms));
+    const id = window.setTimeout(() => {
+      timersRef.current.delete(id);
+      fn();
+    }, ms);
+    timersRef.current.add(id);
   }, []);
 
   useEffect(() => () => clearTimers(), [clearTimers]);
@@ -82,13 +87,17 @@ export const OpeningTrainer: React.FC<OpeningTrainerProps> = ({
     }> = [{ fen: chess.fen(), lastMove: null, san: null }];
 
     for (const m of selectedOpening.moves) {
-      const applied = chess.move(m.san);
-      if (!applied) break;
-      out.push({
-        fen: chess.fen(),
-        lastMove: { from: applied.from, to: applied.to },
-        san: applied.san,
-      });
+      try {
+        const applied = chess.move(m.san);
+        if (!applied) break;
+        out.push({
+          fen: chess.fen(),
+          lastMove: { from: applied.from, to: applied.to },
+          san: applied.san,
+        });
+      } catch {
+        break;
+      }
     }
     return out;
   }, [selectedOpening]);
@@ -104,6 +113,9 @@ export const OpeningTrainer: React.FC<OpeningTrainerProps> = ({
   const resetSession = useCallback(
     (opening: OpeningLineLesson, nextMode: 'learn' | 'drill') => {
       clearTimers();
+      if (opening.id !== selectedOpening.id) {
+        setReviewConsumed(true);
+      }
       setSelectedOpening(opening);
       setMode(nextMode);
       setPly(0);
@@ -115,7 +127,7 @@ export const OpeningTrainer: React.FC<OpeningTrainerProps> = ({
       setDrillMsg(null);
       setDrillDone(false);
     },
-    [clearTimers]
+    [clearTimers, selectedOpening.id]
   );
 
   // Auto-play opponent moves in Drill mode whenever it's the opponent's turn
@@ -123,7 +135,9 @@ export const OpeningTrainer: React.FC<OpeningTrainerProps> = ({
     if (mode !== 'drill' || drillDone) return;
     if (ply >= selectedOpening.moves.length) {
       setDrillDone(true);
-      onDrillComplete(selectedOpening.id, drillMistakes, drillHints, isDailyReview);
+      const countAsDailyReview = isDailyReview && !reviewConsumed && selectedOpening.id === initialOpening.id;
+      if (countAsDailyReview) setReviewConsumed(true);
+      onDrillComplete(selectedOpening.id, drillMistakes, drillHints, countAsDailyReview);
       soundEngine.playLessonPass();
       return;
     }
@@ -142,10 +156,12 @@ export const OpeningTrainer: React.FC<OpeningTrainerProps> = ({
     ply,
     currentTurn,
     selectedOpening,
+    initialOpening.id,
     frames,
     drillMistakes,
     drillHints,
     isDailyReview,
+    reviewConsumed,
     onDrillComplete,
     schedule,
   ]);
@@ -176,13 +192,17 @@ export const OpeningTrainer: React.FC<OpeningTrainerProps> = ({
       const expectedSan = selectedOpening.moves[ply]?.san;
       if (!expectedSan) return;
 
-      const sim = new Chess(currentFrame.fen);
-      const played = sim.move({ from, to, promotion });
-      if (!played) return;
-
-      const exp = new Chess(currentFrame.fen);
-      const expected = exp.move(expectedSan);
-      if (!expected) return;
+      let played;
+      let expected;
+      try {
+        const sim = new Chess(currentFrame.fen);
+        played = sim.move({ from, to, promotion });
+        const exp = new Chess(currentFrame.fen);
+        expected = exp.move(expectedSan);
+      } catch {
+        return;
+      }
+      if (!played || !expected) return;
 
       if (played.from === expected.from && played.to === expected.to) {
         if (played.captured) soundEngine.playCapture();

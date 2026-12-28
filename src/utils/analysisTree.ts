@@ -1,7 +1,6 @@
 import { Chess } from 'chess.js';
 import {
   AnalysisNode,
-  MoveClassification,
   PgnHeaders,
   PromotionPiece,
   PuzzleMove,
@@ -228,35 +227,52 @@ export function parsePgnToTree(
   const startFen = rawHeaders.FEN || START_FEN;
   const history = chess.history({ verbose: true });
 
-  let tree = createTreeFromFen(startFen, headers);
+  const tree = createTreeFromFen(startFen, headers);
+  const nodes = tree.nodes;
   let curId = tree.rootId;
 
-  for (const m of history) {
-    const added = addMoveToTree(
-      tree,
-      curId,
-      m.from,
-      m.to,
-      m.promotion as PromotionPiece | undefined
-    );
-    if (!added) break;
-    tree = added.tree;
-    curId = added.nodeId;
+  for (let i = 0; i < history.length; i++) {
+    const m = history[i];
+    const promo = m.promotion as PromotionPiece | undefined;
+    const uci = m.from + m.to + (promo ?? '');
+    const move: PuzzleMove = {
+      uci,
+      from: m.from,
+      to: m.to,
+      promotion: promo,
+      san: m.san,
+    };
+    const newId = nextNodeId();
+    nodes[newId] = {
+      id: newId,
+      parentId: curId,
+      fen: m.after,
+      ply: i + 1,
+      move,
+      children: [],
+    };
+    nodes[curId].children.push(newId);
+    curId = newId;
   }
 
   return { tree, endNodeId: curId };
 }
 
+function escapePgnHeaderValue(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
 export function exportMainLinePgn(tree: AnalysisTree): string {
   const root = tree.nodes[tree.rootId];
   const lines: string[] = [];
-  if (tree.headers.Event) lines.push(`[Event "${tree.headers.Event}"]`);
-  if (tree.headers.White) lines.push(`[White "${tree.headers.White}"]`);
-  if (tree.headers.Black) lines.push(`[Black "${tree.headers.Black}"]`);
-  if (tree.headers.Result) lines.push(`[Result "${tree.headers.Result}"]`);
+  if (tree.headers.Event) lines.push(`[Event "${escapePgnHeaderValue(tree.headers.Event)}"]`);
+  if (tree.headers.Date) lines.push(`[Date "${escapePgnHeaderValue(tree.headers.Date)}"]`);
+  if (tree.headers.White) lines.push(`[White "${escapePgnHeaderValue(tree.headers.White)}"]`);
+  if (tree.headers.Black) lines.push(`[Black "${escapePgnHeaderValue(tree.headers.Black)}"]`);
+  if (tree.headers.Result) lines.push(`[Result "${escapePgnHeaderValue(tree.headers.Result)}"]`);
   if (root && root.fen !== START_FEN) {
     lines.push(`[SetUp "1"]`);
-    lines.push(`[FEN "${root.fen}"]`);
+    lines.push(`[FEN "${escapePgnHeaderValue(root.fen)}"]`);
   }
 
   const mainIds = getMainLineNodeIds(tree).slice(1);
@@ -280,10 +296,15 @@ export function exportMainLinePgn(tree: AnalysisTree): string {
     isWhiteMove = !isWhiteMove;
   }
 
-  if (lines.length > 0) {
-    return `${lines.join('\n')}\n\n${tokens.join(' ')}`.trim();
+  if (tree.headers.Result) {
+    tokens.push(tree.headers.Result);
   }
-  return tokens.join(' ').trim();
+
+  const movetext = tokens.join(' ').trim();
+  if (lines.length > 0) {
+    return `${lines.join('\n')}${movetext ? `\n\n${movetext}` : ''}`.trim();
+  }
+  return movetext;
 }
 
 /**
@@ -318,29 +339,4 @@ export function formatEvalScore(scoreCp: number, mateIn: number | null): string 
   const pawns = scoreCp / 100;
   if (Math.abs(pawns) < 0.05) return '0.0';
   return `${pawns > 0 ? '+' : '−'}${Math.abs(pawns).toFixed(1)}`;
-}
-
-export function classifyMoveFromEval(
-  scoreBeforeCp: number,
-  mateBefore: number | null,
-  scoreAfterCp: number,
-  mateAfter: number | null,
-  moverSide: Side,
-  playedUci: string,
-  bestUci: string | null
-): MoveClassification {
-  if (bestUci && playedUci === bestUci) return 'best';
-
-  const whiteProbBefore = evalToWhiteWinProb(scoreBeforeCp, mateBefore);
-  const whiteProbAfter = evalToWhiteWinProb(scoreAfterCp, mateAfter);
-
-  const moverProbBefore = moverSide === 'w' ? whiteProbBefore : 100 - whiteProbBefore;
-  const moverProbAfter = moverSide === 'w' ? whiteProbAfter : 100 - whiteProbAfter;
-  const winLoss = Math.max(0, moverProbBefore - moverProbAfter);
-
-  if (winLoss <= 2.2) return 'best';
-  if (winLoss <= 6.5) return 'good';
-  if (winLoss <= 13) return 'inaccuracy';
-  if (winLoss <= 23) return 'mistake';
-  return 'blunder';
 }

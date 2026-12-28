@@ -99,6 +99,7 @@ export const VisionTrainer: React.FC<VisionTrainerProps> = ({
 
   const flashTimerRef = useRef<number | null>(null);
   const advanceTimerRef = useRef<number | null>(null);
+  const playedTenSecRef = useRef(false);
 
   const clearTimers = useCallback(() => {
     if (flashTimerRef.current !== null) {
@@ -122,17 +123,25 @@ export const VisionTrainer: React.FC<VisionTrainerProps> = ({
           window.clearInterval(id);
           return 0;
         }
-        if (prev === 11) soundEngine.playTenSeconds();
         return prev - 1;
       });
     }, 1000);
     return () => window.clearInterval(id);
   }, [subMode, coordPhase]);
 
+  // Play 10-second warning outside state updater
+  useEffect(() => {
+    if (subMode === 'coords' && coordPhase === 'active' && timeLeft === 10 && !playedTenSecRef.current) {
+      playedTenSecRef.current = true;
+      soundEngine.playTenSeconds();
+    }
+  }, [subMode, coordPhase, timeLeft]);
+
   // Finish round when timer hits 0
   useEffect(() => {
     if (subMode === 'coords' && coordPhase === 'active' && timeLeft === 0) {
       setCoordPhase('done');
+      setCoordFlash(null);
       const key: keyof VisionBestScores = duration === 30 ? 'coord30' : 'coord60';
       const prevBest = progress.visionBest[key];
       if (coordScore > prevBest) {
@@ -147,6 +156,7 @@ export const VisionTrainer: React.FC<VisionTrainerProps> = ({
 
   const startCoordRound = () => {
     clearTimers();
+    playedTenSecRef.current = false;
     const nextSide = resolveOrientation(orientPref);
     setCoordOrientation(nextSide);
     setTargetSq(randomSquare());
@@ -311,8 +321,16 @@ export const VisionTrainer: React.FC<VisionTrainerProps> = ({
             type="button"
             onClick={() => {
               clearTimers();
+              if (subMode === 'hanging' && hangPosDone) {
+                setHangIdx((i) => (i + 1) % VISION_HANGING_POSITIONS.length);
+                setFoundSquares([]);
+                setWrongTap(null);
+                setHangPosDone(false);
+                setShowHangHint(false);
+              }
               setSubMode('coords');
               setCoordPhase('ready');
+              setCoordFlash(null);
               setTimeLeft(duration);
             }}
             className={`py-1.5 text-xs font-medium rounded-lg inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
@@ -328,6 +346,7 @@ export const VisionTrainer: React.FC<VisionTrainerProps> = ({
             type="button"
             onClick={() => {
               clearTimers();
+              setCoordFlash(null);
               setSubMode('hanging');
             }}
             className={`py-1.5 text-xs font-medium rounded-lg inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
@@ -390,6 +409,7 @@ export const VisionTrainer: React.FC<VisionTrainerProps> = ({
                   onClick={() => {
                     clearTimers();
                     setCoordPhase('ready');
+                    setCoordFlash(null);
                     setTimeLeft(duration);
                   }}
                   className="h-9 w-full rounded-lg border border-[#E4E7EC] dark:border-[#30363D] text-xs font-medium text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] cursor-pointer"

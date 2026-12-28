@@ -22,7 +22,9 @@ import {
   SparStep,
 } from '../../types/learn';
 import { stockfishService } from '../../engine/stockfishService';
+import { computeMaterialDiff } from '../../utils/fenHelpers';
 import { getBotProfile } from '../../utils/gameConfig';
+import { computeLessonAccuracy, computeStarRating } from '../../utils/learnProgress';
 import { soundEngine } from '../../utils/sound';
 import { BoardStage } from '../BoardStage';
 import { ChessBoard } from '../ChessBoard';
@@ -119,18 +121,32 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
   const [sparMateIn, setSparMateIn] = useState<number | null>(null);
   const [sparStatus, setSparStatus] = useState<'loading' | 'active' | 'won' | 'failed'>('active');
   const [sfReady, setSfReady] = useState(false);
+  const [sfRetryCount, setSfRetryCount] = useState(0);
 
-  const timersRef = useRef<number[]>([]);
+  const timersRef = useRef<Set<number>>(new Set());
+  const feedbackTimerRef = useRef<number | null>(null);
+  const shakeTimerRef = useRef<number | null>(null);
   const sparAbortRef = useRef(0);
 
   const clearTimers = useCallback(() => {
     for (const id of timersRef.current) window.clearTimeout(id);
-    timersRef.current = [];
+    timersRef.current.clear();
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+    if (shakeTimerRef.current !== null) {
+      window.clearTimeout(shakeTimerRef.current);
+      shakeTimerRef.current = null;
+    }
   }, []);
 
   const schedule = useCallback((fn: () => void, ms: number) => {
-    const id = window.setTimeout(fn, ms);
-    timersRef.current.push(id);
+    const id = window.setTimeout(() => {
+      timersRef.current.delete(id);
+      fn();
+    }, ms);
+    timersRef.current.add(id);
   }, []);
 
   // Reset per-step state whenever lesson or step changes
@@ -203,7 +219,7 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [step.id, step.type]);
+  }, [step.id, step.type, sfRetryCount]);
 
   // Update optional eval bar during sparring
   useEffect(() => {
@@ -298,7 +314,13 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
   };
 
   const checkSparObjective = useCallback(
-    (chess: Chess, movesPlayed: number, pliesPlayed: number, spar: SparStep): 'won' | 'failed' | 'active' => {
+    (
+      chess: Chess,
+      movesPlayed: number,
+      pliesPlayed: number,
+      spar: SparStep,
+      didPromote = false
+    ): 'won' | 'failed' | 'active' => {
       const obj = spar.objective;
       if (chess.isCheckmate()) {
         // Side to move is checkmated -> opposite side won
@@ -313,19 +335,25 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
         return movesPlayed >= obj.maxMoves ? 'failed' : 'active';
       }
       if (obj.kind === 'promote') {
+        if (didPromote) return 'won';
         const board = chess.board();
-        let queens = 0;
         for (let r = 0; r < 8; r++) {
           for (let f = 0; f < 8; f++) {
             const p = board[r][f];
-            if (p && p.color === spar.playerSide && p.type === 'q') queens++;
+            if (p && p.color === spar.playerSide && p.type === 'q') return 'won';
           }
         }
-        if (queens > 0) return 'won';
         return movesPlayed >= obj.maxMoves ? 'failed' : 'active';
       }
       if (obj.kind === 'survive_plies') {
         return pliesPlayed >= obj.plies ? 'won' : 'active';
+      }
+      if (obj.kind === 'win_material') {
+        const sign = spar.playerSide === 'w' ? 1 : -1;
+        const startLead = computeMaterialDiff(spar.fen).whiteLead * sign;
+        const currLead = computeMaterialDiff(chess.fen()).whiteLead * sign;
+        if ((currLead - startLead) * 100 >= obj.minCpAdvantage) return 'won';
+        return movesPlayed >= obj.maxMoves ? 'failed' : 'active';
       }
       return 'active';
     },
@@ -343,17 +371,50 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
         if (!expectedStr) return;
 
         const sim = new Chess(boardFen);
-        const applied = sim.move({ from, to, promotion });
+        let applied;
+        try {
+          applied = sim.move({ from, to, promotion });
+        } catch {
+          return;
+        }
         if (!applied) return;
 
         const expChess = new Chess(boardFen);
         const expectedApplied = applyFlexibleMove(expChess, expectedStr);
         if (!expectedApplied) return;
 
-        const matches =
+        let matches =
           applied.from === expectedApplied.from &&
           applied.to === expectedApplied.to &&
           (applied.promotion ?? '') === (expectedApplied.promotion ?? '');
+
+        let matchedAltFirst = false;
+        if (!matches && drillPly === 0 && drill.acceptedFirstMoves?.length) {
+          for (const altStr of drill.acceptedFirstMoves) {
+            const altChess = new Chess(boardFen);
+            const altApplied = applyFlexibleMove(altChess, altStr);
+            if (
+              altApplied &&
+              applied.from === altApplied.from &&
+              applied.to === altApplied.to &&
+              (applied.promotion ?? '') === (altApplied.promotion ?? '')
+            ) {
+              matches = true;
+              matchedAltFirst = true;
+              break;
+            }
+          }
+        }
+
+        // Honor any legal checkmate on the final ply when isCheckmate is set
+        if (
+          !matches &&
+          drill.isCheckmate &&
+          drillPly + 1 >= drill.solution.length &&
+          sim.isCheckmate()
+        ) {
+          matches = true;
+        }
 
         if (matches) {
           playMoveSound(applied);
@@ -363,7 +424,7 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
           setHintStage(0);
 
           const nextPly = drillPly + 1;
-          if (nextPly >= drill.solution.length) {
+          if (nextPly >= drill.solution.length || (matchedAltFirst && drill.solution.length === 1)) {
             finishStepSuccess(drill.successNote ?? 'Spot on!');
             return;
           }
@@ -405,8 +466,16 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
           setCoachMsg(customHint ?? `${applied.san} isn't best here. Look for a more forcing move.`);
           setCoachTone('bad');
 
-          schedule(() => setShaking(false), 280);
-          schedule(() => setFeedback(null), 650);
+          if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
+          shakeTimerRef.current = window.setTimeout(() => {
+            shakeTimerRef.current = null;
+            setShaking(false);
+          }, 280);
+          if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current);
+          feedbackTimerRef.current = window.setTimeout(() => {
+            feedbackTimerRef.current = null;
+            setFeedback(null);
+          }, 650);
         }
         return;
       }
@@ -416,10 +485,17 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
         const spar = step as SparStep;
         const sim = new Chess(boardFen);
         if (sim.turn() !== spar.playerSide) return;
-        const applied = sim.move({ from, to, promotion });
+        let applied;
+        try {
+          applied = sim.move({ from, to, promotion });
+        } catch {
+          return;
+        }
         if (!applied) return;
 
         playMoveSound(applied);
+        const prevFenBeforeMove = boardFen;
+        const prevHistoryLen = sparHistory.length;
         const nextFen = sim.fen();
         const nextMoves = sparMovesPlayed + 1;
         const nextPlies = sparPliesPlayed + 1;
@@ -430,7 +506,7 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
         setSparMovesPlayed(nextMoves);
         setSparPliesPlayed(nextPlies);
 
-        const outcome = checkSparObjective(sim, nextMoves, nextPlies, spar);
+        const outcome = checkSparObjective(sim, nextMoves, nextPlies, spar, Boolean(applied.promotion));
         if (outcome === 'won') {
           setSparStatus('won');
           finishStepSuccess('Objective achieved against Stockfish!');
@@ -451,39 +527,73 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
         // Request Stockfish reply
         setSparThinking(true);
         const token = ++sparAbortRef.current;
-        const profile = getBotProfile(Math.max(1, Math.min(25, spar.engineLevel)));
-        void stockfishService.findBotMove(SF_OWNER, nextFen, profile).then((botMove) => {
-          if (sparAbortRef.current !== token) return;
-          setSparThinking(false);
-          if (!botMove) return;
+        const baseProfile = getBotProfile(Math.max(1, Math.min(25, spar.engineLevel)));
+        const profile =
+          spar.searchDepth !== undefined
+            ? { ...baseProfile, searchDepth: spar.searchDepth }
+            : baseProfile;
 
-          const replyChess = new Chess(nextFen);
-          const reply = replyChess.move({
-            from: botMove.from,
-            to: botMove.to,
-            promotion: botMove.promotion,
+        const rollbackWithError = () => {
+          setBoardFen(prevFenBeforeMove);
+          setLastMove(null);
+          setSparHistory((prev) => prev.slice(0, prevHistoryLen));
+          setSparMovesPlayed((m) => Math.max(0, m - 1));
+          setSparPliesPlayed((p) => Math.max(0, p - 1));
+          setCoachMsg('Stockfish could not respond — please try your move again.');
+          setCoachTone('bad');
+        };
+
+        void stockfishService
+          .findBotMove(SF_OWNER, nextFen, profile)
+          .then((botMove) => {
+            if (sparAbortRef.current !== token) return;
+            setSparThinking(false);
+            if (!botMove) {
+              rollbackWithError();
+              return;
+            }
+
+            const replyChess = new Chess(nextFen);
+            let reply;
+            try {
+              reply = replyChess.move({
+                from: botMove.from,
+                to: botMove.to,
+                promotion: botMove.promotion,
+              });
+            } catch {
+              rollbackWithError();
+              return;
+            }
+            if (!reply) {
+              rollbackWithError();
+              return;
+            }
+
+            playMoveSound(reply);
+            const replyFen = replyChess.fen();
+            const replyPlies = nextPlies + 1;
+            setBoardFen(replyFen);
+            setLastMove({ from: reply.from, to: reply.to });
+            setSparHistory((prev) => [...prev, replyFen]);
+            setSparPliesPlayed(replyPlies);
+
+            const afterOutcome = checkSparObjective(replyChess, nextMoves, replyPlies, spar);
+            if (afterOutcome === 'won') {
+              setSparStatus('won');
+              finishStepSuccess('Objective achieved against Stockfish!');
+            } else if (afterOutcome === 'failed') {
+              setSparStatus('failed');
+              setCoachMsg('Stockfish held on or won — restart to try a cleaner plan!');
+              setCoachTone('bad');
+              soundEngine.playLessonFail();
+            }
+          })
+          .catch(() => {
+            if (sparAbortRef.current !== token) return;
+            setSparThinking(false);
+            rollbackWithError();
           });
-          if (!reply) return;
-
-          playMoveSound(reply);
-          const replyFen = replyChess.fen();
-          const replyPlies = nextPlies + 1;
-          setBoardFen(replyFen);
-          setLastMove({ from: reply.from, to: reply.to });
-          setSparHistory((prev) => [...prev, replyFen]);
-          setSparPliesPlayed(replyPlies);
-
-          const afterOutcome = checkSparObjective(replyChess, nextMoves, replyPlies, spar);
-          if (afterOutcome === 'won') {
-            setSparStatus('won');
-            finishStepSuccess('Objective achieved against Stockfish!');
-          } else if (afterOutcome === 'failed') {
-            setSparStatus('failed');
-            setCoachMsg('Stockfish held on or won — restart to try a cleaner plan!');
-            setCoachTone('bad');
-            soundEngine.playLessonFail();
-          }
-        });
       }
     },
     [
@@ -491,6 +601,7 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
       stepSolved,
       drillPly,
       boardFen,
+      sparHistory.length,
       sparStatus,
       sparThinking,
       sfReady,
@@ -503,16 +614,21 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
   );
 
   const handleSparTakeback = () => {
-    if (step.type !== 'spar' || sparHistory.length < 3 || sparThinking) return;
+    if (step.type !== 'spar' || sparThinking || stepSolved) return;
+    const currentTurn = (boardFen.split(' ')[1] as Side) || 'w';
+    const pliesToPop = currentTurn === step.playerSide ? 2 : 1;
+    if (sparHistory.length <= pliesToPop) return;
+
     sparAbortRef.current++;
-    const nextHist = sparHistory.slice(0, -2);
+    const nextHist = sparHistory.slice(0, -pliesToPop);
     const prevFen = nextHist[nextHist.length - 1];
     setSparHistory(nextHist);
     setBoardFen(prevFen);
     setLastMove(null);
     setSparMovesPlayed((m) => Math.max(0, m - 1));
-    setSparPliesPlayed((p) => Math.max(0, p - 2));
+    setSparPliesPlayed((p) => Math.max(0, p - pliesToPop));
     setSparStatus('active');
+    setStepSolved(false);
     setCoachMsg(null);
   };
 
@@ -524,13 +640,20 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
     setSparMovesPlayed(0);
     setSparPliesPlayed(0);
     setSparThinking(false);
-    setSparStatus(sfReady ? 'active' : 'loading');
     setCoachMsg(null);
     setStepSolved(false);
+    if (sfReady) {
+      setSparStatus('active');
+    } else {
+      setSparStatus('loading');
+      setSfRetryCount((c) => c + 1);
+    }
   };
 
   const handleHint = () => {
     if (step.type !== 'drill' || stepSolved) return;
+    const playerSide = (step.fen.split(' ')[1] as Side) || step.orientation;
+    if (boardFen.split(' ')[1] !== playerSide) return;
     if (hintStage === 0) {
       setTotalHints((h) => h + 1);
       setHintStage(1);
@@ -543,8 +666,8 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
 
   // ==================== LESSON COMPLETE SUMMARY ====================
   if (completedAll) {
-    const stars = totalMistakes === 0 && totalHints === 0 ? 3 : totalMistakes <= 2 && totalHints <= 1 ? 2 : 1;
-    const accuracy = Math.max(25, Math.min(100, Math.round(100 - totalMistakes * 18 - totalHints * 10)));
+    const stars = computeStarRating(totalMistakes, totalHints);
+    const accuracy = computeLessonAccuracy(totalMistakes, totalHints);
 
     return (
       <div className="w-full max-w-[540px] mx-auto p-6 sm:p-8 rounded-2xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#262C36] shadow-sm text-center space-y-5">
@@ -773,7 +896,11 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
               <button
                 type="button"
                 onClick={handleSparTakeback}
-                disabled={sparHistory.length < 3 || sparThinking}
+                disabled={
+                  stepSolved ||
+                  sparThinking ||
+                  sparHistory.length <= (((boardFen.split(' ')[1] as Side) || 'w') === step.playerSide ? 2 : 1)
+                }
                 className="h-9 rounded-lg border border-[#E4E7EC] dark:border-[#30363D] text-xs font-medium text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Undo2 className="w-3.5 h-3.5" />
@@ -836,7 +963,7 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
             <button
               type="button"
               onClick={handleHint}
-              disabled={hintStage >= 2}
+              disabled={hintStage >= 2 || boardFen.split(' ')[1] !== ((step.fen.split(' ')[1] as Side) || step.orientation)}
               className="h-9 w-full rounded-lg border border-[#E4E7EC] dark:border-[#30363D] text-xs font-medium text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] disabled:opacity-45 inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Lightbulb className="w-3.5 h-3.5 text-amber-500" />

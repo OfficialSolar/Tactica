@@ -1,4 +1,3 @@
-import { Chess } from 'chess.js';
 import {
   GameReviewSummary,
   LiveAidSettings,
@@ -7,6 +6,8 @@ import {
   Side,
 } from '../../types/chess';
 import { createEmptyClassificationCounts } from '../../utils/moveClassification';
+
+export { formatPvWithNumbers, computeMaterialDiff } from '../../utils/fenHelpers';
 
 export const LIVE_AID_ITEMS: Array<{ key: keyof LiveAidSettings; label: string }> = [
   { key: 'evalBar', label: 'Evaluation Bar' },
@@ -35,48 +36,6 @@ export interface GameHistoryEntry {
 export const PIECE_VALUES: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9 };
 export const REVIEW_DEPTH = 10;
 export const AID_ANALYSIS_DEPTH = 15;
-
-export function formatPvWithNumbers(fen: string, pvSan: string[], maxMoves = 6): string {
-  const parts = fen.split(' ');
-  let turn: Side = parts[1] === 'b' ? 'b' : 'w';
-  let moveNum = Math.max(1, parseInt(parts[5] || '1', 10) || 1);
-  const out: string[] = [];
-
-  for (let i = 0; i < Math.min(pvSan.length, maxMoves); i++) {
-    const san = pvSan[i];
-    if (turn === 'w') {
-      out.push(`${moveNum}. ${san}`);
-      turn = 'b';
-    } else {
-      if (i === 0) out.push(`${moveNum}... ${san}`);
-      else out.push(san);
-      turn = 'w';
-      moveNum++;
-    }
-  }
-  return out.join(' ');
-}
-
-export function computeMaterialDiff(fen: string): { whiteLead: number } {
-  try {
-    const chess = new Chess(fen);
-    const board = chess.board();
-    let w = 0;
-    let b = 0;
-    for (let r = 0; r < 8; r++) {
-      for (let f = 0; f < 8; f++) {
-        const c = board[r][f];
-        if (!c || c.type === 'k') continue;
-        const val = PIECE_VALUES[c.type] ?? 0;
-        if (c.color === 'w') w += val;
-        else b += val;
-      }
-    }
-    return { whiteLead: w - b };
-  } catch {
-    return { whiteLead: 0 };
-  }
-}
 
 export function buildPgn(
   history: GameHistoryEntry[],

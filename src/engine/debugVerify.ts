@@ -169,7 +169,8 @@ export function auditPuzzleInvariants(puzzle: Puzzle): string[] {
       errors.push(`Opponent has immediate mate-in-1 after draw-save solution ends`);
       return errors;
     }
-    const oppAnalysis = analyzeRootMoves(chess.fen(), 4, 400000);
+    const replyDepth = puzzle.difficulty === 'easy' ? 4 : 5;
+    const oppAnalysis = analyzeRootMoves(chess.fen(), replyDepth, 700000);
     if (!oppAnalysis || oppAnalysis.aborted) {
       errors.push(`Could not verify opponent reply at draw-save end position`);
     } else if (oppAnalysis.bestMove.score >= MATE_THRESHOLD) {
@@ -195,7 +196,8 @@ export function auditPuzzleInvariants(puzzle: Puzzle): string[] {
     if (chess.isGameOver()) {
       errors.push(`Non-mate puzzle ends in draw/stalemate`);
     } else {
-      const oppAnalysis = analyzeRootMoves(chess.fen(), 4, 400000);
+      const replyDepth = puzzle.difficulty === 'easy' ? 4 : 5;
+      const oppAnalysis = analyzeRootMoves(chess.fen(), replyDepth, 700000);
       if (!oppAnalysis || oppAnalysis.aborted) {
         errors.push(`Could not verify opponent reply at end position`);
       } else {

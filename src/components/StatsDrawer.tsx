@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, ExternalLink, Trash2, X } from 'lucide-react';
 import { Difficulty, SavedGameRecord, SessionStats } from '../types/chess';
 import { formatRelativeDate } from '../utils/gameArchive';
@@ -17,7 +17,7 @@ interface StatsDrawerProps {
   onClearSavedGames: () => void;
 }
 
-export const StatsDrawer: React.FC<StatsDrawerProps> = ({
+export const StatsDrawer = React.memo<StatsDrawerProps>(({
   open,
   stats,
   savedGames,
@@ -41,61 +41,90 @@ export const StatsDrawer: React.FC<StatsDrawerProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
 
-  const accuracy =
-    stats.totalAttempted > 0
-      ? Math.round((stats.cleanSolves / stats.totalAttempted) * 100)
-      : null;
-
-  const weakestMotifs = getWeakestMotifs(stats, 4);
-
-  // Sparkline geometry
-  const history = stats.eloHistory.length > 0 ? stats.eloHistory : [stats.elo];
-  const minVal = Math.min(...history);
-  const maxVal = Math.max(...history);
-  const pad = Math.max(25, Math.round((maxVal - minVal) * 0.18));
-  const yMin = minVal - pad;
-  const yMax = maxVal + pad;
-  const ySpan = Math.max(1, yMax - yMin);
-
   const svgW = 320;
   const svgH = 92;
   const padX = 8;
   const padY = 10;
-  const plotW = svgW - padX * 2;
-  const plotH = svgH - padY * 2;
 
-  const points = history.map((val, idx) => {
-    const x =
-      history.length === 1
-        ? padX + plotW / 2
-        : padX + (idx / (history.length - 1)) * plotW;
-    const y = padY + plotH - ((val - yMin) / ySpan) * plotH;
-    return { x, y, val, idx };
-  });
+  const derived = useMemo(() => {
+    if (!open) return null;
+    const accuracy =
+      stats.totalAttempted > 0
+        ? Math.round((stats.cleanSolves / stats.totalAttempted) * 100)
+        : null;
 
-  const linePath =
-    points.length === 1
-      ? `M ${padX} ${points[0].y} L ${svgW - padX} ${points[0].y}`
-      : points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+    const weakestMotifs = getWeakestMotifs(stats, 4);
 
-  const areaPath =
-    points.length === 1
-      ? `M ${padX} ${points[0].y} L ${svgW - padX} ${points[0].y} L ${svgW - padX} ${svgH} L ${padX} ${svgH} Z`
-      : `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${svgH} L ${points[0].x.toFixed(1)} ${svgH} Z`;
+    // Sparkline geometry
+    const history = stats.eloHistory.length > 0 ? stats.eloHistory : [stats.elo];
+    const minVal = Math.min(...history);
+    const maxVal = Math.max(...history);
+    const pad = Math.max(25, Math.round((maxVal - minVal) * 0.18));
+    const yMin = minVal - pad;
+    const yMax = maxVal + pad;
+    const ySpan = Math.max(1, yMax - yMin);
+
+    const plotW = svgW - padX * 2;
+    const plotH = svgH - padY * 2;
+
+    const points = history.map((val, idx) => {
+      const x =
+        history.length === 1
+          ? padX + plotW / 2
+          : padX + (idx / (history.length - 1)) * plotW;
+      const y = padY + plotH - ((val - yMin) / ySpan) * plotH;
+      return { x, y, val, idx };
+    });
+
+    const linePath =
+      points.length === 1
+        ? `M ${padX} ${points[0].y} L ${svgW - padX} ${points[0].y}`
+        : points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+
+    const areaPath =
+      points.length === 1
+        ? `M ${padX} ${points[0].y} L ${svgW - padX} ${points[0].y} L ${svgW - padX} ${svgH} L ${padX} ${svgH} Z`
+        : `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${svgH} L ${points[0].x.toFixed(1)} ${svgH} Z`;
+
+    const netTrend =
+      history.length >= 2 ? history[history.length - 1] - history[0] : 0;
+
+    return {
+      accuracy,
+      weakestMotifs,
+      history,
+      minVal,
+      maxVal,
+      points,
+      linePath,
+      areaPath,
+      netTrend,
+    };
+  }, [open, stats]);
+
+  const accuracy = derived?.accuracy ?? null;
+  const weakestMotifs = derived?.weakestMotifs ?? [];
+  const history = derived?.history ?? [stats.elo];
+  const minVal = derived?.minVal ?? stats.elo;
+  const maxVal = derived?.maxVal ?? stats.elo;
+  const points = derived?.points ?? [];
+  const linePath = derived?.linePath ?? '';
+  const areaPath = derived?.areaPath ?? '';
+  const netTrend = derived?.netTrend ?? 0;
 
   const activePoint =
-    hoveredIdx !== null && points[hoveredIdx]
-      ? points[hoveredIdx]
-      : points[points.length - 1];
-
-  const netTrend =
-    history.length >= 2 ? history[history.length - 1] - history[0] : 0;
+    points.length > 0
+      ? hoveredIdx !== null && points[hoveredIdx]
+        ? points[hoveredIdx]
+        : points[points.length - 1]
+      : { x: padX, y: padY, val: stats.elo, idx: 0 };
 
   return (
     <div
       aria-hidden={!open}
+      inert={!open || undefined}
       className={`fixed inset-0 z-50 transition-opacity duration-200 ${
-        open ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        open ? 'opacity-100 pointer-events-auto visible' : 'opacity-0 pointer-events-none invisible'
       }`}
     >
       {/* Subtle Backdrop */}
@@ -528,4 +557,6 @@ export const StatsDrawer: React.FC<StatsDrawerProps> = ({
       </aside>
     </div>
   );
-};
+});
+
+StatsDrawer.displayName = 'StatsDrawer';

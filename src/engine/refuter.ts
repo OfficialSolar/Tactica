@@ -1,47 +1,8 @@
 import { Chess, Move, Square } from 'chess.js';
-import { PromotionPiece, PuzzleMove, RefutationResult, Side } from '../types/chess';
+import { PuzzleMove, RefutationResult, Side } from '../types/chess';
+import { PIECE_CP, PIECE_NAME, applyUci, toPuzzleMove } from './chessUtils';
 import { moveToUci } from './fastBoard';
 import { analyzeRootMoves, MATE_THRESHOLD, mateMovesFromScore } from './search';
-
-const PIECE_NAME: Record<string, string> = {
-  p: 'pawn',
-  n: 'knight',
-  b: 'bishop',
-  r: 'rook',
-  q: 'queen',
-  k: 'king',
-};
-
-const PIECE_CP: Record<string, number> = {
-  p: 100,
-  n: 320,
-  b: 330,
-  r: 500,
-  q: 900,
-  k: 0,
-};
-
-function toPuzzleMove(move: Move): PuzzleMove {
-  const promo = move.promotion as PromotionPiece | undefined;
-  return {
-    uci: move.from + move.to + (promo ?? ''),
-    from: move.from,
-    to: move.to,
-    promotion: promo,
-    san: move.san,
-  };
-}
-
-function applyUci(chess: Chess, uci: string): Move | null {
-  const from = uci.slice(0, 2);
-  const to = uci.slice(2, 4);
-  const promotion = uci.length === 5 ? (uci[4] as PromotionPiece) : undefined;
-  try {
-    return chess.move({ from, to, promotion });
-  } catch {
-    return null;
-  }
-}
 
 function formatEvalFromSolverPerspective(solverScore: number): string {
   if (solverScore <= -MATE_THRESHOLD) {
@@ -170,7 +131,24 @@ export function analyzeWrongMoveRefutation(
   const wrongMove = toPuzzleMove(appliedWrong);
   const fenAfterWrong = chess.fen();
 
-  // Edge case: wrong move causes immediate stalemate or draw
+  // Edge case: wrong move causes immediate checkmate, stalemate, or draw
+  if (chess.isCheckmate()) {
+    return {
+      wrongMove,
+      fenBefore,
+      fenAfterWrong,
+      replyLine: [],
+      evalScore: 100000,
+      evalLabel: '+M0',
+      headline: 'Checkmate',
+      summary: `${wrongMove.san} delivers checkmate.`,
+      details: [`The opponent has no legal moves and is in check.`],
+      plyExplanations: [
+        describeMoveAction(fenBefore, appliedWrong, true, true),
+      ],
+      comparisonTip: 'Nice checkmate!',
+    };
+  }
   if (chess.isStalemate()) {
     return {
       wrongMove,
@@ -249,6 +227,8 @@ export function analyzeWrongMoveRefutation(
   const pvSim = new Chess(fenAfterWrong);
   const pvMoves = analysis.bestMove.pv.slice(0, 4);
   let firstAppliedReply: Move | null = null;
+  let lastAppliedReply: Move | null = null;
+  let lastEvenMatDiff: number | null = null;
 
   for (const encoded of pvMoves) {
     const uci = moveToUci(encoded);
@@ -256,9 +236,13 @@ export function analyzeWrongMoveRefutation(
     const applied = applyUci(pvSim, uci);
     if (!applied) break;
     if (!firstAppliedReply) firstAppliedReply = applied;
+    lastAppliedReply = applied;
     replyLine.push(toPuzzleMove(applied));
     const isSolverTurn = applied.color === solverSide;
     plyExplanations.push(describeMoveAction(fenBeforePly, applied, isSolverTurn, false));
+    if (replyLine.length % 2 === 0) {
+      lastEvenMatDiff = materialForSide(pvSim, solverSide) - materialForSide(pvSim, oppSide);
+    }
     if (pvSim.isGameOver()) break;
   }
 
@@ -268,14 +252,19 @@ export function analyzeWrongMoveRefutation(
     const applied = applyUci(fallbackSim, analysis.bestMove.uci);
     if (applied) {
       firstAppliedReply = applied;
+      lastAppliedReply = applied;
       replyLine.push(toPuzzleMove(applied));
       plyExplanations.push(describeMoveAction(fenAfterWrong, applied, false, false));
     }
   }
 
-  const endMatDiff = materialForSide(pvSim, solverSide) - materialForSide(pvSim, oppSide);
-  const matLostCp = startMatDiff - endMatDiff;
+  const endsOnOppCapture = replyLine.length % 2 === 1 && Boolean(lastAppliedReply?.captured);
+  const endMatDiff = endsOnOppCapture && lastEvenMatDiff !== null
+    ? lastEvenMatDiff
+    : materialForSide(pvSim, solverSide) - materialForSide(pvSim, oppSide);
+  const matLostCp = endsOnOppCapture && lastEvenMatDiff === null ? oppScore : startMatDiff - endMatDiff;
   const firstReply = replyLine[0];
+  const finalReply = replyLine[replyLine.length - 1];
   const details: string[] = [];
 
   let headline: string;
@@ -296,14 +285,17 @@ export function analyzeWrongMoveRefutation(
         `${firstAppliedReply.san} captures your ${PIECE_NAME[firstAppliedReply.captured]} on ${firstAppliedReply.to} with decisive attacking tempo.`
       );
     }
-    const backRankCheck = pvSim.isCheckmate() && (firstAppliedReply?.to.endsWith('1') || firstAppliedReply?.to.endsWith('8'));
+    const backRankCheck =
+      pvSim.isCheckmate() &&
+      Boolean(finalReply && (finalReply.to.endsWith('1') || finalReply.to.endsWith('8')));
     if (backRankCheck) {
       details.push(`Your king is trapped with no escape square on the back rank.`);
     }
     comparisonTip = 'Always check your opponent’s most forcing replies—especially checks and mates—before playing your move.';
   } else if (oppScore >= 250) {
+    const severityCp = endsOnOppCapture ? oppScore : matLostCp;
     const lostLabel = matLostCp >= 250 ? `about ${(matLostCp / 100).toFixed(1)} pawns of material` : 'decisive material';
-    headline = `Gives up ${matLostCp >= 750 ? 'your queen / game' : matLostCp >= 450 ? 'a rook or decisive material' : 'decisive material'}`;
+    headline = `Gives up ${severityCp >= 750 ? 'your queen / game' : severityCp >= 450 ? 'a rook or decisive material' : 'decisive material'}`;
     summary = firstReply
       ? `Opponent punishes with ${firstReply.san}, taking a decisive advantage.`
       : `Loses decisive material to the opponent's reply.`;
@@ -312,7 +304,7 @@ export function analyzeWrongMoveRefutation(
         ? `${firstAppliedReply.san} wins your ${PIECE_NAME[firstAppliedReply.captured]} on ${firstAppliedReply.to}, turning the tables.`
         : `After ${firstReply?.san ?? 'the best reply'}, the opponent swings the position by ${evalLabel}.`
     );
-    if (matLostCp >= 250) {
+    if (!endsOnOppCapture && matLostCp >= 250) {
       details.push(`By the end of this line, you lose ${lostLabel}.`);
     }
     comparisonTip = 'Look for a move that keeps your pieces defended or delivers a stronger counter-threat with tempo.';

@@ -67,7 +67,8 @@ export function moveToUci(m: number): string {
   return from + to + promoChar;
 }
 
-export const PIECE_VALUES = [0, 100, 320, 330, 500, 900, 20000];
+export { PIECE_VALUES } from './chessUtils';
+import { PIECE_VALUES } from './chessUtils';
 
 // Piece-square tables from White's perspective (rank 0 = rank 8, rank 7 = rank 1)
 const PST_PAWN = [
@@ -195,17 +196,7 @@ for (let i = 0; i < 9; i++) {
   ZOBRIST_EP_HI[i] = zRng();
 }
 
-interface UndoEntry {
-  move: number;
-  captured: number;
-  castling: number;
-  epSquare: number;
-  halfmove: number;
-  whiteKingSq: number;
-  blackKingSq: number;
-  hashLo: number;
-  hashHi: number;
-}
+const INITIAL_MAX_UNDO = 512;
 
 export class FastBoard {
   board = new Int8Array(128);
@@ -218,12 +209,56 @@ export class FastBoard {
   hashLo = 0;
   hashHi = 0;
 
-  private undoStack: UndoEntry[] = [];
+  private undoCapacity = INITIAL_MAX_UNDO;
+  private undoPly = 0;
+  private undoMoveArr = new Int32Array(INITIAL_MAX_UNDO);
+  private undoCaptured = new Int8Array(INITIAL_MAX_UNDO);
+  private undoCastling = new Uint8Array(INITIAL_MAX_UNDO);
+  private undoEpSquare = new Int8Array(INITIAL_MAX_UNDO);
+  private undoHalfmove = new Int32Array(INITIAL_MAX_UNDO);
+  private undoWhiteKingSq = new Int8Array(INITIAL_MAX_UNDO);
+  private undoBlackKingSq = new Int8Array(INITIAL_MAX_UNDO);
+  private undoHashLo = new Uint32Array(INITIAL_MAX_UNDO);
+  private undoHashHi = new Uint32Array(INITIAL_MAX_UNDO);
 
   constructor(fen?: string) {
     if (fen) {
       this.loadFen(fen);
     }
+  }
+
+  private growUndoCapacity(): void {
+    const nextCap = this.undoCapacity * 2;
+    const growI32 = (src: Int32Array) => {
+      const dst = new Int32Array(nextCap);
+      dst.set(src);
+      return dst;
+    };
+    const growI8 = (src: Int8Array) => {
+      const dst = new Int8Array(nextCap);
+      dst.set(src);
+      return dst;
+    };
+    const growU8 = (src: Uint8Array) => {
+      const dst = new Uint8Array(nextCap);
+      dst.set(src);
+      return dst;
+    };
+    const growU32 = (src: Uint32Array) => {
+      const dst = new Uint32Array(nextCap);
+      dst.set(src);
+      return dst;
+    };
+    this.undoMoveArr = growI32(this.undoMoveArr);
+    this.undoCaptured = growI8(this.undoCaptured);
+    this.undoCastling = growU8(this.undoCastling);
+    this.undoEpSquare = growI8(this.undoEpSquare);
+    this.undoHalfmove = growI32(this.undoHalfmove);
+    this.undoWhiteKingSq = growI8(this.undoWhiteKingSq);
+    this.undoBlackKingSq = growI8(this.undoBlackKingSq);
+    this.undoHashLo = growU32(this.undoHashLo);
+    this.undoHashHi = growU32(this.undoHashHi);
+    this.undoCapacity = nextCap;
   }
 
   private recomputeHash(): void {
@@ -260,9 +295,42 @@ export class FastBoard {
     return `${this.hashHi.toString(16)}_${this.hashLo.toString(16)}`;
   }
 
+  toFen(fullmove = 1): string {
+    const rows: string[] = [];
+    const board = this.board;
+    for (let r = 0; r < 8; r++) {
+      const base = r << 4;
+      let rowStr = '';
+      let empty = 0;
+      for (let f = 0; f < 8; f++) {
+        const p = board[base | f];
+        if (p === EMPTY) {
+          empty++;
+        } else {
+          if (empty > 0) {
+            rowStr += String(empty);
+            empty = 0;
+          }
+          rowStr += pieceToChar(p);
+        }
+      }
+      if (empty > 0) rowStr += String(empty);
+      rows.push(rowStr);
+    }
+    const turnStr = this.turn === WHITE ? 'w' : 'b';
+    let castleStr = '';
+    if (this.castling & 1) castleStr += 'K';
+    if (this.castling & 2) castleStr += 'Q';
+    if (this.castling & 4) castleStr += 'k';
+    if (this.castling & 8) castleStr += 'q';
+    if (!castleStr) castleStr = '-';
+    const epStr = this.epSquare === -1 ? '-' : sqToAlgebraic(this.epSquare);
+    return `${rows.join('/')} ${turnStr} ${castleStr} ${epStr} ${this.halfmove} ${fullmove}`;
+  }
+
   loadFen(fen: string): boolean {
     this.board.fill(EMPTY);
-    this.undoStack.length = 0;
+    this.undoPly = 0;
     this.whiteKingSq = -1;
     this.blackKingSq = -1;
 
@@ -391,17 +459,19 @@ export class FastBoard {
     const captured = this.board[to];
     const us = this.turn;
 
-    this.undoStack.push({
-      move,
-      captured,
-      castling: this.castling,
-      epSquare: this.epSquare,
-      halfmove: this.halfmove,
-      whiteKingSq: this.whiteKingSq,
-      blackKingSq: this.blackKingSq,
-      hashLo: this.hashLo,
-      hashHi: this.hashHi,
-    });
+    if (this.undoPly >= this.undoCapacity) {
+      this.growUndoCapacity();
+    }
+    const idx = this.undoPly++;
+    this.undoMoveArr[idx] = move;
+    this.undoCaptured[idx] = captured;
+    this.undoCastling[idx] = this.castling;
+    this.undoEpSquare[idx] = this.epSquare;
+    this.undoHalfmove[idx] = this.halfmove;
+    this.undoWhiteKingSq[idx] = this.whiteKingSq;
+    this.undoBlackKingSq[idx] = this.blackKingSq;
+    this.undoHashLo[idx] = this.hashLo;
+    this.undoHashHi[idx] = this.hashHi;
 
     let lo = this.hashLo;
     let hi = this.hashHi;
@@ -511,10 +581,10 @@ export class FastBoard {
   }
 
   unmakeMove(): void {
-    const entry = this.undoStack.pop();
-    if (!entry) return;
+    if (this.undoPly <= 0) return;
+    const idx = --this.undoPly;
 
-    const move = entry.move;
+    const move = this.undoMoveArr[idx];
     const from = moveFrom(move);
     const to = moveTo(move);
     const promo = movePromo(move);
@@ -525,7 +595,7 @@ export class FastBoard {
 
     const movedPiece = promo ? us * PAWN : this.board[to];
     this.board[from] = movedPiece;
-    this.board[to] = entry.captured;
+    this.board[to] = this.undoCaptured[idx];
 
     if (flags & FLAG_EP) {
       const capSq = us === WHITE ? to + 16 : to - 16;
@@ -548,13 +618,13 @@ export class FastBoard {
       }
     }
 
-    this.castling = entry.castling;
-    this.epSquare = entry.epSquare;
-    this.halfmove = entry.halfmove;
-    this.whiteKingSq = entry.whiteKingSq;
-    this.blackKingSq = entry.blackKingSq;
-    this.hashLo = entry.hashLo;
-    this.hashHi = entry.hashHi;
+    this.castling = this.undoCastling[idx];
+    this.epSquare = this.undoEpSquare[idx];
+    this.halfmove = this.undoHalfmove[idx];
+    this.whiteKingSq = this.undoWhiteKingSq[idx];
+    this.blackKingSq = this.undoBlackKingSq[idx];
+    this.hashLo = this.undoHashLo[idx];
+    this.hashHi = this.undoHashHi[idx];
   }
 
   /**
@@ -563,22 +633,69 @@ export class FastBoard {
   isRepetition(): boolean {
     const curLo = this.hashLo;
     const curHi = this.hashHi;
-    const len = this.undoStack.length;
+    const len = this.undoPly;
     const limit = Math.max(0, len - this.halfmove);
     for (let i = len - 2; i >= limit; i -= 2) {
-      const e = this.undoStack[i];
-      if (e.hashLo === curLo && e.hashHi === curHi) return true;
+      if (this.undoHashLo[i] === curLo && this.undoHashHi[i] === curHi) return true;
     }
     return false;
   }
 
-  generatePseudoLegalMoves(capturesOnly = false): number[] {
-    const moves: number[] = [];
+  /**
+   * Checks draw by insufficient material: K vs K, K+B vs K, K+N vs K, K+B vs K+B (same-color bishops).
+   */
+  isInsufficientMaterial(): boolean {
+    const board = this.board;
+    let wN = 0;
+    let wB = 0;
+    let bN = 0;
+    let bB = 0;
+    let wBishopColor = -1;
+    let bBishopColor = -1;
+
+    for (let r = 0; r < 8; r++) {
+      const rowBase = r << 4;
+      for (let f = 0; f < 8; f++) {
+        const p = board[rowBase | f];
+        if (p === EMPTY) continue;
+        const type = p > 0 ? p : -p;
+        if (type === PAWN || type === ROOK || type === QUEEN) return false;
+        if (type === KNIGHT) {
+          if (p > 0) wN++;
+          else bN++;
+        } else if (type === BISHOP) {
+          if (p > 0) {
+            wB++;
+            wBishopColor = (r + f) & 1;
+          } else {
+            bB++;
+            bBishopColor = (r + f) & 1;
+          }
+        }
+      }
+    }
+
+    const wMinor = wN + wB;
+    const bMinor = bN + bB;
+    if (wMinor === 0 && bMinor === 0) return true;
+    if ((wMinor === 1 && bMinor === 0) || (wMinor === 0 && bMinor === 1)) return true;
+    if (wB === 1 && bB === 1 && wN === 0 && bN === 0 && wBishopColor === bBishopColor) return true;
+    return false;
+  }
+
+  /**
+   * Zero-allocation pseudo-legal move generator writing into `out` starting at `offset`.
+   * Returns the new end index (`offset + count`).
+   */
+  generatePseudoLegalMovesInto(out: Int32Array, offset: number, capturesOnly = false): number {
+    let idx = offset;
     const board = this.board;
     const us = this.turn;
     const pawnDir = us === WHITE ? -16 : 16;
     const startRank = us === WHITE ? 6 : 1;
     const promoRank = us === WHITE ? 0 : 7;
+    const capOff0 = us === WHITE ? -17 : 15;
+    const capOff1 = us === WHITE ? -15 : 17;
 
     for (let r = 0; r < 8; r++) {
       const rowBase = r << 4;
@@ -587,46 +704,59 @@ export class FastBoard {
         const p = board[sq];
         if (p === EMPTY || (us === WHITE ? p < 0 : p > 0)) continue;
 
-        const type = Math.abs(p);
+        const type = p > 0 ? p : -p;
 
         if (type === PAWN) {
           const oneStep = sq + pawnDir;
           if ((oneStep & 0x88) === 0 && board[oneStep] === EMPTY) {
             const targetRank = oneStep >> 4;
             if (targetRank === promoRank) {
-              moves.push(encodeMove(sq, oneStep, QUEEN, 0));
-              moves.push(encodeMove(sq, oneStep, KNIGHT, 0));
-              moves.push(encodeMove(sq, oneStep, ROOK, 0));
-              moves.push(encodeMove(sq, oneStep, BISHOP, 0));
+              out[idx++] = encodeMove(sq, oneStep, QUEEN, 0);
+              out[idx++] = encodeMove(sq, oneStep, KNIGHT, 0);
+              out[idx++] = encodeMove(sq, oneStep, ROOK, 0);
+              out[idx++] = encodeMove(sq, oneStep, BISHOP, 0);
             } else if (!capturesOnly) {
-              moves.push(encodeMove(sq, oneStep, 0, 0));
+              out[idx++] = encodeMove(sq, oneStep, 0, 0);
               if (r === startRank) {
                 const twoStep = oneStep + pawnDir;
                 if (board[twoStep] === EMPTY) {
-                  moves.push(encodeMove(sq, twoStep, 0, 0));
+                  out[idx++] = encodeMove(sq, twoStep, 0, 0);
                 }
               }
             }
           }
 
           // Pawn captures & en passant
-          const capOffsets = us === WHITE ? [-17, -15] : [15, 17];
-          for (let c = 0; c < 2; c++) {
-            const t = sq + capOffsets[c];
-            if ((t & 0x88) !== 0) continue;
+          let t = sq + capOff0;
+          if ((t & 0x88) === 0) {
             const target = board[t];
             if (target !== EMPTY && (us === WHITE ? target < 0 : target > 0)) {
-              const targetRank = t >> 4;
-              if (targetRank === promoRank) {
-                moves.push(encodeMove(sq, t, QUEEN, FLAG_CAPTURE));
-                moves.push(encodeMove(sq, t, KNIGHT, FLAG_CAPTURE));
-                moves.push(encodeMove(sq, t, ROOK, FLAG_CAPTURE));
-                moves.push(encodeMove(sq, t, BISHOP, FLAG_CAPTURE));
+              if ((t >> 4) === promoRank) {
+                out[idx++] = encodeMove(sq, t, QUEEN, FLAG_CAPTURE);
+                out[idx++] = encodeMove(sq, t, KNIGHT, FLAG_CAPTURE);
+                out[idx++] = encodeMove(sq, t, ROOK, FLAG_CAPTURE);
+                out[idx++] = encodeMove(sq, t, BISHOP, FLAG_CAPTURE);
               } else {
-                moves.push(encodeMove(sq, t, 0, FLAG_CAPTURE));
+                out[idx++] = encodeMove(sq, t, 0, FLAG_CAPTURE);
               }
             } else if (t === this.epSquare) {
-              moves.push(encodeMove(sq, t, 0, FLAG_CAPTURE | FLAG_EP));
+              out[idx++] = encodeMove(sq, t, 0, FLAG_CAPTURE | FLAG_EP);
+            }
+          }
+          t = sq + capOff1;
+          if ((t & 0x88) === 0) {
+            const target = board[t];
+            if (target !== EMPTY && (us === WHITE ? target < 0 : target > 0)) {
+              if ((t >> 4) === promoRank) {
+                out[idx++] = encodeMove(sq, t, QUEEN, FLAG_CAPTURE);
+                out[idx++] = encodeMove(sq, t, KNIGHT, FLAG_CAPTURE);
+                out[idx++] = encodeMove(sq, t, ROOK, FLAG_CAPTURE);
+                out[idx++] = encodeMove(sq, t, BISHOP, FLAG_CAPTURE);
+              } else {
+                out[idx++] = encodeMove(sq, t, 0, FLAG_CAPTURE);
+              }
+            } else if (t === this.epSquare) {
+              out[idx++] = encodeMove(sq, t, 0, FLAG_CAPTURE | FLAG_EP);
             }
           }
         } else if (type === KNIGHT) {
@@ -635,9 +765,9 @@ export class FastBoard {
             if ((t & 0x88) !== 0) continue;
             const target = board[t];
             if (target === EMPTY) {
-              if (!capturesOnly) moves.push(encodeMove(sq, t, 0, 0));
+              if (!capturesOnly) out[idx++] = encodeMove(sq, t, 0, 0);
             } else if (us === WHITE ? target < 0 : target > 0) {
-              moves.push(encodeMove(sq, t, 0, FLAG_CAPTURE));
+              out[idx++] = encodeMove(sq, t, 0, FLAG_CAPTURE);
             }
           }
         } else if (type === KING) {
@@ -646,9 +776,9 @@ export class FastBoard {
             if ((t & 0x88) !== 0) continue;
             const target = board[t];
             if (target === EMPTY) {
-              if (!capturesOnly) moves.push(encodeMove(sq, t, 0, 0));
+              if (!capturesOnly) out[idx++] = encodeMove(sq, t, 0, 0);
             } else if (us === WHITE ? target < 0 : target > 0) {
-              moves.push(encodeMove(sq, t, 0, FLAG_CAPTURE));
+              out[idx++] = encodeMove(sq, t, 0, FLAG_CAPTURE);
             }
           }
 
@@ -663,7 +793,7 @@ export class FastBoard {
                 !this.isSquareAttacked(0x75, BLACK) &&
                 !this.isSquareAttacked(0x76, BLACK)
               ) {
-                moves.push(encodeMove(0x74, 0x76, 0, FLAG_CASTLE));
+                out[idx++] = encodeMove(0x74, 0x76, 0, FLAG_CASTLE);
               }
               if (
                 (this.castling & 2) &&
@@ -675,7 +805,7 @@ export class FastBoard {
                 !this.isSquareAttacked(0x73, BLACK) &&
                 !this.isSquareAttacked(0x72, BLACK)
               ) {
-                moves.push(encodeMove(0x74, 0x72, 0, FLAG_CASTLE));
+                out[idx++] = encodeMove(0x74, 0x72, 0, FLAG_CASTLE);
               }
             } else if (us === BLACK && sq === 0x04) {
               if (
@@ -687,7 +817,7 @@ export class FastBoard {
                 !this.isSquareAttacked(0x05, WHITE) &&
                 !this.isSquareAttacked(0x06, WHITE)
               ) {
-                moves.push(encodeMove(0x04, 0x06, 0, FLAG_CASTLE));
+                out[idx++] = encodeMove(0x04, 0x06, 0, FLAG_CASTLE);
               }
               if (
                 (this.castling & 8) &&
@@ -699,7 +829,7 @@ export class FastBoard {
                 !this.isSquareAttacked(0x03, WHITE) &&
                 !this.isSquareAttacked(0x02, WHITE)
               ) {
-                moves.push(encodeMove(0x04, 0x02, 0, FLAG_CASTLE));
+                out[idx++] = encodeMove(0x04, 0x02, 0, FLAG_CASTLE);
               }
             }
           }
@@ -713,10 +843,10 @@ export class FastBoard {
             while ((t & 0x88) === 0) {
               const target = board[t];
               if (target === EMPTY) {
-                if (!capturesOnly) moves.push(encodeMove(sq, t, 0, 0));
+                if (!capturesOnly) out[idx++] = encodeMove(sq, t, 0, 0);
               } else {
                 if (us === WHITE ? target < 0 : target > 0) {
-                  moves.push(encodeMove(sq, t, 0, FLAG_CAPTURE));
+                  out[idx++] = encodeMove(sq, t, 0, FLAG_CAPTURE);
                 }
                 break;
               }
@@ -727,7 +857,113 @@ export class FastBoard {
       }
     }
 
+    return idx;
+  }
+
+  generatePseudoLegalMoves(capturesOnly = false): number[] {
+    const buf = new Int32Array(256);
+    const end = this.generatePseudoLegalMovesInto(buf, 0, capturesOnly);
+    const moves: number[] = new Array(end);
+    for (let i = 0; i < end; i++) {
+      moves[i] = buf[i];
+    }
     return moves;
+  }
+
+  hasAnyLegalMove(): boolean {
+    const board = this.board;
+    const us = this.turn;
+    const pawnDir = us === WHITE ? -16 : 16;
+    const startRank = us === WHITE ? 6 : 1;
+    const promoRank = us === WHITE ? 0 : 7;
+    const capOff0 = us === WHITE ? -17 : 15;
+    const capOff1 = us === WHITE ? -15 : 17;
+
+    const tryMove = (m: number): boolean => {
+      if (this.makeMove(m)) {
+        this.unmakeMove();
+        return true;
+      }
+      return false;
+    };
+
+    for (let r = 0; r < 8; r++) {
+      const rowBase = r << 4;
+      for (let f = 0; f < 8; f++) {
+        const sq = rowBase | f;
+        const p = board[sq];
+        if (p === EMPTY || (us === WHITE ? p < 0 : p > 0)) continue;
+
+        const type = p > 0 ? p : -p;
+
+        if (type === PAWN) {
+          const oneStep = sq + pawnDir;
+          if ((oneStep & 0x88) === 0 && board[oneStep] === EMPTY) {
+            const promo = (oneStep >> 4) === promoRank ? QUEEN : 0;
+            if (tryMove(encodeMove(sq, oneStep, promo, 0))) return true;
+            if (promo === 0 && r === startRank) {
+              const twoStep = oneStep + pawnDir;
+              if (board[twoStep] === EMPTY && tryMove(encodeMove(sq, twoStep, 0, 0))) {
+                return true;
+              }
+            }
+          }
+          for (let c = 0; c < 2; c++) {
+            const t = sq + (c === 0 ? capOff0 : capOff1);
+            if ((t & 0x88) !== 0) continue;
+            const target = board[t];
+            if (target !== EMPTY && (us === WHITE ? target < 0 : target > 0)) {
+              const promo = (t >> 4) === promoRank ? QUEEN : 0;
+              if (tryMove(encodeMove(sq, t, promo, FLAG_CAPTURE))) return true;
+            } else if (t === this.epSquare) {
+              if (tryMove(encodeMove(sq, t, 0, FLAG_CAPTURE | FLAG_EP))) return true;
+            }
+          }
+        } else if (type === KNIGHT) {
+          for (let i = 0; i < 8; i++) {
+            const t = sq + KNIGHT_OFFSETS[i];
+            if ((t & 0x88) !== 0) continue;
+            const target = board[t];
+            if (target === EMPTY) {
+              if (tryMove(encodeMove(sq, t, 0, 0))) return true;
+            } else if (us === WHITE ? target < 0 : target > 0) {
+              if (tryMove(encodeMove(sq, t, 0, FLAG_CAPTURE))) return true;
+            }
+          }
+        } else if (type === KING) {
+          for (let i = 0; i < 8; i++) {
+            const t = sq + QUEEN_OFFSETS[i];
+            if ((t & 0x88) !== 0) continue;
+            const target = board[t];
+            if (target === EMPTY) {
+              if (tryMove(encodeMove(sq, t, 0, 0))) return true;
+            } else if (us === WHITE ? target < 0 : target > 0) {
+              if (tryMove(encodeMove(sq, t, 0, FLAG_CAPTURE))) return true;
+            }
+          }
+        } else {
+          const offsets =
+            type === BISHOP ? BISHOP_OFFSETS : type === ROOK ? ROOK_OFFSETS : QUEEN_OFFSETS;
+          for (let i = 0; i < offsets.length; i++) {
+            const off = offsets[i];
+            let t = sq + off;
+            while ((t & 0x88) === 0) {
+              const target = board[t];
+              if (target === EMPTY) {
+                if (tryMove(encodeMove(sq, t, 0, 0))) return true;
+              } else {
+                if (us === WHITE ? target < 0 : target > 0) {
+                  if (tryMove(encodeMove(sq, t, 0, FLAG_CAPTURE))) return true;
+                }
+                break;
+              }
+              t += off;
+            }
+          }
+        }
+      }
+    }
+    return false;
   }
 
   generateLegalMoves(): number[] {
@@ -744,6 +980,8 @@ export class FastBoard {
 
   /**
    * Static evaluation from the perspective of the side to move (centipawns).
+   * Single 64-square pass accumulating nonPawnMaterial and non-king PSTs, then
+   * scoring cached whiteKingSq / blackKingSq at the end.
    */
   evaluate(): number {
     const board = this.board;
@@ -753,39 +991,45 @@ export class FastBoard {
 
     for (let r = 0; r < 8; r++) {
       const rowBase = r << 4;
-      for (let f = 0; f < 8; f++) {
-        const p = board[rowBase | f];
-        if (p === EMPTY) continue;
-        const type = Math.abs(p);
-        if (type > PAWN && type < KING) {
-          nonPawnMaterial += PIECE_VALUES[type];
-        }
-      }
-    }
-
-    const isEndgame = nonPawnMaterial <= 2200;
-
-    for (let r = 0; r < 8; r++) {
-      const rowBase = r << 4;
+      const wRowIdx = r * 8;
+      const bRowIdx = (7 - r) * 8;
       for (let f = 0; f < 8; f++) {
         const p = board[rowBase | f];
         if (p === EMPTY) continue;
 
         const isWhite = p > 0;
         const type = isWhite ? p : -p;
-        const idx = isWhite ? r * 8 + f : (7 - r) * 8 + f;
+        if (type === KING) continue;
 
-        let val = PIECE_VALUES[type];
-        if (type === PAWN) val += PST_PAWN[idx];
-        else if (type === KNIGHT) val += PST_KNIGHT[idx];
-        else if (type === BISHOP) val += PST_BISHOP[idx];
-        else if (type === ROOK) val += PST_ROOK[idx];
-        else if (type === QUEEN) val += PST_QUEEN[idx];
-        else if (type === KING) val += isEndgame ? PST_KING_END[idx] : PST_KING_MID[idx];
+        const idx = isWhite ? wRowIdx + f : bRowIdx + f;
+        const mat = PIECE_VALUES[type];
+        let val = mat;
+
+        if (type === PAWN) {
+          val += PST_PAWN[idx];
+        } else {
+          nonPawnMaterial += mat;
+          if (type === KNIGHT) val += PST_KNIGHT[idx];
+          else if (type === BISHOP) val += PST_BISHOP[idx];
+          else if (type === ROOK) val += PST_ROOK[idx];
+          else val += PST_QUEEN[idx];
+        }
 
         if (isWhite) whiteScore += val;
         else blackScore += val;
       }
+    }
+
+    const isEndgame = nonPawnMaterial <= 2200;
+    const wk = this.whiteKingSq;
+    if (wk !== -1) {
+      const wIdx = (wk >> 4) * 8 + (wk & 7);
+      whiteScore += PIECE_VALUES[KING] + (isEndgame ? PST_KING_END[wIdx] : PST_KING_MID[wIdx]);
+    }
+    const bk = this.blackKingSq;
+    if (bk !== -1) {
+      const bIdx = (7 - (bk >> 4)) * 8 + (bk & 7);
+      blackScore += PIECE_VALUES[KING] + (isEndgame ? PST_KING_END[bIdx] : PST_KING_MID[bIdx]);
     }
 
     const diff = whiteScore - blackScore;
@@ -839,5 +1083,23 @@ function charToPiece(ch: string): number {
     case 'q': return -QUEEN;
     case 'k': return -KING;
     default: return EMPTY;
+  }
+}
+
+function pieceToChar(p: number): string {
+  switch (p) {
+    case PAWN: return 'P';
+    case KNIGHT: return 'N';
+    case BISHOP: return 'B';
+    case ROOK: return 'R';
+    case QUEEN: return 'Q';
+    case KING: return 'K';
+    case -PAWN: return 'p';
+    case -KNIGHT: return 'n';
+    case -BISHOP: return 'b';
+    case -ROOK: return 'r';
+    case -QUEEN: return 'q';
+    case -KING: return 'k';
+    default: return '';
   }
 }

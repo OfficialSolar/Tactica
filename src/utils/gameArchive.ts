@@ -68,15 +68,24 @@ export function loadSavedGames(): SavedGameRecord[] {
 }
 
 export function saveGamesArchive(games: SavedGameRecord[]): void {
-  try {
-    localStorage.setItem(ARCHIVE_KEY, JSON.stringify(games.slice(0, MAX_SAVED_GAMES)));
-  } catch {
-    // Ignore storage quota errors
+  let slice = games.slice(0, MAX_SAVED_GAMES);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    try {
+      localStorage.setItem(ARCHIVE_KEY, JSON.stringify(slice));
+      return;
+    } catch (err) {
+      const isQuota =
+        err instanceof DOMException &&
+        (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED');
+      if (!isQuota || slice.length === 0) return;
+      slice = slice.slice(0, Math.floor(slice.length * 0.7));
+    }
   }
 }
 
 export function appendSavedGame(
-  record: Omit<SavedGameRecord, 'id' | 'playedAt'> & { id?: string; playedAt?: string }
+  record: Omit<SavedGameRecord, 'id' | 'playedAt'> & { id?: string; playedAt?: string },
+  current?: SavedGameRecord[]
 ): SavedGameRecord[] {
   const entry: SavedGameRecord = {
     ...record,
@@ -85,7 +94,7 @@ export function appendSavedGame(
       `game_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
     playedAt: record.playedAt ?? new Date().toISOString(),
   };
-  const existing = loadSavedGames();
+  const existing = current ?? loadSavedGames();
   const next = [entry, ...existing.filter((g) => g.id !== entry.id)].slice(
     0,
     MAX_SAVED_GAMES
@@ -94,8 +103,9 @@ export function appendSavedGame(
   return next;
 }
 
-export function deleteSavedGame(id: string): SavedGameRecord[] {
-  const next = loadSavedGames().filter((g) => g.id !== id);
+export function deleteSavedGame(id: string, current?: SavedGameRecord[]): SavedGameRecord[] {
+  const existing = current ?? loadSavedGames();
+  const next = existing.filter((g) => g.id !== id);
   saveGamesArchive(next);
   return next;
 }

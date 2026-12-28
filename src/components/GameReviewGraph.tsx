@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useId, useMemo } from 'react';
 import { AnalysisNode, MoveClassification } from '../types/chess';
 import { evalToWhiteWinProb } from '../utils/analysisTree';
 import { CLASSIFICATION_META } from '../utils/moveClassification';
@@ -18,11 +18,15 @@ const DOT_CLASSES = new Set<MoveClassification>([
   'blunder',
 ]);
 
-export const GameReviewGraph: React.FC<GameReviewGraphProps> = ({
+export const GameReviewGraph: React.FC<GameReviewGraphProps> = React.memo(({
   mainLineNodes,
   activeNodeId,
   onSelectNode,
 }) => {
+  const uid = useId().replace(/:/g, '');
+  const whiteClipId = `eval-white-clip-${uid}`;
+  const blackClipId = `eval-black-clip-${uid}`;
+
   const points = useMemo(() => {
     const pts: Array<{
       nodeId: string;
@@ -72,7 +76,9 @@ export const GameReviewGraph: React.FC<GameReviewGraphProps> = ({
 
   const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    const relX = (e.clientX - rect.left) / rect.width;
+    if (rect.width === 0) return;
+    const svgX = ((e.clientX - rect.left) / rect.width) * width;
+    const relX = Math.max(0, Math.min(1, (svgX - padX) / plotW));
     const targetIdx = Math.round(relX * maxIndex);
     // Snap to closest reviewed node
     let closest = points[0];
@@ -96,19 +102,19 @@ export const GameReviewGraph: React.FC<GameReviewGraphProps> = ({
       className="w-full h-[74px] rounded-lg bg-[#20242A] dark:bg-[#0D1117] border border-[#E4E7EC] dark:border-[#242B35] cursor-pointer overflow-hidden"
     >
       <defs>
-        <clipPath id="eval-white-clip">
+        <clipPath id={whiteClipId}>
           <rect x={0} y={0} width={width} height={midY} />
         </clipPath>
-        <clipPath id="eval-black-clip">
+        <clipPath id={blackClipId}>
           <rect x={0} y={midY} width={width} height={height - midY} />
         </clipPath>
       </defs>
 
       {/* White advantage fill (above 50%) */}
-      <path d={areaPath} fill="#EEF0EC" fillOpacity={0.92} clipPath="url(#eval-white-clip)" />
+      <path d={areaPath} fill="#EEF0EC" fillOpacity={0.92} clipPath={`url(#${whiteClipId})`} />
 
       {/* Black advantage fill (below 50%) */}
-      <path d={areaPath} fill="#3B424D" fillOpacity={0.95} clipPath="url(#eval-black-clip)" />
+      <path d={areaPath} fill="#3B424D" fillOpacity={0.95} clipPath={`url(#${blackClipId})`} />
 
       {/* 50% equilibrium line */}
       <line
@@ -172,4 +178,6 @@ export const GameReviewGraph: React.FC<GameReviewGraphProps> = ({
       )}
     </svg>
   );
-};
+});
+
+GameReviewGraph.displayName = 'GameReviewGraph';

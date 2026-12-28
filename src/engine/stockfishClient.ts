@@ -32,6 +32,47 @@ export interface ThreatMoveResult {
   san: string;
 }
 
+interface RawInfoLine {
+  multipv: number;
+  depth: number;
+  scoreCp: number;
+  mateIn: number | null;
+  pvUci: string[];
+}
+
+type ActiveJob =
+  | {
+      kind: 'live';
+      fen: string;
+      turn: 'w' | 'b';
+      lines: Map<number, EngineLine>;
+      maxDepth: number;
+      cancel: () => void;
+    }
+  | {
+      kind: 'eval';
+      fen: string;
+      turn: 'w' | 'b';
+      lines: Map<number, RawInfoLine>;
+      resolve: (res: SingleEvalResult | null) => void;
+      cancel: () => void;
+    }
+  | {
+      kind: 'bot';
+      fen: string;
+      turn: 'w' | 'b';
+      lines: Map<number, RawInfoLine>;
+      resolve: (res: { lines: EngineLine[]; bestMove: string | null }) => void;
+      cancel: () => void;
+    };
+
+interface WaitingJob {
+  seq: number;
+  start: () => void;
+  cancel: () => void;
+}
+
+const LIVE_THROTTLE_MS = 60;
 const BASE_URL = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
 
 function assetUrl(relativePath: string): string {
@@ -90,8 +131,8 @@ function uciLineToSan(fen: string, pvUci: string[], maxPlies = 10): string[] {
 
 /**
  * Clean local UCI controller for Stockfish 19 WebAssembly (Lite & Full single-threaded builds).
- * Serializes position switches cleanly using `stop` + `isready` handshakes so stale UCI `info`
- * messages from previous positions never leak into the current board state.
+ * Uses a strict serialized state machine (`activeJob` + `waitingJob` + FIFO `isready` barrier)
+ * so overlapping searches, cancellations, and stale UCI `info`/`bestmove` lines never leak.
  */
 export class StockfishClient {
   private worker: Worker | null = null;
@@ -99,33 +140,26 @@ export class StockfishClient {
   private ready = false;
   private disposed = false;
 
-  // Live MultiPV analysis state
-  private currentFen = '';
-  private currentTurn: 'w' | 'b' = 'w';
-  private isSearching = false;
-  private linesMap = new Map<number, EngineLine>();
-  private maxDepthSeen = 0;
   private onUpdateCb: ((payload: EngineUpdatePayload) => void) | null = null;
   private onStatusCb: ((status: EngineStatus, message?: string) => void) | null = null;
 
-  // Handshake / pending search queue
-  private waitingForReady: (() => void) | null = null;
-  private waitingForReadySeq = 0;
-  private pendingReadyCount = 0;
-  private waitingForUciOk: (() => void) | null = null;
-  private pendingSearch: { fen: string; depth: number; multiPv: number } | null = null;
+  // Init handshake state
+  private waitingForUciOk = false;
+  private awaitingInitReady = false;
+  private initResolve: (() => void) | null = null;
+  private initReject: ((err: Error) => void) | null = null;
 
-  // Single-position evaluation promise (used for sequential Game Review, Threat Arrow, & Bot MultiPV)
-  private singleEvalResolver: ((res: SingleEvalResult | null) => void) | null = null;
-  private singleEvalLines = new Map<number, EngineLine>();
-  private singleEvalFen = '';
-  private singleEvalTurn: 'w' | 'b' = 'w';
+  // Serialized search state machine
+  private activeJob: ActiveJob | null = null;
+  private waitingJob: WaitingJob | null = null;
+  private barrierSeq = 0;
+  private pendingReadyAcks = 0;
+  private pendingLiveRequest: { fen: string; depth: number; multiPv: number } | null = null;
 
-  // Bot move promise (dedicated single-shot search that can return MultiPV candidates)
-  private botSearchResolver: ((lines: EngineLine[], bestMove: string | null) => void) | null = null;
-  private botSearchLines = new Map<number, EngineLine>();
-  private botSearchFen = '';
-  private botSearchTurn: 'w' | 'b' = 'w';
+  // Trailing throttle for live MultiPV UI updates
+  private liveThrottleTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingLivePayload: EngineUpdatePayload | null = null;
+  private lastLiveEmitTime = 0;
 
   constructor(
     onStatus?: (status: EngineStatus, message?: string) => void,
@@ -143,37 +177,111 @@ export class StockfishClient {
     return this.ready && !this.disposed;
   }
 
+  private clearLiveThrottle(): void {
+    if (this.liveThrottleTimer !== null) {
+      clearTimeout(this.liveThrottleTimer);
+      this.liveThrottleTimer = null;
+    }
+    this.pendingLivePayload = null;
+  }
+
+  private emitLiveUpdate(payload: EngineUpdatePayload): void {
+    if (payload.finished) {
+      this.clearLiveThrottle();
+      this.lastLiveEmitTime = Date.now();
+      this.onUpdateCb?.(payload);
+      return;
+    }
+
+    this.pendingLivePayload = payload;
+    const elapsed = Date.now() - this.lastLiveEmitTime;
+    if (elapsed >= LIVE_THROTTLE_MS && this.liveThrottleTimer === null) {
+      this.pendingLivePayload = null;
+      this.lastLiveEmitTime = Date.now();
+      this.onUpdateCb?.(payload);
+      return;
+    }
+
+    if (this.liveThrottleTimer === null) {
+      const wait = Math.max(0, LIVE_THROTTLE_MS - elapsed);
+      this.liveThrottleTimer = setTimeout(() => {
+        this.liveThrottleTimer = null;
+        const next = this.pendingLivePayload;
+        this.pendingLivePayload = null;
+        if (next && !this.disposed && this.activeJob?.kind === 'live') {
+          this.lastLiveEmitTime = Date.now();
+          this.onUpdateCb?.(next);
+        }
+      }, wait);
+    }
+  }
+
+  private rejectInit(err: Error): void {
+    const reject = this.initReject;
+    this.initResolve = null;
+    this.initReject = null;
+    this.waitingForUciOk = false;
+    this.awaitingInitReady = false;
+    reject?.(err);
+  }
+
+  private cancelInFlightJobs(): boolean {
+    let hadJob = false;
+
+    if (this.waitingJob) {
+      const w = this.waitingJob;
+      this.waitingJob = null;
+      this.barrierSeq++;
+      hadJob = true;
+      w.cancel();
+    }
+
+    if (this.activeJob) {
+      const a = this.activeJob;
+      this.activeJob = null;
+      hadJob = true;
+      a.cancel();
+    }
+
+    this.clearLiveThrottle();
+    return hadJob;
+  }
+
+  private scheduleJob(start: () => void, cancel: () => void): void {
+    this.cancelInFlightJobs();
+
+    const seq = ++this.barrierSeq;
+    this.waitingJob = { seq, start, cancel };
+    this.pendingReadyAcks++;
+    this.send('stop');
+    this.send('isready');
+  }
+
   async init(variant: StockfishVariant): Promise<void> {
     this.disposed = false;
     this.terminateWorker();
     this.variant = variant;
     this.ready = false;
-    this.onStatusCb?.('loading', variant === 'full' ? 'Loading Stockfish 19 Full...' : 'Loading Stockfish 19 Lite...');
+    this.onStatusCb?.(
+      'loading',
+      variant === 'full' ? 'Loading Stockfish 19 Full...' : 'Loading Stockfish 19 Lite...'
+    );
 
     return new Promise<void>((resolve, reject) => {
+      this.initResolve = resolve;
+      this.initReject = reject;
+
       try {
         const worker = new Worker(WORKER_URLS[variant]);
         this.worker = worker;
 
         worker.onerror = (err) => {
-          const msg = err?.message || `Failed to load Stockfish 19 ${variant === 'full' ? 'Full' : 'Lite'}.`;
+          const msg =
+            err?.message || `Failed to load Stockfish 19 ${variant === 'full' ? 'Full' : 'Lite'}.`;
           this.onStatusCb?.('error', msg);
-          if (this.waitingForUciOk) {
-            this.waitingForUciOk = null;
-            reject(new Error(msg));
-          }
-          if (this.singleEvalResolver) {
-            const res = this.singleEvalResolver;
-            this.singleEvalResolver = null;
-            this.singleEvalLines.clear();
-            res(null);
-          }
-          if (this.botSearchResolver) {
-            const res = this.botSearchResolver;
-            this.botSearchResolver = null;
-            this.botSearchLines.clear();
-            res([], null);
-          }
+          this.ready = false;
+          this.cancelInFlightJobs();
+          this.rejectInit(new Error(msg));
         };
 
         worker.onmessage = (event: MessageEvent) => {
@@ -184,29 +292,12 @@ export class StockfishClient {
           }
         };
 
-        this.waitingForUciOk = () => {
-          this.send('setoption name MultiPV value 3');
-          this.send('setoption name Hash value 32');
-          this.send('setoption name UCI_LimitStrength value false');
-          this.waitingForReady = () => {
-            this.ready = true;
-            this.onStatusCb?.('ready');
-            resolve();
-            if (this.pendingSearch) {
-              const next = this.pendingSearch;
-              this.pendingSearch = null;
-              this.startLiveSearch(next.fen, next.depth, next.multiPv);
-            }
-          };
-          this.pendingReadyCount++;
-          this.send('isready');
-        };
-
+        this.waitingForUciOk = true;
         this.send('uci');
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to initialize Stockfish worker.';
         this.onStatusCb?.('error', msg);
-        reject(new Error(msg));
+        this.rejectInit(new Error(msg));
       }
     });
   }
@@ -220,60 +311,137 @@ export class StockfishClient {
     if (this.disposed) return;
 
     if (line === 'uciok') {
-      const cb = this.waitingForUciOk;
-      this.waitingForUciOk = null;
-      cb?.();
+      if (!this.waitingForUciOk) return;
+      this.waitingForUciOk = false;
+      this.awaitingInitReady = true;
+      this.send('setoption name MultiPV value 3');
+      this.send('setoption name Hash value 32');
+      this.send('setoption name UCI_LimitStrength value false');
+      this.send('isready');
       return;
     }
 
     if (line === 'readyok') {
-      if (this.pendingReadyCount > 0) this.pendingReadyCount--;
-      if (this.pendingReadyCount > 0) return;
-      const cb = this.waitingForReady;
-      this.waitingForReady = null;
-      cb?.();
-      return;
-    }
-
-    // Handle Bot move search
-    if (this.botSearchResolver) {
-      if (line.startsWith('info ') && line.includes(' score ') && line.includes(' pv ')) {
-        const parsed = this.parseInfoLine(line, this.botSearchFen, this.botSearchTurn);
-        if (parsed) {
-          this.botSearchLines.set(parsed.multipv, parsed);
-        }
-      } else if (line.startsWith('bestmove ')) {
-        const parts = line.split(/\s+/);
-        const bm = parts[1] && parts[1] !== '(none)' ? parts[1] : null;
-        const lines = Array.from(this.botSearchLines.values()).sort((a, b) => a.multipv - b.multipv);
-        const resolve = this.botSearchResolver;
-        this.botSearchResolver = null;
-        this.botSearchLines.clear();
-        this.isSearching = false;
+      if (this.awaitingInitReady) {
+        this.awaitingInitReady = false;
+        this.ready = true;
+        const resolve = this.initResolve;
+        this.initResolve = null;
+        this.initReject = null;
         this.onStatusCb?.('ready');
-        resolve(lines, bm);
+        resolve?.();
+        if (this.pendingLiveRequest) {
+          const next = this.pendingLiveRequest;
+          this.pendingLiveRequest = null;
+          this.startLiveSearch(next.fen, next.depth, next.multiPv);
+        }
+        return;
+      }
+
+      if (this.pendingReadyAcks > 0) {
+        this.pendingReadyAcks--;
+      }
+      if (this.pendingReadyAcks > 0) {
+        return;
+      }
+
+      if (this.waitingJob) {
+        const job = this.waitingJob;
+        this.waitingJob = null;
+        if (job.seq === this.barrierSeq && !this.disposed) {
+          job.start();
+        }
       }
       return;
     }
 
-    // Handle sequential single-position evaluation (Game Review / Threat Search)
-    if (this.singleEvalResolver) {
-      if (line.startsWith('info ') && line.includes(' score ') && line.includes(' pv ')) {
-        const parsed = this.parseInfoLine(line, this.singleEvalFen, this.singleEvalTurn);
-        if (parsed) {
-          this.singleEvalLines.set(parsed.multipv, parsed);
-        }
-      } else if (line.startsWith('bestmove ')) {
-        const parts = line.split(/\s+/);
-        const bm = parts[1] && parts[1] !== '(none)' ? parts[1] : null;
-        const line1 = this.singleEvalLines.get(1);
-        const line2 = this.singleEvalLines.get(2);
+    // Ignore stale info/bestmove lines while waiting for a stop/isready barrier
+    if (this.awaitingInitReady || this.pendingReadyAcks > 0 || this.waitingJob !== null) {
+      return;
+    }
+
+    const job = this.activeJob;
+    if (!job) return;
+
+    if (line.startsWith('info ') && line.includes(' score ') && line.includes(' pv ')) {
+      const raw = this.parseRawInfoLine(line, job.turn);
+      if (!raw) return;
+
+      if (job.kind === 'bot') {
+        // Bot search only needs scoreCp and pvUci[0]; skip SAN conversion entirely
+        job.lines.set(raw.multipv, raw);
+        return;
+      }
+
+      if (job.kind === 'eval') {
+        // Skip SAN conversion on intermediate info lines; compute once on bestmove
+        job.lines.set(raw.multipv, raw);
+        return;
+      }
+
+      // Live MultiPV analysis needs SAN for display
+      const pvSan = uciLineToSan(job.fen, raw.pvUci, 10);
+      if (pvSan.length === 0) return;
+      const engineLine: EngineLine = {
+        multipv: raw.multipv,
+        depth: raw.depth,
+        scoreCp: raw.scoreCp,
+        mateIn: raw.mateIn,
+        pvUci: raw.pvUci,
+        pvSan,
+        bestFrom: raw.pvUci[0].slice(0, 2),
+        bestTo: raw.pvUci[0].slice(2, 4),
+      };
+      job.lines.set(engineLine.multipv, engineLine);
+      if (engineLine.depth > job.maxDepth) {
+        job.maxDepth = engineLine.depth;
+      }
+      const sorted = Array.from(job.lines.values()).sort((a, b) => a.multipv - b.multipv);
+      this.emitLiveUpdate({
+        lines: sorted,
+        depth: job.maxDepth,
+        searching: true,
+        finished: false,
+      });
+      return;
+    }
+
+    if (line.startsWith('bestmove ')) {
+      const parts = line.split(/\s+/);
+      const bm = parts[1] && parts[1] !== '(none)' ? parts[1] : null;
+      this.activeJob = null;
+
+      if (job.kind === 'bot') {
+        const lines: EngineLine[] = Array.from(job.lines.values())
+          .sort((a, b) => a.multipv - b.multipv)
+          .map((raw) => ({
+            multipv: raw.multipv,
+            depth: raw.depth,
+            scoreCp: raw.scoreCp,
+            mateIn: raw.mateIn,
+            pvUci: raw.pvUci,
+            pvSan: [],
+            bestFrom: raw.pvUci[0].slice(0, 2),
+            bestTo: raw.pvUci[0].slice(2, 4),
+          }));
+        this.onStatusCb?.('ready');
+        job.resolve({ lines, bestMove: bm });
+        return;
+      }
+
+      if (job.kind === 'eval') {
+        const line1 = job.lines.get(1);
+        const line2 = job.lines.get(2);
+        const bestMoveUci = line1?.pvUci[0] ?? bm;
+        const bestMoveSan = bestMoveUci
+          ? uciLineToSan(job.fen, [bestMoveUci], 1)[0] ?? null
+          : null;
         const result: SingleEvalResult = line1
           ? {
               scoreCp: line1.scoreCp,
               mateIn: line1.mateIn,
-              bestMoveUci: line1.pvUci[0] ?? bm,
-              bestMoveSan: line1.pvSan[0] ?? (bm ? uciLineToSan(this.singleEvalFen, [bm], 1)[0] ?? null : null),
+              bestMoveUci,
+              bestMoveSan,
               secondBestScoreCp: line2 ? line2.scoreCp : null,
               secondBestMateIn: line2 ? line2.mateIn : null,
             }
@@ -281,54 +449,28 @@ export class StockfishClient {
               scoreCp: 0,
               mateIn: null,
               bestMoveUci: bm,
-              bestMoveSan: bm ? uciLineToSan(this.singleEvalFen, [bm], 1)[0] ?? null : null,
+              bestMoveSan,
               secondBestScoreCp: null,
               secondBestMateIn: null,
             };
-        const resolve = this.singleEvalResolver;
-        this.singleEvalResolver = null;
-        this.singleEvalLines.clear();
-        this.isSearching = false;
-        resolve(result);
+        job.resolve(result);
+        return;
       }
-      return;
-    }
 
-    // Ignore info lines while waiting for an `isready` barrier after `stop`
-    if (this.waitingForReady) return;
-
-    if (line.startsWith('info ') && line.includes(' score ') && line.includes(' pv ')) {
-      const parsed = this.parseInfoLine(line, this.currentFen, this.currentTurn);
-      if (!parsed) return;
-      this.linesMap.set(parsed.multipv, parsed);
-      if (parsed.depth > this.maxDepthSeen) {
-        this.maxDepthSeen = parsed.depth;
-      }
-      const sorted = Array.from(this.linesMap.values()).sort((a, b) => a.multipv - b.multipv);
-      this.onUpdateCb?.({
-        lines: sorted,
-        depth: this.maxDepthSeen,
-        searching: this.isSearching,
-        finished: false,
-      });
-      return;
-    }
-
-    if (line.startsWith('bestmove ')) {
-      this.isSearching = false;
+      // Live search finished
       this.onStatusCb?.('ready');
-      const sorted = Array.from(this.linesMap.values()).sort((a, b) => a.multipv - b.multipv);
-      this.onUpdateCb?.({
+      const sorted = Array.from(job.lines.values()).sort((a, b) => a.multipv - b.multipv);
+      this.emitLiveUpdate({
         lines: sorted,
-        depth: this.maxDepthSeen,
+        depth: job.maxDepth,
         searching: false,
         finished: true,
       });
     }
   }
 
-  private parseInfoLine(line: string, fen: string, turn: 'w' | 'b'): EngineLine | null {
-    // Skip upperbound / lowerbound fail-high aspiration noise when we already have lines
+  private parseRawInfoLine(line: string, turn: 'w' | 'b'): RawInfoLine | null {
+    // Skip upperbound / lowerbound fail-high aspiration noise
     if (line.includes(' upperbound ') || line.includes(' lowerbound ')) {
       return null;
     }
@@ -359,40 +501,15 @@ export class StockfishClient {
     const pvUci = pvMatch[1].trim().split(/\s+/).slice(0, 12);
     if (pvUci.length === 0 || pvUci[0].length < 4) return null;
 
-    const pvSan = uciLineToSan(fen, pvUci, 10);
-    if (pvSan.length === 0) return null;
-
-    return {
-      multipv,
-      depth,
-      scoreCp,
-      mateIn,
-      pvUci,
-      pvSan,
-      bestFrom: pvUci[0].slice(0, 2),
-      bestTo: pvUci[0].slice(2, 4),
-    };
+    return { multipv, depth, scoreCp, mateIn, pvUci };
   }
 
   analyzePosition(fen: string, depth = 18, multiPv = 3): void {
     if (this.disposed) return;
 
-    // Immediately cancel any pending Game Review evaluation or bot search
-    if (this.singleEvalResolver) {
-      const resolve = this.singleEvalResolver;
-      this.singleEvalResolver = null;
-      this.singleEvalLines.clear();
-      resolve(null);
-    }
-    if (this.botSearchResolver) {
-      const resolve = this.botSearchResolver;
-      this.botSearchResolver = null;
-      this.botSearchLines.clear();
-      resolve([], null);
-    }
-
     if (!this.ready || !this.worker) {
-      this.pendingSearch = { fen, depth, multiPv };
+      this.cancelInFlightJobs();
+      this.pendingLiveRequest = { fen, depth, multiPv };
       return;
     }
 
@@ -400,7 +517,7 @@ export class StockfishClient {
   }
 
   private startLiveSearch(fen: string, depth: number, multiPv: number): void {
-    // Handle game-over positions (checkmate / stalemate) without invoking UCI search
+    let turn: 'w' | 'b' = 'w';
     try {
       const chess = new Chess(fen);
       if (chess.isGameOver()) {
@@ -433,55 +550,50 @@ export class StockfishClient {
               },
             ];
         this.onStatusCb?.('ready');
-        this.onUpdateCb?.({ lines, depth: 0, searching: false, finished: true });
+        this.emitLiveUpdate({ lines, depth: 0, searching: false, finished: true });
         return;
       }
-      this.currentTurn = chess.turn();
+      turn = chess.turn();
     } catch {
       return;
     }
 
-    this.currentFen = fen;
-    this.linesMap.clear();
-    this.maxDepthSeen = 0;
-
-    // Barrier: stop active search, wait for `readyok`, then launch fresh MultiPV search
-    const seq = ++this.waitingForReadySeq;
-    this.send('stop');
-    this.waitingForReady = () => {
-      if (this.disposed || this.waitingForReadySeq !== seq) return;
-      this.linesMap.clear();
-      this.maxDepthSeen = 0;
-      this.isSearching = true;
-      this.onStatusCb?.('searching');
-      this.send('setoption name UCI_LimitStrength value false');
-      this.send(`setoption name MultiPV value ${multiPv}`);
-      this.send(`position fen ${fen}`);
-      this.send(`go depth ${depth}`);
-    };
-    this.pendingReadyCount++;
-    this.send('isready');
+    this.scheduleJob(
+      () => {
+        this.activeJob = {
+          kind: 'live',
+          fen,
+          turn,
+          lines: new Map(),
+          maxDepth: 0,
+          cancel: () => {
+            this.clearLiveThrottle();
+          },
+        };
+        this.onStatusCb?.('searching');
+        this.send('setoption name UCI_LimitStrength value false');
+        this.send(`setoption name MultiPV value ${multiPv}`);
+        this.send(`position fen ${fen}`);
+        this.send(`go depth ${depth}`);
+      },
+      () => {
+        this.clearLiveThrottle();
+      }
+    );
   }
 
   stop(): void {
-    this.pendingSearch = null;
-    if (this.singleEvalResolver) {
-      const resolve = this.singleEvalResolver;
-      this.singleEvalResolver = null;
-      this.singleEvalLines.clear();
-      resolve(null);
-    }
-    if (this.botSearchResolver) {
-      const resolve = this.botSearchResolver;
-      this.botSearchResolver = null;
-      this.botSearchLines.clear();
-      resolve([], null);
-    }
-    if (this.worker && this.ready) {
+    this.pendingLiveRequest = null;
+    const hadActive = this.activeJob !== null;
+    this.cancelInFlightJobs();
+
+    if (this.worker && this.ready && hadActive) {
+      this.pendingReadyAcks++;
       this.send('stop');
+      this.send('isready');
     }
-    this.isSearching = false;
-    if (this.ready) {
+
+    if (this.ready && !this.disposed) {
       this.onStatusCb?.('ready');
     }
   }
@@ -529,25 +641,30 @@ export class StockfishClient {
     }
 
     return new Promise<SingleEvalResult | null>((resolve) => {
-      const seq = ++this.waitingForReadySeq;
-      this.send('stop');
-      this.waitingForReady = () => {
-        if (this.disposed || this.waitingForReadySeq !== seq) {
-          resolve(null);
-          return;
-        }
-        this.singleEvalFen = fen;
-        this.singleEvalTurn = turn;
-        this.singleEvalLines.clear();
-        this.singleEvalResolver = resolve;
-        this.isSearching = true;
-        this.send('setoption name UCI_LimitStrength value false');
-        this.send(`setoption name MultiPV value ${Math.max(1, multiPv)}`);
-        this.send(`position fen ${fen}`);
-        this.send(`go depth ${depth}`);
+      let settled = false;
+      const settle = (val: SingleEvalResult | null) => {
+        if (settled) return;
+        settled = true;
+        resolve(val);
       };
-      this.pendingReadyCount++;
-      this.send('isready');
+
+      this.scheduleJob(
+        () => {
+          this.activeJob = {
+            kind: 'eval',
+            fen,
+            turn,
+            lines: new Map(),
+            resolve: settle,
+            cancel: () => settle(null),
+          };
+          this.send('setoption name UCI_LimitStrength value false');
+          this.send(`setoption name MultiPV value ${Math.max(1, multiPv)}`);
+          this.send(`position fen ${fen}`);
+          this.send(`go depth ${depth}`);
+        },
+        () => settle(null)
+      );
     });
   }
 
@@ -593,39 +710,46 @@ export class StockfishClient {
 
     const searchResult = await new Promise<{ lines: EngineLine[]; bestMove: string | null }>(
       (resolve) => {
-        const seq = ++this.waitingForReadySeq;
-        this.send('stop');
-        this.waitingForReady = () => {
-          if (this.disposed || this.waitingForReadySeq !== seq) {
-            resolve({ lines: [], bestMove: null });
-            return;
-          }
-          this.botSearchFen = fen;
-          this.botSearchTurn = turn;
-          this.botSearchLines.clear();
-          this.botSearchResolver = (lines, bestMove) => resolve({ lines, bestMove });
-          this.isSearching = true;
-          this.onStatusCb?.('searching');
-
-          if (profile.useUciLimit) {
-            const clampedElo = Math.max(1320, Math.min(3190, profile.elo));
-            this.send('setoption name UCI_LimitStrength value true');
-            this.send(`setoption name UCI_Elo value ${clampedElo}`);
-            this.send('setoption name MultiPV value 1');
-          } else {
-            this.send('setoption name UCI_LimitStrength value false');
-            this.send(`setoption name MultiPV value ${Math.max(1, Math.min(profile.multiPv, legalMoves.length))}`);
-          }
-
-          this.send(`position fen ${fen}`);
-          if (profile.moveTimeMs > 0 && (profile.useUciLimit || profile.level === 25)) {
-            this.send(`go depth ${profile.searchDepth} movetime ${profile.moveTimeMs}`);
-          } else {
-            this.send(`go depth ${profile.searchDepth}`);
-          }
+        let settled = false;
+        const settle = (val: { lines: EngineLine[]; bestMove: string | null }) => {
+          if (settled) return;
+          settled = true;
+          resolve(val);
         };
-        this.pendingReadyCount++;
-        this.send('isready');
+
+        this.scheduleJob(
+          () => {
+            this.activeJob = {
+              kind: 'bot',
+              fen,
+              turn,
+              lines: new Map(),
+              resolve: settle,
+              cancel: () => settle({ lines: [], bestMove: null }),
+            };
+            this.onStatusCb?.('searching');
+
+            if (profile.useUciLimit) {
+              const clampedElo = Math.max(1320, Math.min(3190, profile.elo));
+              this.send('setoption name UCI_LimitStrength value true');
+              this.send(`setoption name UCI_Elo value ${clampedElo}`);
+              this.send('setoption name MultiPV value 1');
+            } else {
+              this.send('setoption name UCI_LimitStrength value false');
+              this.send(
+                `setoption name MultiPV value ${Math.max(1, Math.min(profile.multiPv, legalMoves.length))}`
+              );
+            }
+
+            this.send(`position fen ${fen}`);
+            if (profile.moveTimeMs > 0 && (profile.useUciLimit || profile.level === 25)) {
+              this.send(`go depth ${profile.searchDepth} movetime ${profile.moveTimeMs}`);
+            } else {
+              this.send(`go depth ${profile.searchDepth}`);
+            }
+          },
+          () => settle({ lines: [], bestMove: null })
+        );
       }
     );
 
@@ -636,13 +760,11 @@ export class StockfishClient {
       const sign = turn === 'w' ? 1 : -1;
       const topScore = searchResult.lines[0].scoreCp * sign;
       if (Math.random() < profile.blunderChance) {
-        // Filter candidates within the profile's tolerated centipawn drop (never ignore a forced mate-in-1 by the bot)
         const pool = searchResult.lines.slice(1).filter((line) => {
           const lineScore = line.scoreCp * sign;
           return topScore - lineScore <= profile.maxCpDrop;
         });
         if (pool.length > 0) {
-          // Very low levels pick uniformly across pool; slightly higher levels bias earlier
           const idx =
             profile.level <= 3
               ? Math.floor(Math.random() * pool.length)
@@ -672,32 +794,21 @@ export class StockfishClient {
   }
 
   private terminateWorker(): void {
+    this.clearLiveThrottle();
     if (this.worker) {
       this.worker.terminate();
       this.worker = null;
     }
     this.ready = false;
-    this.isSearching = false;
-    this.waitingForReady = null;
-    this.pendingReadyCount = 0;
-    this.waitingForUciOk = null;
-    if (this.singleEvalResolver) {
-      const res = this.singleEvalResolver;
-      this.singleEvalResolver = null;
-      this.singleEvalLines.clear();
-      res(null);
-    }
-    if (this.botSearchResolver) {
-      const res = this.botSearchResolver;
-      this.botSearchResolver = null;
-      this.botSearchLines.clear();
-      res([], null);
-    }
+    this.pendingReadyAcks = 0;
+    this.barrierSeq++;
+    this.cancelInFlightJobs();
+    this.rejectInit(new Error('Stockfish worker terminated.'));
   }
 
   dispose(): void {
     this.disposed = true;
-    this.pendingSearch = null;
+    this.pendingLiveRequest = null;
     this.terminateWorker();
   }
 }

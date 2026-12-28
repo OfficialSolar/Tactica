@@ -27,7 +27,7 @@ import {
   Side,
   StockfishVariant,
 } from '../types/chess';
-import { EngineStatus } from '../engine/stockfishClient';
+import { EngineStatus, SingleEvalResult } from '../engine/stockfishClient';
 import { stockfishService } from '../engine/stockfishService';
 import {
   AnalysisTree,
@@ -39,9 +39,11 @@ import {
   formatEvalScore,
   getEndNodeFrom,
   getMainLineNodeIds,
+  getPathToNode,
   parsePgnToTree,
   promoteVariation,
 } from '../utils/analysisTree';
+import { fenPositionKey, getFenTurn } from '../utils/fenHelpers';
 import {
   CLASSIFICATION_META,
   classifyMoveEnhanced,
@@ -51,14 +53,13 @@ import { findOpeningForLine } from '../utils/openingBook';
 import {
   CastlingRights,
   EditorGrid,
-  EditorPiece,
-  PieceType,
   createEmptyGrid,
   createStartingEditorState,
   editorStateToFen,
   fenToEditorState,
   getAvailableCastlingRights,
   squareToGridCoords,
+  validateEditorFen,
   validateEditorPosition,
 } from '../utils/boardEditor';
 import { BoardStage, EvalBarTransitionHint } from './BoardStage';
@@ -68,11 +69,42 @@ import { GameReviewGraph } from './GameReviewGraph';
 import { MoveBadgeGlyph, ReviewSummaryCard } from './ReviewSummaryCard';
 import { AnalysisEditorPanel, EditorTool } from './analysis/AnalysisEditorPanel';
 import { AnalysisPgnPanel } from './analysis/AnalysisPgnPanel';
-import { formatPvWithNumbers, getMoveLabelMeta } from './analysis/analysisHelpers';
+import { MoveTreeView } from './analysis/MoveTreeView';
+import { formatPvWithNumbers } from './analysis/analysisHelpers';
 import { soundEngine } from '../utils/sound';
 import { useConfirmAction } from '../utils/useConfirmAction';
 
 type PanelTab = 'analyze' | 'editor' | 'pgn';
+
+interface EditorFenMeta {
+  ep: string;
+  halfmove: string;
+  fullmove: string;
+  turn: Side;
+}
+
+function parseEditorFenMeta(fen: string): EditorFenMeta | null {
+  const parts = fen.trim().split(/\s+/);
+  if (parts.length < 4) return null;
+  const turn: Side = parts[1] === 'b' ? 'b' : 'w';
+  return {
+    ep: parts[3] || '-',
+    halfmove: parts[4] || '0',
+    fullmove: parts[5] || '1',
+    turn,
+  };
+}
+
+function applyEditorFenMeta(
+  baseFen: string,
+  turn: Side,
+  meta: EditorFenMeta | null
+): string {
+  if (!meta) return baseFen;
+  const parts = baseFen.split(/\s+/);
+  const ep = meta.turn === turn ? meta.ep : '-';
+  return `${parts[0]} ${parts[1]} ${parts[2]} ${ep} ${meta.halfmove} ${meta.fullmove}`;
+}
 
 interface AnalysisWorkspaceProps {
   boardStyle: BoardStyle;
@@ -92,7 +124,7 @@ const DEFAULT_DEPTH = 18;
 const MAX_DEPTH = 30;
 const REVIEW_DEPTH = 11;
 
-export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
+export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
   boardStyle,
   confirmPromotion = false,
   autoQueen = false,
@@ -114,7 +146,10 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
   const [variant, setVariant] = useState<StockfishVariant>('lite');
   const [engineStatus, setEngineStatus] = useState<EngineStatus>('loading');
   const [engineStatusMessage, setEngineStatusMessage] = useState<string>('Loading Stockfish 19 Lite...');
-  const [targetDepth, setTargetDepth] = useState<number>(DEFAULT_DEPTH);
+  const [depthForFen, setDepthForFen] = useState<{ fen: string; depth: number }>({
+    fen: START_FEN,
+    depth: DEFAULT_DEPTH,
+  });
   const [currentDepth, setCurrentDepth] = useState<number>(0);
   const [engineLines, setEngineLines] = useState<EngineLine[]>([]);
   const [searchFinished, setSearchFinished] = useState<boolean>(false);
@@ -137,6 +172,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
     k: true,
     q: true,
   });
+  const [editorMeta, setEditorMeta] = useState<EditorFenMeta | null>(null);
   const [editorTool, setEditorTool] = useState<EditorTool>({
     kind: 'place',
     piece: { color: 'w', type: 'q' },
@@ -153,6 +189,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
   const [sfReady, setSfReady] = useState<boolean>(false);
   const reviewTokenRef = useRef<number>(0);
   const isReviewingRef = useRef<boolean>(false);
+  const copyTimerRef = useRef<number | null>(null);
   const activeMoveBtnRef = useRef<HTMLButtonElement | null>(null);
   const movesScrollRef = useRef<HTMLDivElement | null>(null);
   const lastEvalRef = useRef<{ scoreCp: number; mateIn: number | null }>({
@@ -162,8 +199,17 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
 
   isReviewingRef.current = isReviewing;
 
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
   const currentNode = tree.nodes[currentNodeId] ?? tree.nodes[tree.rootId];
   const currentFen = currentNode.fen;
+  const effectiveTargetDepth = depthForFen.fen === currentFen ? depthForFen.depth : DEFAULT_DEPTH;
 
   const currentOpeningName = useMemo(() => {
     const rootFen = tree.nodes[tree.rootId]?.fen ?? START_FEN;
@@ -185,7 +231,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
     return findOpeningForLine(lineage);
   }, [tree, currentNode]);
 
-  // Derived board status (turn / checkmate / stalemate / draw)
+  // Derived board status (turn / checkmate / stalemate / draw with full path repetition tracking)
   const positionMeta = useMemo(() => {
     const nonTerminal = (turn: Side, status: string) => ({
       turn,
@@ -227,14 +273,30 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
       }
       if (c.isStalemate()) return drawTerminal(turn, 'Draw · Stalemate');
       if (c.isInsufficientMaterial()) return drawTerminal(turn, 'Draw · Insufficient material');
-      if (c.isThreefoldRepetition()) return drawTerminal(turn, 'Draw · Repetition');
+
+      const pathNodes = getPathToNode(tree, currentNode.id);
+      const repCounts = new Map<string, number>();
+      let isThreefold = false;
+      for (const node of pathNodes) {
+        const key = fenPositionKey(node.fen);
+        const count = (repCounts.get(key) ?? 0) + 1;
+        if (count >= 3) {
+          isThreefold = true;
+          break;
+        }
+        repCounts.set(key, count);
+      }
+      if (isThreefold || c.isThreefoldRepetition()) {
+        return drawTerminal(turn, 'Draw · Repetition');
+      }
+
       if (c.isDraw()) return drawTerminal(turn, 'Draw');
       if (c.inCheck()) return nonTerminal(turn, `${turn === 'w' ? 'White' : 'Black'} to move · Check`);
       return nonTerminal(turn, `${turn === 'w' ? 'White' : 'Black'} to move`);
     } catch {
       return nonTerminal('w', 'White to move');
     }
-  }, [currentFen]);
+  }, [currentFen, tree, currentNode.id]);
 
   // Main line nodes for Game Review graph & scrubber
   const mainLineIds = useMemo(() => getMainLineNodeIds(tree), [tree]);
@@ -246,7 +308,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
   const reviewSummary = useMemo(() => {
     if (!hasCompletedReview) return null;
     const rootFen = tree.nodes[tree.rootId]?.fen ?? START_FEN;
-    const startTurn: Side = rootFen.split(' ')[1] === 'b' ? 'b' : 'w';
+    const startTurn: Side = getFenTurn(rootFen);
     return computeGameReviewSummary(mainLineNodes, startTurn);
   }, [hasCompletedReview, mainLineNodes, tree]);
 
@@ -315,9 +377,8 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
     };
   }, [isActive, variant]);
 
-  // Reset target depth back to DEFAULT_DEPTH whenever position changes
+  // Clear hovered engine line when position changes
   useEffect(() => {
-    setTargetDepth(DEFAULT_DEPTH);
     setHoveredLineIdx(null);
   }, [currentFen]);
 
@@ -345,7 +406,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
     setEngineLines([]);
     setCurrentDepth(0);
     setSearchFinished(false);
-    stockfishService.analyzePosition(SF_OWNER_ID, currentFen, targetDepth, 3);
+    stockfishService.analyzePosition(SF_OWNER_ID, currentFen, effectiveTargetDepth, 3);
   }, [
     isActive,
     sfReady,
@@ -353,7 +414,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
     positionMeta.isTerminal,
     engineEnabled,
     panelTab,
-    targetDepth,
+    effectiveTargetDepth,
     variant,
     isReviewing,
   ]);
@@ -372,30 +433,44 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
     }
   }, [currentNodeId]);
 
-  // Synchronize Board Editor FEN box when grid/turn/castling changes
+  // Synchronize Board Editor FEN box when grid/turn/castling/meta changes
   useEffect(() => {
-    setEditorFenInput(editorStateToFen(editorGrid, editorTurn, editorCastling));
+    const baseFen = editorStateToFen(editorGrid, editorTurn, editorCastling);
+    setEditorFenInput(applyEditorFenMeta(baseFen, editorTurn, editorMeta));
     setEditorFenError(null);
-  }, [editorGrid, editorTurn, editorCastling]);
+  }, [editorGrid, editorTurn, editorCastling, editorMeta]);
 
   const editorAvailableCastling = useMemo(
     () => getAvailableCastlingRights(editorGrid),
     [editorGrid]
   );
 
-  const editorValidation = useMemo(
-    () => validateEditorPosition(editorGrid, editorTurn, editorCastling),
-    [editorGrid, editorTurn, editorCastling]
-  );
+  const editorValidation = useMemo(() => {
+    const res = validateEditorPosition(editorGrid, editorTurn, editorCastling);
+    if (!res.valid || !editorMeta) return res;
+    const withMeta = applyEditorFenMeta(res.fen, editorTurn, editorMeta);
+    try {
+      const checked = new Chess(withMeta);
+      return { valid: true as const, fen: checked.fen() };
+    } catch {
+      return res;
+    }
+  }, [editorGrid, editorTurn, editorCastling, editorMeta]);
 
   // Switch panel sub-tab cleanly
   const handleSelectPanelTab = useCallback(
     (nextTab: PanelTab) => {
       if (nextTab === 'editor' && panelTab !== 'editor') {
+        if (isReviewingRef.current) {
+          reviewTokenRef.current++;
+          setIsReviewing(false);
+          stockfishService.stop(SF_OWNER_ID);
+        }
         const parsed = fenToEditorState(currentFen);
         setEditorGrid(parsed.grid);
         setEditorTurn(parsed.turn);
         setEditorCastling(parsed.castling);
+        setEditorMeta(parseEditorFenMeta(currentFen));
         setEditorFenError(null);
       }
       setPanelTab(nextTab);
@@ -406,31 +481,33 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
   // Play a move in free-play Analysis mode
   const handleMoveAttempt = useCallback(
     (from: string, to: string, promotion?: PromotionPiece) => {
-      if (isReviewing) {
-        reviewTokenRef.current++;
-        setIsReviewing(false);
-      }
-
       const added = addMoveToTree(tree, currentNodeId, from, to, promotion);
       if (!added) return;
 
-      // Play crisp chess sound
-      try {
-        const nextChess = new Chess(added.tree.nodes[added.nodeId].fen);
-        if (nextChess.isCheckmate()) soundEngine.playGameEnd();
-        else if (nextChess.inCheck()) soundEngine.playCheck();
-        else if (added.move.promotion) soundEngine.playPromote();
-        else if (added.move.san.startsWith('O-O')) soundEngine.playCastle();
-        else if (added.move.san.includes('x')) soundEngine.playCapture();
-        else soundEngine.playMove();
-      } catch {
-        soundEngine.playMove();
+      const isNewMove = added.tree !== tree;
+      if (isNewMove) {
+        if (isReviewingRef.current) {
+          reviewTokenRef.current++;
+          setIsReviewing(false);
+        }
+        setHasCompletedReview(false);
       }
 
-      setTree(added.tree);
+      // Play crisp chess sound directly from SAN / move metadata (avoids extra Chess() parse)
+      const san = added.move.san;
+      if (san.endsWith('#')) soundEngine.playGameEnd();
+      else if (san.endsWith('+')) soundEngine.playCheck();
+      else if (added.move.promotion) soundEngine.playPromote();
+      else if (san.startsWith('O-O')) soundEngine.playCastle();
+      else if (san.includes('x')) soundEngine.playCapture();
+      else soundEngine.playMove();
+
+      if (isNewMove) {
+        setTree(added.tree);
+      }
       setCurrentNodeId(added.nodeId);
     },
-    [tree, currentNodeId, isReviewing]
+    [tree, currentNodeId]
   );
 
   // Click a Stockfish PV line to execute its first move immediately
@@ -470,32 +547,40 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
   // Takeback: if at a leaf move, delete it and step back; otherwise step back one ply
   const handleTakeback = useCallback(() => {
     if (!currentNode.parentId) return;
-    if (isReviewing) {
-      reviewTokenRef.current++;
-      setIsReviewing(false);
-    }
     if (currentNode.children.length === 0) {
+      if (isReviewingRef.current) {
+        reviewTokenRef.current++;
+        setIsReviewing(false);
+      }
+      setHasCompletedReview(false);
       const { tree: nextTree, fallbackNodeId } = deleteNodeSubtree(tree, currentNode.id);
       setTree(nextTree);
       setCurrentNodeId(fallbackNodeId);
     } else {
       setCurrentNodeId(currentNode.parentId);
     }
-  }, [currentNode, tree, isReviewing]);
+  }, [currentNode, tree]);
 
   const handleDeleteCurrentLine = useCallback(() => {
     if (!currentNode.parentId) return;
-    if (isReviewing) {
+    if (isReviewingRef.current) {
       reviewTokenRef.current++;
       setIsReviewing(false);
     }
+    setHasCompletedReview(false);
     const { tree: nextTree, fallbackNodeId } = deleteNodeSubtree(tree, currentNode.id);
     setTree(nextTree);
     setCurrentNodeId(fallbackNodeId);
-  }, [currentNode, tree, isReviewing]);
+  }, [currentNode, tree]);
 
   const handlePromoteCurrentVariation = useCallback(() => {
     if (!isCurrentVariation) return;
+    if (isReviewingRef.current) {
+      reviewTokenRef.current++;
+      setIsReviewing(false);
+      stockfishService.stop(SF_OWNER_ID);
+    }
+    setHasCompletedReview(false);
     setTree((prev) => promoteVariation(prev, currentNode.id));
   }, [isCurrentVariation, currentNode.id]);
 
@@ -510,54 +595,95 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
 
   const resetConfirm = useConfirmAction(handleResetToStart, 3000);
 
-  // Go Deeper (+6 depth up to MAX_DEPTH)
+  // Go Deeper (+6 depth up to MAX_DEPTH) scoped strictly to the current FEN
   const handleGoDeeper = useCallback(() => {
     if (!engineEnabled) setEngineEnabled(true);
-    setTargetDepth((prev) => Math.min(MAX_DEPTH, Math.max(prev, currentDepth) + 6));
-  }, [engineEnabled, currentDepth]);
+    setDepthForFen((prev) => {
+      const base =
+        prev.fen === currentFen
+          ? Math.max(prev.depth, currentDepth)
+          : Math.max(DEFAULT_DEPTH, currentDepth);
+      return { fen: currentFen, depth: Math.min(MAX_DEPTH, base + 6) };
+    });
+  }, [engineEnabled, currentFen, currentDepth]);
 
-  // Optional one-click Game Review pass over the main line
+  // Optional one-click Game Review pass over the main line (FEN cache, batched functional merges)
   const handleStartGameReview = useCallback(async () => {
-    if (!isActive || !sfReady || isReviewing) return;
+    if (!isActive || !sfReady || isReviewingRef.current) return;
 
-    const lineIds = getMainLineNodeIds(tree);
+    const snapshotTree = tree;
+    const lineIds = getMainLineNodeIds(snapshotTree);
     if (lineIds.length < 2) return;
 
     const token = ++reviewTokenRef.current;
+    isReviewingRef.current = true;
     setIsReviewing(true);
     setHasCompletedReview(false);
     setReviewProgress({ done: 0, total: lineIds.length });
 
-    let workingTree = tree;
-    const rootFen = workingTree.nodes[workingTree.rootId]?.fen ?? START_FEN;
+    const rootFen = snapshotTree.nodes[snapshotTree.rootId]?.fen ?? START_FEN;
     const isStandardStart =
       rootFen.split(' ')[0] === START_FEN.split(' ')[0] &&
       rootFen.split(' ')[1] === 'w';
 
-    let prevEval: {
-      scoreCp: number;
-      mateIn: number | null;
-      bestMoveUci: string | null;
-      bestMoveSan: string | null;
-      secondBestScoreCp?: number | null;
-      secondBestMateIn?: number | null;
-    } | null = null;
+    const evalCache = new Map<string, SingleEvalResult>();
+    const evalFen = async (targetFen: string): Promise<SingleEvalResult | null> => {
+      const cached = evalCache.get(targetFen);
+      if (cached) return cached;
+      const res = await stockfishService.evaluateSinglePosition(
+        SF_OWNER_ID,
+        targetFen,
+        REVIEW_DEPTH,
+        2
+      );
+      if (res) evalCache.set(targetFen, res);
+      return res;
+    };
+
+    const BATCH_SIZE = 4;
+    let pendingPatches: Array<{
+      nodeId: string;
+      fen: string;
+      review: NonNullable<AnalysisNode['review']>;
+    }> = [];
+
+    const flushPatches = (doneCount: number) => {
+      if (pendingPatches.length === 0) return;
+      const batch = pendingPatches;
+      pendingPatches = [];
+      setTree((prev) => {
+        let changed = false;
+        let nextNodes = prev.nodes;
+        for (const patch of batch) {
+          const existing = prev.nodes[patch.nodeId];
+          if (!existing || existing.fen !== patch.fen) continue;
+          if (!changed) {
+            nextNodes = { ...prev.nodes };
+            changed = true;
+          }
+          nextNodes[patch.nodeId] = {
+            ...existing,
+            review: patch.review,
+          };
+        }
+        return changed ? { ...prev, nodes: nextNodes } : prev;
+      });
+      setReviewProgress({ done: doneCount, total: lineIds.length });
+    };
+
+    let prevEval: SingleEvalResult | null = null;
     let prevClassification: MoveClassification | undefined;
 
     for (let i = 0; i < lineIds.length; i++) {
       if (reviewTokenRef.current !== token) return;
 
       const nodeId = lineIds[i];
-      const node = workingTree.nodes[nodeId];
+      const node = snapshotTree.nodes[nodeId];
       if (!node) break;
 
-      const res = await stockfishService.evaluateSinglePosition(
-        SF_OWNER_ID,
-        node.fen,
-        REVIEW_DEPTH,
-        2
-      );
-      if (reviewTokenRef.current !== token || !res) {
+      const res = await evalFen(node.fen);
+      if (reviewTokenRef.current !== token) return;
+      if (!res) {
         setIsReviewing(false);
         return;
       }
@@ -568,9 +694,8 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
       let bestMoveSan: string | undefined;
 
       if (i > 0 && prevEval && node.move && node.parentId) {
-        const parentNode = workingTree.nodes[node.parentId];
-        const nextTurn = node.fen.split(' ')[1];
-        const moverSide: Side = nextTurn === 'b' ? 'w' : 'b';
+        const parentNode = snapshotTree.nodes[node.parentId];
+        const moverSide: Side = getFenTurn(node.fen) === 'b' ? 'w' : 'b';
         const enhanced = classifyMoveEnhanced({
           fenBefore: parentNode?.fen ?? START_FEN,
           fenAfter: node.fen,
@@ -597,34 +722,31 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
         }
       }
 
-      workingTree = {
-        ...workingTree,
-        nodes: {
-          ...workingTree.nodes,
-          [nodeId]: {
-            ...node,
-            review: {
-              scoreCp: res.scoreCp,
-              mateIn: res.mateIn,
-              classification,
-              bestMoveSan,
-              accuracy,
-              openingName,
-            },
-          },
+      pendingPatches.push({
+        nodeId,
+        fen: node.fen,
+        review: {
+          scoreCp: res.scoreCp,
+          mateIn: res.mateIn,
+          classification,
+          bestMoveSan,
+          accuracy,
+          openingName,
         },
-      };
+      });
 
       prevEval = res;
-      setTree(workingTree);
-      setReviewProgress({ done: i + 1, total: lineIds.length });
+
+      if ((i + 1) % BATCH_SIZE === 0 || i === lineIds.length - 1) {
+        flushPatches(i + 1);
+      }
     }
 
     if (reviewTokenRef.current === token) {
       setIsReviewing(false);
       setHasCompletedReview(true);
     }
-  }, [isActive, sfReady, tree, isReviewing]);
+  }, [isActive, sfReady, tree]);
 
   const handleCancelGameReview = useCallback(() => {
     reviewTokenRef.current++;
@@ -632,12 +754,16 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
     stockfishService.stop(SF_OWNER_ID);
   }, []);
 
-  // Board Editor interactions
+  // Board Editor interactions (clearing EP/halfmove/fullmove whenever pieces are edited)
   const handleEditorSquareClick = useCallback(
     (sq: string) => {
       const coords = squareToGridCoords(sq);
       if (!coords) return;
       const { r, f } = coords;
+
+      if (editorTool.kind === 'place' || editorTool.kind === 'erase') {
+        setEditorMeta(null);
+      }
 
       setEditorGrid((prev) => {
         const next = prev.map((row) => [...row]);
@@ -665,6 +791,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
     const fromCoords = squareToGridCoords(from);
     if (!fromCoords) return;
 
+    setEditorMeta(null);
     setEditorGrid((prev) => {
       const next = prev.map((row) => [...row]);
       const piece = next[fromCoords.r][fromCoords.f];
@@ -683,6 +810,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
   const handleEditorSquareErase = useCallback((sq: string) => {
     const coords = squareToGridCoords(sq);
     if (!coords) return;
+    setEditorMeta(null);
     setEditorGrid((prev) => {
       if (!prev[coords.r][coords.f]) return prev;
       const next = prev.map((row) => [...row]);
@@ -691,38 +819,37 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
     });
   }, []);
 
-  const handleEditorEmptyBoard = () => {
+  const handleEditorEmptyBoard = useCallback(() => {
+    setEditorMeta(null);
     setEditorGrid(createEmptyGrid());
     setEditorCastling({ K: false, Q: false, k: false, q: false });
     setEditorTurn('w');
-  };
+  }, []);
 
-  const handleEditorStartPosition = () => {
+  const handleEditorStartPosition = useCallback(() => {
     const start = createStartingEditorState();
+    setEditorMeta(null);
     setEditorGrid(start.grid);
     setEditorTurn(start.turn);
     setEditorCastling(start.castling);
-  };
+  }, []);
 
-  const handleEditorLoadFen = () => {
+  const handleEditorLoadFen = useCallback(() => {
     const trimmed = editorFenInput.trim();
-    if (!trimmed) {
-      setEditorFenError('Enter a FEN string to load.');
-      return;
-    }
-    const parts = trimmed.split(/\s+/);
-    if (parts[0].split('/').length !== 8) {
-      setEditorFenError('FEN must contain 8 ranks separated by "/".');
+    const error = validateEditorFen(trimmed);
+    if (error) {
+      setEditorFenError(error);
       return;
     }
     const parsed = fenToEditorState(trimmed);
     setEditorGrid(parsed.grid);
     setEditorTurn(parsed.turn);
     setEditorCastling(parsed.castling);
+    setEditorMeta(parseEditorFenMeta(trimmed));
     setEditorFenError(null);
-  };
+  }, [editorFenInput]);
 
-  const handleAnalyzeCustomPosition = () => {
+  const handleAnalyzeCustomPosition = useCallback(() => {
     if (!editorValidation.valid) return;
     reviewTokenRef.current++;
     setIsReviewing(false);
@@ -731,7 +858,15 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
     setCurrentNodeId('root');
     setPgnNotice(null);
     setPanelTab('analyze');
-  };
+  }, [editorValidation]);
+
+  const handleToggleCastling = useCallback((flag: keyof CastlingRights) => {
+    setEditorCastling((prev) => ({ ...prev, [flag]: !prev[flag] }));
+  }, []);
+
+  const handleFlipBoard = useCallback(() => {
+    setOrientation((o) => (o === 'w' ? 'b' : 'w'));
+  }, []);
 
   // PGN import / export handlers
   const loadPgnString = useCallback((raw: string) => {
@@ -759,30 +894,56 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
     onInitialPgnConsumed?.();
   }, [initialPgn, loadPgnString, onInitialPgnConsumed]);
 
-  const handlePgnFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    try {
-      const content = await file.text();
-      setPgnText(content);
-      loadPgnString(content);
-    } catch {
-      setPgnError('Could not read the selected file.');
-    }
-  };
+  const handlePgnFileChange = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const content = await file.text();
+        setPgnText(content);
+        loadPgnString(content);
+      } catch {
+        setPgnError('Could not read the selected file.');
+      }
+    },
+    [loadPgnString]
+  );
 
-  const handleCopyText = async (text: string, flag: 'fen' | 'pgn') => {
+  const handleCopyText = useCallback(async (text: string, flag: 'fen' | 'pgn') => {
     try {
       await navigator.clipboard.writeText(text);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
       setCopiedFlag(flag);
-      window.setTimeout(() => {
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
         setCopiedFlag((prev) => (prev === flag ? null : prev));
       }, 1400);
     } catch {
       // Clipboard blocked in some iframe contexts — fail gracefully
     }
-  };
+  }, []);
+
+  const handleChangePgn = useCallback(
+    (value: string) => {
+      setPgnText(value);
+      setPgnError((prev) => (prev ? null : prev));
+    },
+    []
+  );
+
+  const exportablePgn = useMemo(() => exportMainLinePgn(tree), [tree]);
+
+  const handleCopyPgn = useCallback(() => {
+    if (!exportablePgn) return;
+    handleCopyText(exportablePgn, 'pgn');
+  }, [exportablePgn, handleCopyText]);
+
+  const handleLoadPgn = useCallback(() => {
+    loadPgnString(pgnText);
+  }, [loadPgnString, pgnText]);
 
   // Keyboard navigation inside Analysis tab (ArrowLeft/Right, Home/End, F to flip)
   useEffect(() => {
@@ -792,26 +953,33 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
-      if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        goPrev();
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        goNext();
-      } else if (e.key === 'Home') {
-        e.preventDefault();
-        goStart();
-      } else if (e.key === 'End') {
-        e.preventDefault();
-        goEnd();
-      } else if (e.key.toLowerCase() === 'f') {
+      if (panelTab !== 'editor') {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          goPrev();
+          return;
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          goNext();
+          return;
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          goStart();
+          return;
+        } else if (e.key === 'End') {
+          e.preventDefault();
+          goEnd();
+          return;
+        }
+      }
+      if (e.key.toLowerCase() === 'f') {
         e.preventDefault();
         setOrientation((o) => (o === 'w' ? 'b' : 'w'));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isActive, goPrev, goNext, goStart, goEnd]);
+  }, [isActive, panelTab, goPrev, goNext, goStart, goEnd]);
 
   // Compute EvalBar values (terminal result -> live line #1 -> cached node review -> smooth previous eval fallback)
   const evalBarValues = useMemo(() => {
@@ -900,95 +1068,26 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
     return arrows;
   }, [panelTab, engineEnabled, engineLines, hoveredLineIdx]);
 
-  // Recursive inline Move Tree renderer (supports branching side variations cleanly)
-  const renderBranch = (startNodeId: string, isVariation: boolean): React.ReactNode => {
-    const items: React.ReactNode[] = [];
-    let curId: string | undefined = startNodeId;
-    let firstInBranch = true;
-    let safety = 0;
+  const lastMove = useMemo(
+    () =>
+      panelTab !== 'editor' && currentNode.move
+        ? { from: currentNode.move.from, to: currentNode.move.to }
+        : null,
+    [panelTab, currentNode.move]
+  );
 
-    while (curId && safety < 500) {
-      safety++;
-      const node: AnalysisNode | undefined = tree.nodes[curId];
-      if (!node || !node.move || !node.parentId) break;
-      const parent: AnalysisNode | undefined = tree.nodes[node.parentId];
-      if (!parent) break;
-
-      const { moveNum, isWhite } = getMoveLabelMeta(parent.fen);
-      const isActive = node.id === currentNodeId;
-      const cls = node.review?.classification;
-      const clsMeta = cls ? CLASSIFICATION_META[cls] : null;
-      const showNumber = isWhite || firstInBranch;
-
-      items.push(
-        <span key={node.id} className="inline-flex items-baseline">
-          {showNumber && (
-            <span className="text-[11px] font-mono text-[#8A92A0] dark:text-[#6E7681] mr-0.5 select-none">
-              {isWhite ? `${moveNum}.` : `${moveNum}...`}
-            </span>
-          )}
-          <button
-            ref={isActive ? activeMoveBtnRef : undefined}
-            type="button"
-            onClick={() => setCurrentNodeId(node.id)}
-            className={`px-1 py-0.5 rounded text-[12px] font-mono transition-colors cursor-pointer ${
-              isActive
-                ? 'bg-[#2F6F4E] text-white font-semibold'
-                : isVariation
-                ? 'text-[#525866] dark:text-[#9CA3AF] hover:bg-[#ECEEEB] dark:hover:bg-[#242B35]'
-                : 'text-[#111827] dark:text-[#E6EDF3] hover:bg-[#ECEEEB] dark:hover:bg-[#242B35]'
-            }`}
-          >
-            {node.move.san}
-            {clsMeta && cls && cls !== 'good' && cls !== 'best' && (
-              <span
-                className={`ml-0.5 font-semibold ${
-                  isActive ? 'text-white/95' : clsMeta.textClass
-                }`}
-              >
-                {cls === 'book' ? '' : clsMeta.symbol}
-              </span>
-            )}
-          </button>
-        </span>
-      );
-
-      // Render sibling variations branching off parent (after first child) right after this move
-      if (!isVariation && parent.children.length > 1 && parent.children[0] === node.id) {
-        const siblings = parent.children.slice(1);
-        for (const sibId of siblings) {
-          items.push(
-            <span
-              key={`var-${sibId}`}
-              className="inline-flex flex-wrap items-baseline gap-x-1 gap-y-0.5 mx-1 px-1.5 py-0.5 rounded bg-[#F3F4F2] dark:bg-[#0E1116] text-[11px] text-[#6B7280] dark:text-[#8B949E]"
-            >
-              <span className="select-none opacity-65">(</span>
-              {renderBranch(sibId, true)}
-              <span className="select-none opacity-65">)</span>
-            </span>
-          );
-        }
-      }
-
-      // If this variation itself branches, show nested sub-variations cleanly
-      if (isVariation && node.children.length > 1) {
-        for (const subId of node.children.slice(1)) {
-          items.push(
-            <span key={`sub-${subId}`} className="inline-flex flex-wrap items-baseline gap-x-1 mx-0.5">
-              <span className="select-none opacity-65">(</span>
-              {renderBranch(subId, true)}
-              <span className="select-none opacity-65">)</span>
-            </span>
-          );
-        }
-      }
-
-      firstInBranch = false;
-      curId = node.children[0];
-    }
-
-    return items;
-  };
+  const moveBadge = useMemo(
+    () =>
+      panelTab !== 'editor' &&
+      currentNode.move &&
+      currentNode.review?.classification
+        ? {
+            square: currentNode.move.to,
+            classification: currentNode.review.classification,
+          }
+        : null,
+    [panelTab, currentNode.move, currentNode.review?.classification]
+  );
 
   const rootNode = tree.nodes[tree.rootId];
   const hasMoves = rootNode.children.length > 0;
@@ -1005,7 +1104,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
     !isReviewing &&
     engineStatus !== 'loading' &&
     engineStatus !== 'error' &&
-    targetDepth < MAX_DEPTH &&
+    effectiveTargetDepth < MAX_DEPTH &&
     (searchFinished || !engineEnabled);
 
   const hasPgnHeaders = Boolean(tree.headers.White || tree.headers.Black);
@@ -1124,24 +1223,12 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
             confirmPromotion={confirmPromotion}
             autoQueen={autoQueen}
             interactive={panelTab !== 'editor'}
+            isActive={isActive}
             freePlay={true}
             playerSide={positionMeta.turn}
-            lastMove={
-              panelTab !== 'editor' && currentNode.move
-                ? { from: currentNode.move.from, to: currentNode.move.to }
-                : null
-            }
+            lastMove={lastMove}
             engineArrows={engineArrows}
-            moveBadge={
-              panelTab !== 'editor' &&
-              currentNode.move &&
-              currentNode.review?.classification
-                ? {
-                    square: currentNode.move.to,
-                    classification: currentNode.review.classification,
-                  }
-                : null
-            }
+            moveBadge={moveBadge}
             onMoveAttempt={handleMoveAttempt}
             editorMode={panelTab === 'editor'}
             editorGrid={editorGrid}
@@ -1219,7 +1306,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
+            onClick={handleFlipBoard}
             aria-label="Flip board"
             className="h-10 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] flex items-center justify-center text-[#374151] dark:text-[#C9D1D9] cursor-pointer"
           >
@@ -1322,15 +1409,12 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
                 ref={movesScrollRef}
                 className="h-[144px] sm:h-[156px] overflow-y-auto pr-1 leading-relaxed overscroll-contain"
               >
-                {!hasMoves ? (
-                  <p className="text-xs text-[#6B7280] dark:text-[#8B949E] py-8 text-center">
-                    Play moves for either side on the board, click a Stockfish line, or load a PGN.
-                  </p>
-                ) : (
-                  <div className="flex flex-wrap items-baseline gap-x-1 gap-y-1">
-                    {renderBranch(rootNode.children[0], false)}
-                  </div>
-                )}
+                <MoveTreeView
+                  tree={tree}
+                  currentNodeId={currentNodeId}
+                  activeMoveBtnRef={activeMoveBtnRef}
+                  onSelectNode={setCurrentNodeId}
+                />
               </div>
             </div>
 
@@ -1368,7 +1452,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
                         : isReviewing
                         ? `Reviewing ${reviewProgress.done}/${reviewProgress.total}...`
                         : currentDepth > 0
-                        ? `Depth ${currentDepth}/${targetDepth}${searchFinished ? ' · Done' : ''}`
+                        ? `Depth ${currentDepth}/${effectiveTargetDepth}${searchFinished ? ' · Done' : ''}`
                         : positionMeta.status}
                     </p>
                   </div>
@@ -1552,7 +1636,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
                       <button
                         type="button"
                         onClick={handleStartGameReview}
-                        disabled={engineStatus === 'loading'}
+                        disabled={engineStatus === 'loading' || engineStatus === 'error' || mainLineIds.length < 2}
                         className="text-[11px] font-medium text-[#2F6F4E] dark:text-emerald-400 hover:underline cursor-pointer disabled:opacity-40"
                       >
                         Re-run
@@ -1612,7 +1696,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={handleStartGameReview}
-                      disabled={engineStatus === 'loading' || engineStatus === 'error'}
+                      disabled={engineStatus === 'loading' || engineStatus === 'error' || mainLineIds.length < 2}
                       className="px-2.5 py-1.5 rounded-lg bg-[#2F6F4E] hover:bg-[#275D41] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
@@ -1682,7 +1766,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
+                  onClick={handleFlipBoard}
                   title="Flip board (F)"
                   className="h-8 px-2 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1 border border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
@@ -1734,13 +1818,11 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
             editorValidation={editorValidation}
             onSetEditorTool={setEditorTool}
             onSetEditorTurn={setEditorTurn}
-            onToggleCastling={(flag) =>
-              setEditorCastling((prev) => ({ ...prev, [flag]: !prev[flag] }))
-            }
+            onToggleCastling={handleToggleCastling}
             onSetFenInput={setEditorFenInput}
             onEmptyBoard={handleEditorEmptyBoard}
             onStartPosition={handleEditorStartPosition}
-            onFlipBoard={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
+            onFlipBoard={handleFlipBoard}
             onLoadFen={handleEditorLoadFen}
             onAnalyzeCustomPosition={handleAnalyzeCustomPosition}
           />
@@ -1752,16 +1834,16 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
             pgnText={pgnText}
             pgnError={pgnError}
             copiedFlag={copiedFlag}
-            onChangePgn={(value) => {
-              setPgnText(value);
-              if (pgnError) setPgnError(null);
-            }}
+            canCopyPgn={Boolean(exportablePgn)}
+            onChangePgn={handleChangePgn}
             onUploadFile={handlePgnFileChange}
-            onCopyPgn={() => handleCopyText(exportMainLinePgn(tree), 'pgn')}
-            onLoadPgn={() => loadPgnString(pgnText)}
+            onCopyPgn={handleCopyPgn}
+            onLoadPgn={handleLoadPgn}
           />
         )}
       </aside>
     </div>
   );
-};
+});
+
+AnalysisWorkspace.displayName = 'AnalysisWorkspace';

@@ -11,18 +11,12 @@ import {
   Handshake,
   List,
   Loader2,
-  Minus,
-  Play,
-  Plus,
   RefreshCw,
   RotateCcw,
   Settings,
   SlidersHorizontal,
   Sparkles,
-  Timer,
   Undo2,
-  Users,
-  Bot,
   X,
 } from 'lucide-react';
 import {
@@ -39,14 +33,18 @@ import {
   TimeControlCategory,
 } from '../types/chess';
 import { useConfirmAction } from '../utils/useConfirmAction';
-import { stockfishService } from '../engine/stockfishService';
+import { SingleEvalResult } from '../engine/stockfishClient';
+import { StockfishOwnerCallbacks, stockfishService } from '../engine/stockfishService';
 import { START_FEN, formatEvalScore } from '../utils/analysisTree';
 import {
   DEFAULT_LIVE_AIDS,
   TIME_CONTROLS,
-  formatClockMs,
   getBotProfile,
 } from '../utils/gameConfig';
+import {
+  fenPositionKey,
+  getFenTurn,
+} from '../utils/fenHelpers';
 import {
   CLASSIFICATION_META,
   classifyMoveEnhanced,
@@ -60,6 +58,7 @@ import { MoveBadgeGlyph, ReviewSummaryCard } from './ReviewSummaryCard';
 import { ToggleSwitch } from './ToggleSwitch';
 import { PlaySetupPanel } from './play/PlaySetupPanel';
 import { PremoveQueueBanner } from './play/PremoveQueueBanner';
+import { PlayerClockBar, createClockStore } from './play/PlayerClockBar';
 import {
   AID_ANALYSIS_DEPTH,
   ColorChoice,
@@ -88,7 +87,7 @@ interface PlayWorkspaceProps {
   onOpenInAnalysis: (pgn: string) => void;
 }
 
-export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
+export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
   mode,
   boardStyle,
   confirmPromotion = false,
@@ -148,9 +147,12 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     setPremoveOwner(null);
   }, []);
 
-  // Clocks (ms remaining)
-  const [whiteTimeMs, setWhiteTimeMs] = useState<number>(0);
-  const [blackTimeMs, setBlackTimeMs] = useState<number>(0);
+  // Clocks (ref-backed store to avoid 10 Hz workspace re-renders)
+  const clockStoreRef = useRef<ReturnType<typeof createClockStore> | null>(null);
+  if (!clockStoreRef.current) {
+    clockStoreRef.current = createClockStore(0, 0);
+  }
+  const clockStore = clockStoreRef.current;
   const lastTickRef = useRef<number>(0);
   const lowTimeWarnedRef = useRef<{ w: boolean; b: boolean }>({ w: false, b: false });
 
@@ -158,6 +160,8 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
   const [engineReady, setEngineReady] = useState<boolean>(false);
   const [engineError, setEngineError] = useState<string | null>(null);
   const [isBotThinking, setIsBotThinking] = useState<boolean>(false);
+  const [botRetryNonce, setBotRetryNonce] = useState<number>(0);
+  const [aidRefreshNonce, setAidRefreshNonce] = useState<number>(0);
   const [evalState, setEvalState] = useState<{ scoreCp: number; mateIn: number | null }>({
     scoreCp: 0,
     mateIn: null,
@@ -177,31 +181,55 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
   const [hasQuickReview, setHasQuickReview] = useState<boolean>(false);
 
   const botThinkingRef = useRef<boolean>(false);
+  const botRetryFenRef = useRef<string | null>(null);
   const botTokenRef = useRef<number>(0);
   const aidTokenRef = useRef<number>(0);
   const reviewTokenRef = useRef<number>(0);
+  const isReviewingRef = useRef<boolean>(isReviewing);
+  const endingPendingRef = useRef<boolean>(endingPending);
+  const drawNoticeTimerRef = useRef<number | null>(null);
+  const drawCheckInFlightRef = useRef<boolean>(false);
   const statusRef = useRef<PlayStatus>(status);
   const historyRef = useRef<GameHistoryEntry[]>(history);
   const fenRef = useRef<string>(fen);
   const liveAidsRef = useRef<LiveAidSettings>(liveAids);
+  const isActiveRef = useRef<boolean>(isActive);
+  const engineActiveRef = useRef<boolean>(false);
   const activeMoveBtnRef = useRef<HTMLButtonElement | null>(null);
   const movesScrollRef = useRef<HTMLDivElement | null>(null);
-  const evalFeedbackCacheRef = useRef<Map<string, { scoreCp: number; mateIn: number | null; bestMoveUci: string | null; bestMoveSan: string | null; secondBestScoreCp?: number | null; secondBestMateIn?: number | null }>>(new Map());
+  const evalFeedbackCacheRef = useRef<Map<string, SingleEvalResult>>(new Map());
 
+  isReviewingRef.current = isReviewing;
+  endingPendingRef.current = endingPending;
   statusRef.current = status;
   historyRef.current = history;
   fenRef.current = fen;
   liveAidsRef.current = liveAids;
+  isActiveRef.current = isActive;
 
   const botProfile = useMemo(() => getBotProfile(botLevel), [botLevel]);
   const isUntimed = selectedTimeControl.baseSeconds === 0;
-  const activeTurn: Side = useMemo(() => {
-    try {
-      return new Chess(fen).turn() as Side;
-    } catch {
-      return 'w';
+  const activeTurn: Side = useMemo(() => getFenTurn(fen), [fen]);
+  const hasStarted = history.length > 0;
+
+  const clearDrawNoticeTimer = useCallback(() => {
+    if (drawNoticeTimerRef.current !== null) {
+      window.clearTimeout(drawNoticeTimerRef.current);
+      drawNoticeTimerRef.current = null;
     }
-  }, [fen]);
+  }, []);
+
+  const showDrawNotice = useCallback(
+    (msg: string) => {
+      clearDrawNoticeTimer();
+      setDrawNotice(msg);
+      drawNoticeTimerRef.current = window.setTimeout(() => {
+        drawNoticeTimerRef.current = null;
+        setDrawNotice(null);
+      }, 2600);
+    },
+    [clearDrawNoticeTimer]
+  );
 
   // Premoves apply strictly to Bot games (never Local pass-and-play)
   const activePremoveSide: Side | null = useMemo(() => {
@@ -252,10 +280,13 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
 
   // Reset state cleanly if switching between Local and Bot mode (in case React reuses instance)
   useEffect(() => {
+    clearDrawNoticeTimer();
     botTokenRef.current++;
     aidTokenRef.current++;
     reviewTokenRef.current++;
     botThinkingRef.current = false;
+    botRetryFenRef.current = null;
+    drawCheckInFlightRef.current = false;
     setIsBotThinking(false);
     setIsReviewing(false);
     setStatus('setup');
@@ -274,35 +305,13 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     setDrawNotice(null);
     setLiveAids({ ...DEFAULT_LIVE_AIDS });
     evalFeedbackCacheRef.current.clear();
-  }, [mode]);
+  }, [mode, clearDrawNoticeTimer]);
 
-  // Acquire shared Stockfish only when active and needed (Bot mode, Engine aid enabled, or Quick Analysis)
-  useEffect(() => {
-    if (!needStockfish) {
-      botTokenRef.current++;
-      aidTokenRef.current++;
-      if (!isActive) {
-        reviewTokenRef.current++;
-        setIsReviewing(false);
-      }
-      botThinkingRef.current = false;
-      setIsBotThinking(false);
-      setEngineReady(false);
-      stockfishService.release(sfOwnerId);
-      return;
-    }
-
-    let cancelled = false;
-    setEngineError(null);
-    const alreadyOwnedAndReady =
-      stockfishService.isOwner(sfOwnerId) && stockfishService.isReady();
-    if (!alreadyOwnedAndReady) {
-      setEngineReady(false);
-    }
-
-    const callbacks = {
-      onStatus: (st: 'idle' | 'loading' | 'ready' | 'searching' | 'error', msg?: string) => {
-        if (cancelled) return;
+  // Shared ref-backed Stockfish callbacks so Quick Analysis never overwrites Live Aid listeners
+  const sharedEngineCallbacks = useMemo<StockfishOwnerCallbacks>(
+    () => ({
+      onStatus: (st, msg) => {
+        if (!engineActiveRef.current && !isReviewingRef.current) return;
         if (st === 'ready' || st === 'searching') {
           setEngineReady(true);
           setEngineError(null);
@@ -311,8 +320,8 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
           setEngineReady(false);
         }
       },
-      onUpdate: (payload: { lines: EngineLine[]; depth: number }) => {
-        if (cancelled || botThinkingRef.current || reviewTokenRef.current === -1) return;
+      onUpdate: (payload) => {
+        if (!engineActiveRef.current || botThinkingRef.current || isReviewingRef.current) return;
         const aids = liveAidsRef.current;
         if (!aids.engine && !aids.evalBar && !aids.suggestionArrows) return;
         const nextLines = payload.lines.slice(0, 3);
@@ -331,14 +340,42 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
           setSuggestionArrow(null);
         }
       },
-    };
+    }),
+    []
+  );
+
+  // Acquire shared Stockfish only when active and needed (Bot mode, Engine aid enabled, or Quick Analysis)
+  useEffect(() => {
+    if (!needStockfish) {
+      engineActiveRef.current = false;
+      botTokenRef.current++;
+      aidTokenRef.current++;
+      if (!isActive) {
+        reviewTokenRef.current++;
+        setIsReviewing(false);
+      }
+      botThinkingRef.current = false;
+      setIsBotThinking(false);
+      setEngineReady(false);
+      stockfishService.release(sfOwnerId);
+      return;
+    }
+
+    let cancelled = false;
+    engineActiveRef.current = true;
+    setEngineError(null);
+    const alreadyOwnedAndReady =
+      stockfishService.isOwner(sfOwnerId) && stockfishService.isReady();
+    if (!alreadyOwnedAndReady) {
+      setEngineReady(false);
+    }
 
     if (alreadyOwnedAndReady) {
-      stockfishService.updateCallbacks(sfOwnerId, callbacks);
+      stockfishService.updateCallbacks(sfOwnerId, sharedEngineCallbacks);
       setEngineReady(true);
     } else {
       stockfishService
-        .acquire(sfOwnerId, callbacks, 'lite')
+        .acquire(sfOwnerId, sharedEngineCallbacks, 'lite')
         .then(() => {
           if (!cancelled) setEngineReady(true);
         })
@@ -349,10 +386,11 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
 
     return () => {
       cancelled = true;
+      engineActiveRef.current = false;
       stockfishService.release(sfOwnerId);
       setEngineReady(false);
     };
-  }, [needStockfish, isActive, sfOwnerId]);
+  }, [needStockfish, isActive, sfOwnerId, sharedEngineCallbacks]);
 
   // Keep active move visible strictly inside the Moves container (never scroll the page viewport)
   useEffect(() => {
@@ -373,6 +411,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
       window.clearTimeout(endSoundTimerRef.current);
       endSoundTimerRef.current = null;
     }
+    endingPendingRef.current = false;
     setEndingPending(false);
   }, []);
 
@@ -381,15 +420,22 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
       if (endSoundTimerRef.current !== null) {
         window.clearTimeout(endSoundTimerRef.current);
       }
+      if (drawNoticeTimerRef.current !== null) {
+        window.clearTimeout(drawNoticeTimerRef.current);
+      }
     };
   }, []);
 
   const endGame = useCallback(
     (label: string, result: string, sound: 'win' | 'lose' | 'draw' | 'end') => {
       clearEndSoundTimer();
+      clearDrawNoticeTimer();
+      statusRef.current = 'ended';
       botTokenRef.current++;
       aidTokenRef.current++;
       botThinkingRef.current = false;
+      botRetryFenRef.current = null;
+      drawCheckInFlightRef.current = false;
       setIsBotThinking(false);
       setMobileMovesOpen(false);
       setMobileOptionsOpen(false);
@@ -398,6 +444,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
       setResultText(label);
       setPgnResult(result);
       setDrawOfferedBy(null);
+      setDrawNotice(null);
       setSuggestionArrow(null);
       setThreatArrow(null);
       setEngineLines([]);
@@ -444,71 +491,50 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
       else if (sound === 'draw') soundEngine.playGameDraw();
       else soundEngine.playGameEnd();
     },
-    [sfOwnerId, clearEndSoundTimer, onGameFinished, mode, humanSide, botProfile.elo]
+    [sfOwnerId, clearEndSoundTimer, clearDrawNoticeTimer, onGameFinished, mode, humanSide, botProfile.elo]
   );
 
-  // Accurate timestamp-delta chess clocks (paused cleanly while tab is hidden)
+  // Accurate timestamp-delta chess clocks backed by clockStore (no 10 Hz PlayWorkspace re-renders)
   useEffect(() => {
-    if (!isActive || status !== 'playing' || isUntimed) return;
-    // Start ticking once at least 1 move has been played (standard chess clock rule)
-    if (history.length === 0) return;
+    if (!isActive || status !== 'playing' || isUntimed || !hasStarted || endingPending) return;
 
     lastTickRef.current = Date.now();
     const timer = window.setInterval(() => {
+      if (statusRef.current !== 'playing' || endingPendingRef.current) return;
       const now = Date.now();
       const delta = Math.max(0, now - lastTickRef.current);
       lastTickRef.current = now;
 
-      const currentTurn = (() => {
-        try {
-          return new Chess(fenRef.current).turn() as Side;
-        } catch {
-          return 'w' as Side;
-        }
-      })();
+      const currentTurn = getFenTurn(fenRef.current);
+      const { prev, next } = clockStore.deductMs(currentTurn, delta);
 
-      if (currentTurn === 'w') {
-        setWhiteTimeMs((prev) => {
-          const next = Math.max(0, prev - delta);
-          if (next <= 10_000 && !lowTimeWarnedRef.current.w && prev > 10_000) {
-            lowTimeWarnedRef.current.w = true;
-            soundEngine.playTenSeconds();
-          }
-          if (next === 0 && statusRef.current === 'playing') {
-            queueMicrotask(() => {
-              const winnerSound =
-                mode === 'bot' ? (humanSide === 'b' ? 'win' : 'lose') : 'end';
-              endGame('Black wins on time', '0-1', winnerSound);
-            });
-          }
-          return next;
-        });
-      } else {
-        setBlackTimeMs((prev) => {
-          const next = Math.max(0, prev - delta);
-          if (next <= 10_000 && !lowTimeWarnedRef.current.b && prev > 10_000) {
-            lowTimeWarnedRef.current.b = true;
-            soundEngine.playTenSeconds();
-          }
-          if (next === 0 && statusRef.current === 'playing') {
-            queueMicrotask(() => {
-              const winnerSound =
-                mode === 'bot' ? (humanSide === 'w' ? 'win' : 'lose') : 'end';
-              endGame('White wins on time', '1-0', winnerSound);
-            });
-          }
-          return next;
-        });
+      if (next <= 10_000 && prev > 10_000 && !lowTimeWarnedRef.current[currentTurn]) {
+        lowTimeWarnedRef.current[currentTurn] = true;
+        soundEngine.playTenSeconds();
+      }
+      if (next === 0 && statusRef.current === 'playing' && !endingPendingRef.current) {
+        const whiteWon = currentTurn === 'b';
+        const winnerSound =
+          mode === 'bot'
+            ? humanSide === (whiteWon ? 'w' : 'b')
+              ? 'win'
+              : 'lose'
+            : 'end';
+        endGame(
+          whiteWon ? 'White wins on time' : 'Black wins on time',
+          whiteWon ? '1-0' : '0-1',
+          winnerSound
+        );
       }
     }, 100);
 
     return () => window.clearInterval(timer);
-  }, [isActive, status, isUntimed, history.length, mode, humanSide, endGame]);
+  }, [isActive, status, isUntimed, hasStarted, endingPending, mode, humanSide, endGame, clockStore]);
 
   // Apply a validated move & check for terminal game states
   const commitMove = useCallback(
     (from: string, to: string, promotion: PromotionPiece | undefined, isBotMove = false) => {
-      if (statusRef.current !== 'playing') return false;
+      if (statusRef.current !== 'playing' || endingPendingRef.current) return false;
       const curFen = fenRef.current;
       let chess: Chess;
       try {
@@ -525,6 +551,33 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
         return false;
       }
       if (!applied) return false;
+
+      // Flush elapsed clock delta synchronously before switching turns
+      if (!isUntimed && historyRef.current.length > 0 && lastTickRef.current > 0) {
+        const now = Date.now();
+        const delta = Math.max(0, now - lastTickRef.current);
+        lastTickRef.current = now;
+        const { prev, next } = clockStore.deductMs(moverSide, delta);
+        if (next <= 10_000 && prev > 10_000 && !lowTimeWarnedRef.current[moverSide]) {
+          lowTimeWarnedRef.current[moverSide] = true;
+          soundEngine.playTenSeconds();
+        }
+        if (next === 0) {
+          const whiteWon = moverSide === 'b';
+          const winnerSound =
+            mode === 'bot'
+              ? humanSide === (whiteWon ? 'w' : 'b')
+                ? 'win'
+                : 'lose'
+              : 'end';
+          endGame(
+            whiteWon ? 'White wins on time' : 'Black wins on time',
+            whiteWon ? '1-0' : '0-1',
+            winnerSound
+          );
+          return false;
+        }
+      }
 
       const nextFen = chess.fen();
       const promo = applied.promotion as PromotionPiece | undefined;
@@ -544,10 +597,14 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
       };
 
       const nextHistory = [...historyRef.current, entry];
+      historyRef.current = nextHistory;
+      fenRef.current = nextFen;
+      botRetryFenRef.current = null;
       setHistory(nextHistory);
       setFen(nextFen);
       setViewPly(nextHistory.length);
       setDrawOfferedBy(null);
+      clearDrawNoticeTimer();
       setDrawNotice(null);
       setSuggestionArrow(null);
       setThreatArrow(null);
@@ -557,9 +614,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
 
       // Apply increment to the player who just moved (only after move 1 starts the clock)
       if (!isUntimed && selectedTimeControl.incrementSeconds > 0 && nextHistory.length > 1) {
-        const incMs = selectedTimeControl.incrementSeconds * 1000;
-        if (moverSide === 'w') setWhiteTimeMs((t) => t + incMs);
-        else setBlackTimeMs((t) => t + incMs);
+        clockStore.addMs(moverSide, selectedTimeControl.incrementSeconds * 1000);
       }
 
       // Play authentic move sound immediately so impact registers before any end-of-game fanfare
@@ -577,6 +632,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
         sound: 'win' | 'lose' | 'draw' | 'end'
       ) => {
         clearEndSoundTimer();
+        endingPendingRef.current = true;
         setEndingPending(true);
         botTokenRef.current++;
         aidTokenRef.current++;
@@ -585,6 +641,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
         stockfishService.stop(sfOwnerId);
         endSoundTimerRef.current = window.setTimeout(() => {
           endSoundTimerRef.current = null;
+          endingPendingRef.current = false;
           setEndingPending(false);
           endGame(label, result, sound);
         }, 400);
@@ -607,7 +664,20 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
         scheduleDelayedEnd('Draw by stalemate', '1/2-1/2', 'draw');
         return true;
       }
-      if (chess.isThreefoldRepetition()) {
+      // Count threefold repetition directly across full game history (chess.js from FEN lacks history)
+      const repCounts = new Map<string, number>();
+      let isThreefold = false;
+      const allFens = [START_FEN, ...nextHistory.map((e) => e.fenAfter)];
+      for (const f of allFens) {
+        const key = fenPositionKey(f);
+        const count = (repCounts.get(key) ?? 0) + 1;
+        if (count >= 3) {
+          isThreefold = true;
+          break;
+        }
+        repCounts.set(key, count);
+      }
+      if (isThreefold || chess.isThreefoldRepetition()) {
         clearPremoves();
         scheduleDelayedEnd('Draw by repetition', '1/2-1/2', 'draw');
         return true;
@@ -638,12 +708,15 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
       autoFlipLocal,
       endGame,
       clearEndSoundTimer,
+      clearDrawNoticeTimer,
       clearPremoves,
       sfOwnerId,
+      clockStore,
     ]
   );
 
   // Execute head of premove queue automatically when the player's turn arrives in Bot games
+  const premoveHead = premoveQueue[0];
   useEffect(() => {
     if (mode !== 'bot' || !premovesEnabled || status !== 'playing' || endingPending) return;
     if (viewPly !== history.length) return;
@@ -651,18 +724,20 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     const owner = premoveOwnerRef.current;
     if (queue.length === 0 || !owner || activeTurn !== owner) return;
 
-    const [head, ...rest] = queue;
+    const head = queue[0];
     const timer = window.setTimeout(() => {
-      if (statusRef.current !== 'playing') return;
+      if (statusRef.current !== 'playing' || endingPendingRef.current) return;
+      if (premoveQueueRef.current.length === 0 || premoveQueueRef.current[0] !== head) return;
       const legal = resolveLegalPremove(fenRef.current, head, autoQueen);
       if (!legal) {
         // Head premove became illegal/blocked -> abort remaining chain safely
         clearPremoves();
         return;
       }
-      premoveQueueRef.current = rest;
-      setPremoveQueue(rest);
-      if (rest.length === 0) {
+      const nextRest = premoveQueueRef.current.slice(1);
+      premoveQueueRef.current = nextRest;
+      setPremoveQueue(nextRest);
+      if (nextRest.length === 0) {
         premoveOwnerRef.current = null;
         setPremoveOwner(null);
       }
@@ -682,6 +757,8 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     history.length,
     activeTurn,
     fen,
+    premoveQueue.length,
+    premoveHead,
     autoQueen,
     commitMove,
     clearPremoves,
@@ -689,7 +766,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
 
   // Trigger Bot move whenever it's the bot's turn in Bot mode
   useEffect(() => {
-    if (!isActive || mode !== 'bot' || status !== 'playing') return;
+    if (!isActive || mode !== 'bot' || status !== 'playing' || endingPending) return;
     if (!engineReady) return;
     if (activeTurn === humanSide) return;
 
@@ -708,25 +785,70 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     const maxDelay = botProfile.thinkDelayMaxMs;
     const desiredDelay = minDelay + Math.random() * Math.max(0, maxDelay - minDelay);
     const fenToPlay = fen;
+    let delayTimer: number | null = null;
+    let retryTimer: number | null = null;
 
     stockfishService.findBotMove(sfOwnerId, fenToPlay, botProfile).then((result) => {
-      if (botTokenRef.current !== token || statusRef.current !== 'playing') return;
+      if (botTokenRef.current !== token || statusRef.current !== 'playing' || endingPendingRef.current) {
+        return;
+      }
       const elapsed = Date.now() - startTime;
       const waitMs = Math.max(0, desiredDelay - elapsed);
-      window.setTimeout(() => {
-        if (botTokenRef.current !== token || statusRef.current !== 'playing') return;
+      delayTimer = window.setTimeout(() => {
+        delayTimer = null;
+        if (botTokenRef.current !== token || statusRef.current !== 'playing' || endingPendingRef.current) {
+          return;
+        }
         botThinkingRef.current = false;
         setIsBotThinking(false);
         if (result) {
+          botRetryFenRef.current = null;
+          setEngineError(null);
           commitMove(result.from, result.to, result.promotion, true);
+        } else if (getFenTurn(fenRef.current) !== humanSide) {
+          // Recover cleanly instead of deadlocking when findBotMove returns null
+          if (botRetryFenRef.current !== fenToPlay) {
+            botRetryFenRef.current = fenToPlay;
+            retryTimer = window.setTimeout(() => {
+              retryTimer = null;
+              if (
+                botTokenRef.current === token &&
+                statusRef.current === 'playing' &&
+                !endingPendingRef.current &&
+                getFenTurn(fenRef.current) !== humanSide
+              ) {
+                setBotRetryNonce((n) => n + 1);
+              }
+            }, 220);
+          } else {
+            setEngineError('Bot paused unexpectedly. Tap Retry to continue.');
+          }
         }
       }, waitMs);
     });
-  }, [isActive, mode, status, engineReady, activeTurn, humanSide, fen, botProfile, sfOwnerId, commitMove]);
+
+    return () => {
+      if (delayTimer !== null) window.clearTimeout(delayTimer);
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+    };
+  }, [
+    isActive,
+    mode,
+    status,
+    endingPending,
+    engineReady,
+    activeTurn,
+    humanSide,
+    fen,
+    botProfile,
+    sfOwnerId,
+    commitMove,
+    botRetryNonce,
+  ]);
 
   // Run Live Engine Aids independently (Chess.com style: each aid runs without toggling others)
   useEffect(() => {
-    if (!isActive || status !== 'playing' || !anyLiveAidActive || !engineReady) {
+    if (!isActive || status !== 'playing' || !anyLiveAidActive || !engineReady || endingPending) {
       if (!anyLiveAidActive) {
         setSuggestionArrow(null);
         setThreatArrow(null);
@@ -744,11 +866,18 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     let cancelled = false;
 
     const runAids = async () => {
-      // 1. Live Move Feedback for the most recent move
+      // 1. Live Move Feedback (in Bot mode, classify both the human's move and bot's reply when turn returns)
       const latestIdx = historyRef.current.length - 1;
       if (liveAids.moveFeedback && latestIdx >= 0) {
-        const entry = historyRef.current[latestIdx];
-        if (!entry.classification) {
+        const candidateIndices =
+          mode === 'bot' && activeTurn === humanSide && latestIdx >= 1
+            ? [latestIdx - 1, latestIdx]
+            : [latestIdx];
+
+        for (const idx of candidateIndices) {
+          const entry = historyRef.current[idx];
+          if (!entry || entry.classification) continue;
+
           let beforeEval = evalFeedbackCacheRef.current.get(entry.fenBefore) ?? null;
           if (!beforeEval) {
             beforeEval = await stockfishService.evaluateSinglePosition(sfOwnerId, entry.fenBefore, 9, 2);
@@ -763,11 +892,11 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
           }
 
           if (beforeEval && afterEval) {
-            const prevCls = latestIdx > 0 ? historyRef.current[latestIdx - 1]?.classification : undefined;
+            const prevCls = idx > 0 ? historyRef.current[idx - 1]?.classification : undefined;
             const res = classifyMoveEnhanced({
               fenBefore: entry.fenBefore,
               fenAfter: entry.fenAfter,
-              ply: latestIdx + 1,
+              ply: idx + 1,
               scoreBeforeCp: beforeEval.scoreCp,
               mateBefore: beforeEval.mateIn,
               scoreAfterCp: afterEval.scoreCp,
@@ -782,10 +911,13 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
               isStandardStart: true,
             });
             setHistory((prev) => {
-              if (!prev[latestIdx]) return prev;
+              const target = prev[idx];
+              if (!target || target.fenAfter !== entry.fenAfter || target.move.uci !== entry.move.uci) {
+                return prev;
+              }
               const next = [...prev];
-              next[latestIdx] = {
-                ...next[latestIdx],
+              next[idx] = {
+                ...target,
                 classification: res.classification,
                 accuracy: res.accuracy,
                 openingName: res.openingName,
@@ -798,7 +930,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
               };
               return next;
             });
-            if (liveAids.evalBar || liveAids.engine) {
+            if (idx === historyRef.current.length - 1 && (liveAids.evalBar || liveAids.engine)) {
               setEvalState({ scoreCp: afterEval.scoreCp, mateIn: afterEval.mateIn });
             }
           }
@@ -839,6 +971,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
   }, [
     isActive,
     status,
+    endingPending,
     fen,
     engineReady,
     isBotThinking,
@@ -852,13 +985,17 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     liveAids.threatArrows,
     liveAids.suggestionArrows,
     liveAids.moveFeedback,
+    aidRefreshNonce,
   ]);
 
   // Independent Chess.com-style assist toggles (turning one aid on never forces another on)
-  const toggleAid = (key: keyof LiveAidSettings) => {
-    setLiveAids((prev) => {
+  const toggleAid = useCallback(
+    (key: keyof LiveAidSettings) => {
+      const prev = liveAidsRef.current;
       const nextVal = !prev[key];
       const next = { ...prev, [key]: nextVal };
+      liveAidsRef.current = next;
+      setLiveAids(next);
 
       if (!nextVal) {
         if (key === 'engine') {
@@ -876,19 +1013,25 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
           stockfishService.stop(sfOwnerId);
         }
       }
+    },
+    [sfOwnerId]
+  );
 
-      return next;
-    });
-  };
+  const handleToggleAutoFlip = useCallback(() => {
+    setAutoFlipLocal((v) => !v);
+  }, []);
 
   // Start a new game from setup
-  const handleStartGame = () => {
+  const handleStartGame = useCallback(() => {
     clearEndSoundTimer();
+    clearDrawNoticeTimer();
     savedCurrentGameRef.current = false;
     botTokenRef.current++;
     aidTokenRef.current++;
     reviewTokenRef.current++;
     botThinkingRef.current = false;
+    botRetryFenRef.current = null;
+    drawCheckInFlightRef.current = false;
     setIsBotThinking(false);
     setIsReviewing(false);
     setHasQuickReview(false);
@@ -908,6 +1051,8 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
 
     setHumanSide(chosenSide);
     setOrientation(mode === 'bot' ? chosenSide : 'w');
+    fenRef.current = START_FEN;
+    historyRef.current = [];
     setFen(START_FEN);
     setHistory([]);
     setViewPly(0);
@@ -921,50 +1066,71 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     setEngineLines([]);
     setEngineDepth(0);
     setHoveredLineIdx(null);
-    setWhiteTimeMs(selectedTimeControl.baseSeconds * 1000);
-    setBlackTimeMs(selectedTimeControl.baseSeconds * 1000);
+    const baseMs = selectedTimeControl.baseSeconds * 1000;
+    clockStore.setBoth(baseMs, baseMs);
+    lastTickRef.current = 0;
     lowTimeWarnedRef.current = { w: false, b: false };
     clearPremoves();
+    statusRef.current = 'playing';
     setStatus('playing');
     soundEngine.playGameStart();
-  };
+  }, [
+    clearEndSoundTimer,
+    clearDrawNoticeTimer,
+    mode,
+    colorChoice,
+    selectedTimeControl.baseSeconds,
+    clockStore,
+    clearPremoves,
+  ]);
 
-  const handleNewGame = () => {
+  const handleNewGame = useCallback(() => {
     clearEndSoundTimer();
+    clearDrawNoticeTimer();
     clearPremoves();
     botTokenRef.current++;
     aidTokenRef.current++;
     reviewTokenRef.current++;
     botThinkingRef.current = false;
+    botRetryFenRef.current = null;
+    drawCheckInFlightRef.current = false;
     setIsBotThinking(false);
     setIsReviewing(false);
     setMobileMovesOpen(false);
     setMobileOptionsOpen(false);
     stockfishService.stop(sfOwnerId);
+    statusRef.current = 'setup';
     setStatus('setup');
     setSuggestionArrow(null);
     setThreatArrow(null);
     setEngineLines([]);
     setEngineDepth(0);
     setHoveredLineIdx(null);
-  };
+  }, [clearEndSoundTimer, clearDrawNoticeTimer, clearPremoves, sfOwnerId]);
 
-  const handleTakeback = () => {
-    if (status !== 'playing' || history.length === 0) return;
+  const handleTakeback = useCallback(() => {
+    if (statusRef.current !== 'playing' || historyRef.current.length === 0) return;
+    clearEndSoundTimer();
+    clearDrawNoticeTimer();
     clearPremoves();
     botTokenRef.current++;
     aidTokenRef.current++;
     botThinkingRef.current = false;
+    botRetryFenRef.current = null;
     setIsBotThinking(false);
     stockfishService.stop(sfOwnerId);
 
+    const curHistory = historyRef.current;
+    const curTurn = getFenTurn(fenRef.current);
     // In Bot mode, take back both bot's reply and human's move when it's human's turn
     let removeCount = 1;
-    if (mode === 'bot' && activeTurn === humanSide && history.length >= 2) {
+    if (mode === 'bot' && curTurn === humanSide && curHistory.length >= 2) {
       removeCount = 2;
     }
-    const nextHistory = history.slice(0, Math.max(0, history.length - removeCount));
+    const nextHistory = curHistory.slice(0, Math.max(0, curHistory.length - removeCount));
     const nextFen = nextHistory.length > 0 ? nextHistory[nextHistory.length - 1].fenAfter : START_FEN;
+    historyRef.current = nextHistory;
+    fenRef.current = nextFen;
     setHistory(nextHistory);
     setFen(nextFen);
     setViewPly(nextHistory.length);
@@ -974,14 +1140,11 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     setEngineDepth(0);
     setHoveredLineIdx(null);
     setDrawOfferedBy(null);
+    setDrawNotice(null);
     if (mode === 'local' && autoFlipLocal) {
-      try {
-        setOrientation(new Chess(nextFen).turn() as Side);
-      } catch {
-        // ignore
-      }
+      setOrientation(getFenTurn(nextFen));
     }
-  };
+  }, [clearEndSoundTimer, clearDrawNoticeTimer, clearPremoves, sfOwnerId, mode, humanSide, autoFlipLocal]);
 
   const handleResign = useCallback(() => {
     if (statusRef.current !== 'playing') return;
@@ -996,28 +1159,65 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
 
   const resignConfirm = useConfirmAction(handleResign, 3000);
 
-  const handleDrawAction = () => {
-    if (status !== 'playing') return;
+  const handleDrawAction = useCallback(async () => {
+    if (statusRef.current !== 'playing' || endingPendingRef.current) return;
     if (mode === 'bot') {
-      // Bot accepts draw only if roughly equal or worse after 16+ plies
-      const sign = humanSide === 'w' ? -1 : 1;
-      const botScore = evalState.scoreCp * sign;
-      if (history.length >= 16 && botScore <= 40) {
-        endGame('Draw by agreement', '1/2-1/2', 'draw');
-      } else {
+      if (drawCheckInFlightRef.current) return;
+      if (historyRef.current.length < 16 || botThinkingRef.current) {
         soundEngine.playDecline();
-        setDrawNotice(`Bot (${botProfile.elo}) declined the draw.`);
-        window.setTimeout(() => setDrawNotice(null), 2600);
+        showDrawNotice(`Bot (${botProfile.elo}) declined the draw.`);
+        return;
+      }
+
+      const offerFen = fenRef.current;
+      drawCheckInFlightRef.current = true;
+      let evalRes: SingleEvalResult | null = null;
+      try {
+        evalRes = await stockfishService.evaluateSinglePosition(sfOwnerId, offerFen, 8, 1);
+      } finally {
+        drawCheckInFlightRef.current = false;
+      }
+
+      if (
+        statusRef.current !== 'playing' ||
+        endingPendingRef.current ||
+        fenRef.current !== offerFen
+      ) {
+        return;
+      }
+
+      if (evalRes) {
+        const sign = humanSide === 'w' ? -1 : 1;
+        const botScore =
+          evalRes.mateIn !== null
+            ? (evalRes.mateIn > 0 ? 10000 : evalRes.mateIn < 0 ? -10000 : evalRes.scoreCp) * sign
+            : evalRes.scoreCp * sign;
+        if (botScore <= 40) {
+          endGame('Draw by agreement', '1/2-1/2', 'draw');
+          return;
+        }
+      }
+
+      soundEngine.playDecline();
+      showDrawNotice(`Bot (${botProfile.elo}) declined the draw.`);
+      // Restart live analysis if evaluateSinglePosition interrupted an active search
+      if (
+        liveAidsRef.current.engine ||
+        liveAidsRef.current.evalBar ||
+        liveAidsRef.current.suggestionArrows
+      ) {
+        setAidRefreshNonce((n) => n + 1);
       }
       return;
     }
+
     if (drawOfferedBy && drawOfferedBy !== activeTurn) {
       endGame('Draw by agreement', '1/2-1/2', 'draw');
     } else {
       soundEngine.playDrawOffer();
       setDrawOfferedBy(activeTurn);
     }
-  };
+  }, [mode, botProfile.elo, sfOwnerId, humanSide, endGame, showDrawNotice, drawOfferedBy, activeTurn]);
 
   const handleCancelQuickAnalysis = useCallback(() => {
     reviewTokenRef.current++;
@@ -1025,34 +1225,22 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     setIsReviewing(false);
   }, [sfOwnerId]);
 
-  // One-click Quick Analysis at end of game
+  // One-click Quick Analysis at end of game (shares callbacks, deduplicates FENs, batches state updates)
   const handleQuickAnalysis = useCallback(async () => {
     const snapshot = historyRef.current;
-    if (snapshot.length === 0 || isReviewing) return;
+    if (snapshot.length === 0 || isReviewingRef.current) return;
 
     const token = ++reviewTokenRef.current;
+    isReviewingRef.current = true;
     setEngineError(null);
     setIsReviewing(true);
     setHasQuickReview(false);
     setReviewProgress({ done: 0, total: snapshot.length + 1 });
 
-    // Ensure shared Stockfish service is ready and owned by this workspace
+    // Ensure shared Stockfish service is ready and owned by this workspace with full callbacks
     try {
-      await stockfishService.acquire(
-        sfOwnerId,
-        {
-          onStatus: (st, msg) => {
-            if (st === 'ready' || st === 'searching') {
-              setEngineReady(true);
-              setEngineError(null);
-            } else if (st === 'error') {
-              setEngineError(msg || 'Stockfish failed to load.');
-              setEngineReady(false);
-            }
-          },
-        },
-        'lite'
-      );
+      await stockfishService.acquire(sfOwnerId, sharedEngineCallbacks, 'lite');
+      if (reviewTokenRef.current !== token) return;
       setEngineReady(true);
     } catch {
       if (reviewTokenRef.current === token) {
@@ -1062,17 +1250,22 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
       return;
     }
 
-    if (reviewTokenRef.current !== token) {
-      return;
-    }
+    const evalCache = new Map<string, SingleEvalResult>();
+    const evalFen = async (targetFen: string): Promise<SingleEvalResult | null> => {
+      const cached = evalCache.get(targetFen);
+      if (cached) return cached;
+      const res = await stockfishService.evaluateSinglePosition(
+        sfOwnerId,
+        targetFen,
+        REVIEW_DEPTH,
+        2
+      );
+      if (res) evalCache.set(targetFen, res);
+      return res;
+    };
 
     // 1. Evaluate start FEN
-    let prevEval = await stockfishService.evaluateSinglePosition(
-      sfOwnerId,
-      START_FEN,
-      REVIEW_DEPTH,
-      2
-    );
+    let prevEval = await evalFen(START_FEN);
     if (reviewTokenRef.current !== token) return;
     if (!prevEval) {
       setEngineError('Engine analysis was interrupted. Please try again.');
@@ -1083,16 +1276,12 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
 
     const updated = [...snapshot];
     let prevCls: MoveClassification | undefined;
+    const BATCH_SIZE = 4;
 
     for (let i = 0; i < updated.length; i++) {
       if (reviewTokenRef.current !== token) return;
       const entry = updated[i];
-      const nextEval = await stockfishService.evaluateSinglePosition(
-        sfOwnerId,
-        entry.fenAfter,
-        REVIEW_DEPTH,
-        2
-      );
+      const nextEval = await evalFen(entry.fenAfter);
       if (reviewTokenRef.current !== token) return;
       if (!nextEval) {
         setEngineError('Engine analysis was interrupted. Please try again.');
@@ -1132,17 +1321,21 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
       };
       prevCls = res.classification;
       prevEval = nextEval;
-      setHistory([...updated]);
-      setReviewProgress({ done: i + 2, total: updated.length + 1 });
+
+      const isBatchEnd = (i + 1) % BATCH_SIZE === 0 || i === updated.length - 1;
+      if (isBatchEnd) {
+        setHistory([...updated]);
+        setReviewProgress({ done: i + 2, total: updated.length + 1 });
+      }
     }
 
     if (reviewTokenRef.current === token) {
       setIsReviewing(false);
       setHasQuickReview(true);
     }
-  }, [isReviewing, sfOwnerId]);
+  }, [sfOwnerId, sharedEngineCallbacks]);
 
-  const handleOpenAnalysisTab = () => {
+  const handleOpenAnalysisTab = useCallback(() => {
     const whiteName =
       mode === 'bot'
         ? humanSide === 'w'
@@ -1155,14 +1348,14 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
           ? 'You'
           : `Bot (${botProfile.elo})`
         : 'Black';
-    const pgn = buildPgn(history, {
+    const pgn = buildPgn(historyRef.current, {
       Event: mode === 'bot' ? `Tactica vs Bot (${botProfile.elo})` : 'Tactica Local Game',
       White: whiteName,
       Black: blackName,
       Result: pgnResult,
     });
     onOpenInAnalysis(pgn);
-  };
+  }, [mode, humanSide, botProfile.elo, pgnResult, onOpenInAnalysis]);
 
   // Board display state (supports scrubbing finished games & past moves)
   const displayedEntry = viewPly > 0 ? history[viewPly - 1] ?? null : null;
@@ -1221,6 +1414,14 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     return arrows;
   }, [status, isViewingLive, liveAids, threatArrow, suggestionArrow, hoveredLineIdx, engineLines]);
 
+  const lastMove = useMemo(
+    () =>
+      displayedEntry
+        ? { from: displayedEntry.move.from, to: displayedEntry.move.to }
+        : null,
+    [displayedEntry]
+  );
+
   const activeBadge = useMemo(() => {
     if (!displayedEntry?.classification) return null;
     const showDuringPlay = status === 'playing' && liveAids.moveFeedback;
@@ -1250,10 +1451,13 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     if (status !== 'playing') setMobileOptionsOpen(false);
   }, [status]);
 
-  const displayedEval =
-    displayedEntry?.scoreCp !== undefined
-      ? { scoreCp: displayedEntry.scoreCp, mateIn: displayedEntry.mateIn ?? null }
-      : evalState;
+  const displayedEval = useMemo(() => {
+    if (isViewingLive && status === 'playing') return evalState;
+    if (viewPly > 0 && displayedEntry?.scoreCp !== undefined) {
+      return { scoreCp: displayedEntry.scoreCp, mateIn: displayedEntry.mateIn ?? null };
+    }
+    return { scoreCp: 0, mateIn: null };
+  }, [isViewingLive, status, evalState, viewPly, displayedEntry]);
 
   const canInteractBoard =
     status === 'playing' &&
@@ -1261,55 +1465,36 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     isViewingLive &&
     (mode === 'local' || (activeTurn === humanSide && !isBotThinking && engineReady));
 
-  const renderMobilePlayerBar = (side: Side) => {
-    const label = side === 'w' ? whiteLabel : blackLabel;
-    const timeMs = side === 'w' ? whiteTimeMs : blackTimeMs;
-    const isActiveTurn = status === 'playing' && activeTurn === side;
-    const isLow = !isUntimed && timeMs <= 20_000 && status === 'playing';
-    const lead = side === 'w' ? whiteLead : -whiteLead;
-    return (
-      <div
-        className={`w-full flex items-center justify-between gap-2 px-2 h-9 rounded-xl border transition-colors ${
-          isActiveTurn
-            ? 'bg-white dark:bg-[#161B22] border-[#2F6F4E]/45 dark:border-emerald-500/45'
-            : 'bg-transparent border-transparent'
-        }`}
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <span
-            aria-hidden="true"
-            className={`w-3.5 h-3.5 rounded-[3px] border shrink-0 ${
-              side === 'w' ? 'bg-white border-slate-400' : 'bg-[#1E242B] border-slate-600'
-            }`}
-          />
-          <span className="text-xs font-semibold text-[#111827] dark:text-[#F0F3F7] truncate">
-            {label}
-          </span>
-          {lead > 0 && (
-            <span className="text-[11px] font-mono text-[#6B7280] dark:text-[#8B949E] shrink-0">
-              +{lead}
-            </span>
-          )}
-          {mode === 'bot' && side !== humanSide && isBotThinking && status === 'playing' && (
-            <Loader2 className="w-3 h-3 animate-spin text-[#2F6F4E] dark:text-emerald-400 shrink-0" />
-          )}
-        </div>
-        {!isUntimed && (
-          <span
-            className={`font-mono text-sm font-semibold tabular-nums px-2 py-0.5 rounded shrink-0 ${
-              isLow
-                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                : isActiveTurn
-                ? 'bg-[#111827] text-white dark:bg-[#F0F3F7] dark:text-[#0E1116]'
-                : 'text-[#525866] dark:text-[#8B949E]'
-            }`}
-          >
-            {formatClockMs(timeMs)}
-          </span>
-        )}
-      </div>
-    );
-  };
+  const canInteractBoardRef = useRef<boolean>(canInteractBoard);
+  canInteractBoardRef.current = canInteractBoard;
+
+  const handleBoardMoveAttempt = useCallback(
+    (from: string, to: string, promo?: PromotionPiece) => {
+      if (!canInteractBoardRef.current) return;
+      commitMove(from, to, promo, false);
+    },
+    [commitMove]
+  );
+
+  const handleRetryBotMove = useCallback(() => {
+    botRetryFenRef.current = null;
+    setEngineError(null);
+    setBotRetryNonce((n) => n + 1);
+  }, []);
+
+  const renderMobilePlayerBar = (side: Side) => (
+    <PlayerClockBar
+      side={side}
+      label={side === 'w' ? whiteLabel : blackLabel}
+      lead={side === 'w' ? whiteLead : -whiteLead}
+      isActiveTurn={status === 'playing' && activeTurn === side}
+      isPlaying={status === 'playing'}
+      isUntimed={isUntimed}
+      showThinking={mode === 'bot' && side !== humanSide && isBotThinking && status === 'playing'}
+      clockStore={clockStore}
+      variant="mobile"
+    />
+  );
 
   return (
     <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,656px)_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
@@ -1418,23 +1603,17 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
             confirmPromotion={confirmPromotion}
             autoQueen={autoQueen}
             interactive={canInteractBoard}
+            isActive={isActive}
             freePlay={mode === 'local'}
             playerSide={mode === 'bot' ? humanSide : activeTurn}
             premoveSide={mode === 'bot' ? activePremoveSide : null}
             premoveQueue={mode === 'bot' ? premoveQueue : undefined}
             onPremoveQueue={mode === 'bot' ? handleQueuePremove : undefined}
             onPremoveClear={mode === 'bot' ? clearPremoves : undefined}
-            lastMove={
-              displayedEntry
-                ? { from: displayedEntry.move.from, to: displayedEntry.move.to }
-                : null
-            }
+            lastMove={lastMove}
             engineArrows={engineArrows}
             moveBadge={activeBadge}
-            onMoveAttempt={(from, to, promo) => {
-              if (!canInteractBoard) return;
-              commitMove(from, to, promo, false);
-            }}
+            onMoveAttempt={handleBoardMoveAttempt}
           />
         </BoardStage>
 
@@ -1871,7 +2050,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
             onSetIsCustomRapid={setIsCustomRapid}
             onSetCustomMinutes={setCustomMinutes}
             onSetCustomIncrement={setCustomIncrement}
-            onToggleAutoFlip={() => setAutoFlipLocal((v) => !v)}
+            onToggleAutoFlip={handleToggleAutoFlip}
             onToggleAid={toggleAid}
             onStartGame={handleStartGame}
           />
@@ -1885,55 +2064,19 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
               {(() => {
                 const topSide: Side = orientation === 'w' ? 'b' : 'w';
                 const bottomSide: Side = orientation;
-                const renderRow = (side: Side) => {
-                  const label = side === 'w' ? whiteLabel : blackLabel;
-                  const timeMs = side === 'w' ? whiteTimeMs : blackTimeMs;
-                  const isActiveTurn = status === 'playing' && activeTurn === side;
-                  const isLow = !isUntimed && timeMs <= 20_000 && status === 'playing';
-                  const lead = side === 'w' ? whiteLead : -whiteLead;
-                  return (
-                    <div
-                      key={side}
-                      className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border transition-colors ${
-                        isActiveTurn
-                          ? 'bg-[#F6F7F5] dark:bg-[#0E1116] border-[#2F6F4E]/45 dark:border-emerald-500/45'
-                          : 'bg-transparent border-transparent'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          aria-hidden="true"
-                          className={`w-3.5 h-3.5 rounded-[3px] border shrink-0 ${
-                            side === 'w'
-                              ? 'bg-white border-slate-400'
-                              : 'bg-[#1E242B] border-slate-600'
-                          }`}
-                        />
-                        <span className="text-xs font-semibold text-[#111827] dark:text-[#F0F3F7] truncate">
-                          {label}
-                        </span>
-                        {lead > 0 && (
-                          <span className="text-[11px] font-mono text-[#6B7280] dark:text-[#8B949E] shrink-0">
-                            +{lead}
-                          </span>
-                        )}
-                      </div>
-                      {!isUntimed && (
-                        <span
-                          className={`font-mono text-sm font-semibold tabular-nums px-2 py-0.5 rounded shrink-0 ${
-                            isLow
-                              ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                              : isActiveTurn
-                              ? 'bg-[#111827] text-white dark:bg-[#F0F3F7] dark:text-[#0E1116]'
-                              : 'text-[#525866] dark:text-[#8B949E]'
-                          }`}
-                        >
-                          {formatClockMs(timeMs)}
-                        </span>
-                      )}
-                    </div>
-                  );
-                };
+                const renderRow = (side: Side) => (
+                  <PlayerClockBar
+                    key={side}
+                    side={side}
+                    label={side === 'w' ? whiteLabel : blackLabel}
+                    lead={side === 'w' ? whiteLead : -whiteLead}
+                    isActiveTurn={status === 'playing' && activeTurn === side}
+                    isPlaying={status === 'playing'}
+                    isUntimed={isUntimed}
+                    clockStore={clockStore}
+                    variant="desktop"
+                  />
+                );
                 return (
                   <>
                     {renderRow(topSide)}
@@ -1946,7 +2089,18 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
               {mode === 'bot' && status === 'playing' && (
                 <div className="px-2.5 text-[11px] text-[#6B7280] dark:text-[#8B949E] flex items-center gap-1.5 min-h-[18px]">
                   {engineError ? (
-                    <span className="text-rose-600 dark:text-rose-400">{engineError}</span>
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="text-rose-600 dark:text-rose-400 truncate">{engineError}</span>
+                      {activeTurn !== humanSide && (
+                        <button
+                          type="button"
+                          onClick={handleRetryBotMove}
+                          className="shrink-0 px-2 py-0.5 rounded border border-rose-500/40 text-rose-600 dark:text-rose-300 hover:bg-rose-500/10 font-medium cursor-pointer"
+                        >
+                          Retry
+                        </button>
+                      )}
+                    </div>
                   ) : !engineReady ? (
                     <>
                       <Loader2 className="w-3 h-3 animate-spin" />
@@ -2337,7 +2491,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={status !== 'playing' || history.length === 0}
+                  disabled={status !== 'playing' || history.length === 0 || endingPending}
                   onClick={handleTakeback}
                   className="h-8 px-1.5 rounded-lg text-[11px] font-medium border border-[#E4E7EC] dark:border-[#2A323E] inline-flex items-center justify-center gap-1 hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] disabled:opacity-35 cursor-pointer"
                 >
@@ -2346,7 +2500,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={status !== 'playing'}
+                  disabled={status !== 'playing' || endingPending}
                   onClick={handleDrawAction}
                   className="h-8 px-1.5 rounded-lg text-[11px] font-medium border border-[#E4E7EC] dark:border-[#2A323E] inline-flex items-center justify-center gap-1 hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] disabled:opacity-35 cursor-pointer"
                 >
@@ -2378,7 +2532,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
                         compact
                         label="Auto-flip"
                         checked={autoFlipLocal}
-                        onChange={() => setAutoFlipLocal((v) => !v)}
+                        onChange={handleToggleAutoFlip}
                       />
                     </div>
                   )}
@@ -2415,4 +2569,6 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
       </aside>
     </div>
   );
-};
+});
+
+PlayWorkspace.displayName = 'PlayWorkspace';

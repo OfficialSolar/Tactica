@@ -78,7 +78,7 @@ const MODES: Array<{ value: DifficultyMode; label: string }> = [
   { value: 'adaptive', label: 'Adaptive' },
 ];
 
-export const ControlPanel: React.FC<ControlPanelProps> = ({
+export const ControlPanel = React.memo<ControlPanelProps>(({
   mode,
   onModeChange,
   deckFilter,
@@ -728,4 +728,6 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       </div>
     </aside>
   );
-};
+});
+
+ControlPanel.displayName = 'ControlPanel';

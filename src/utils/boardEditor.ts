@@ -27,6 +27,9 @@ export function fenToEditorState(fen: string): {
   grid: EditorGrid;
   turn: Side;
   castling: CastlingRights;
+  enPassant?: string;
+  halfmove?: number;
+  fullmove?: number;
 } {
   const grid = createEmptyGrid();
   const parts = fen.trim().split(/\s+/);
@@ -59,8 +62,13 @@ export function fenToEditorState(fen: string): {
     k: castleStr.includes('k'),
     q: castleStr.includes('q'),
   };
+  const enPassant = parts[3] || '-';
+  const parsedHalf = parts[4] !== undefined ? parseInt(parts[4], 10) : NaN;
+  const halfmove = Number.isFinite(parsedHalf) && parsedHalf >= 0 ? parsedHalf : 0;
+  const parsedFull = parts[5] !== undefined ? parseInt(parts[5], 10) : NaN;
+  const fullmove = Number.isFinite(parsedFull) && parsedFull >= 1 ? parsedFull : 1;
 
-  return { grid, turn, castling };
+  return { grid, turn, castling, enPassant, halfmove, fullmove };
 }
 
 export function createStartingEditorState() {
@@ -84,7 +92,10 @@ export function getAvailableCastlingRights(grid: EditorGrid): CastlingRights {
 export function editorStateToFen(
   grid: EditorGrid,
   turn: Side,
-  castling: CastlingRights
+  castling: CastlingRights,
+  enPassant = '-',
+  halfmove = 0,
+  fullmove = 1
 ): string {
   const rows: string[] = [];
   for (let r = 0; r < 8; r++) {
@@ -114,15 +125,56 @@ export function editorStateToFen(
   if (castling.q && avail.q) castleStr += 'q';
   if (!castleStr) castleStr = '-';
 
-  return `${rows.join('/')} ${turn} ${castleStr} - 0 1`;
+  const ep = /^[a-h][36]$/.test(enPassant) ? enPassant : '-';
+  const hm = Number.isFinite(halfmove) && halfmove >= 0 ? Math.floor(halfmove) : 0;
+  const fm = Number.isFinite(fullmove) && fullmove >= 1 ? Math.floor(fullmove) : 1;
+
+  return `${rows.join('/')} ${turn} ${castleStr} ${ep} ${hm} ${fm}`;
 }
 
 export function squareToGridCoords(sq: string): { r: number; f: number } | null {
   if (sq.length !== 2) return null;
   const f = sq.charCodeAt(0) - 97;
-  const r = 8 - parseInt(sq[1], 10);
+  const r = 56 - sq.charCodeAt(1);
   if (r < 0 || r > 7 || f < 0 || f > 7) return null;
   return { r, f };
+}
+
+/**
+ * Validates the syntactic structure of a FEN string for the Board Editor.
+ * Returns null if valid, or a human-readable error message otherwise.
+ */
+export function validateEditorFen(fen: string): string | null {
+  const trimmed = fen.trim();
+  if (!trimmed) return 'Please enter a FEN string.';
+  const parts = trimmed.split(/\s+/);
+  const placement = parts[0];
+  if (!placement) return 'FEN is missing piece placement.';
+  const ranks = placement.split('/');
+  if (ranks.length !== 8) {
+    return 'FEN piece placement must contain exactly 8 ranks separated by "/".';
+  }
+  for (let r = 0; r < 8; r++) {
+    const rankStr = ranks[r];
+    let sum = 0;
+    for (let i = 0; i < rankStr.length; i++) {
+      const ch = rankStr[i];
+      if (ch >= '1' && ch <= '8') {
+        sum += ch.charCodeAt(0) - 48;
+      } else if ('pnbrqkPNBRQK'.includes(ch)) {
+        sum += 1;
+      } else {
+        return `Invalid character "${ch}" in rank ${8 - r} of FEN.`;
+      }
+    }
+    if (sum !== 8) {
+      return `Rank ${8 - r} of FEN must have exactly 8 squares (got ${sum}).`;
+    }
+  }
+  if (parts.length >= 2 && parts[1] !== 'w' && parts[1] !== 'b') {
+    return 'Side to move in FEN must be "w" or "b".';
+  }
+  return null;
 }
 
 export function validateEditorPosition(

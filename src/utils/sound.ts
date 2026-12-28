@@ -104,11 +104,15 @@ class SoundEngine {
   private categoryGains: Record<SoundCategory, GainNode> | null = null;
   private bufferCache = new Map<SoundKey, AudioBuffer>();
   private loadingPromises = new Map<SoundKey, Promise<AudioBuffer | null>>();
-  private htmlAudioPool = new Map<SoundKey, HTMLAudioElement>();
+  private failedLoadAt = new Map<SoundKey, number>();
+  private htmlAudioPool = new Map<SoundKey, HTMLAudioElement[]>();
   private preloaded = false;
   private solveToggle = false;
   private unlockListenersBound = false;
   private hasUserGesture = false;
+
+  private static readonly HTML_AUDIO_POOL_SIZE = 3;
+  private static readonly FAILED_LOAD_COOLDOWN_MS = 30_000;
 
   constructor() {
     this.bindGestureUnlock();
@@ -252,11 +256,6 @@ class SoundEngine {
     return { ...this.settings };
   }
 
-  setMuted(muted: boolean): void {
-    this.settings.muted = muted;
-    this.applyGains();
-  }
-
   /** Lazily preload & decode core move and puzzle audio buffers */
   preload(): void {
     if (this.preloaded || typeof window === 'undefined') return;
@@ -272,6 +271,11 @@ class SoundEngine {
     const cached = this.bufferCache.get(key);
     if (cached) return Promise.resolve(cached);
 
+    const lastFailed = this.failedLoadAt.get(key);
+    if (lastFailed !== undefined && Date.now() - lastFailed < SoundEngine.FAILED_LOAD_COOLDOWN_MS) {
+      return Promise.resolve(null);
+    }
+
     const pending = this.loadingPromises.get(key);
     if (pending) return pending;
 
@@ -286,10 +290,12 @@ class SoundEngine {
       .then((arr) => decodeAudioBuffer(ctx, arr))
       .then((decoded) => {
         this.bufferCache.set(key, decoded);
+        this.failedLoadAt.delete(key);
         this.loadingPromises.delete(key);
         return decoded;
       })
       .catch(() => {
+        this.failedLoadAt.set(key, Date.now());
         this.loadingPromises.delete(key);
         return null;
       });
@@ -306,13 +312,24 @@ class SoundEngine {
     if (vol <= 0.005) return;
 
     try {
-      let base = this.htmlAudioPool.get(key);
-      if (!base) {
-        base = new Audio(SOUND_FILES[key]);
-        base.preload = 'auto';
-        this.htmlAudioPool.set(key, base);
+      let pool = this.htmlAudioPool.get(key);
+      if (!pool) {
+        pool = [];
+        this.htmlAudioPool.set(key, pool);
       }
-      const instance = base.cloneNode(true) as HTMLAudioElement;
+      let instance = pool.find((el) => el.paused || el.ended);
+      if (!instance) {
+        if (pool.length < SoundEngine.HTML_AUDIO_POOL_SIZE) {
+          instance = new Audio(SOUND_FILES[key]);
+          instance.preload = 'auto';
+          pool.push(instance);
+        } else {
+          instance = pool[0];
+          instance.currentTime = 0;
+        }
+      } else {
+        instance.currentTime = 0;
+      }
       instance.volume = vol;
       instance.play().catch(() => {
         // Ignore browser autoplay rejection before user gesture
@@ -332,14 +349,29 @@ class SoundEngine {
     try {
       const source = ctx.createBufferSource();
       source.buffer = buffer;
+      let trimNode: GainNode | null = null;
       if (Math.abs(gainTrim - 1) > 0.005) {
-        const trimNode = ctx.createGain();
+        trimNode = ctx.createGain();
         trimNode.gain.value = clamp01(gainTrim);
         source.connect(trimNode);
         trimNode.connect(this.categoryGains[category]);
       } else {
         source.connect(this.categoryGains[category]);
       }
+      source.onended = () => {
+        try {
+          source.disconnect();
+        } catch {
+          // Ignore disconnect errors
+        }
+        if (trimNode) {
+          try {
+            trimNode.disconnect();
+          } catch {
+            // Ignore disconnect errors
+          }
+        }
+      };
       source.start(0);
       return true;
     } catch {

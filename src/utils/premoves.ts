@@ -31,13 +31,45 @@ export function computeVirtualGrid(
   side: Side
 ): VirtualGrid | null {
   try {
-    const chess = new Chess(fen);
-    const board = chess.board();
-    const grid: VirtualGrid = board.map((row) =>
-      row.map((cell) =>
-        cell ? { color: cell.color as Side, type: cell.type as PieceType } : null
-      )
-    );
+    const parts = fen.trim().split(/\s+/);
+    const placement = parts[0];
+    if (!placement) return null;
+    const ranks = placement.split('/');
+    if (ranks.length !== 8) return null;
+
+    const grid: VirtualGrid = [];
+    for (let r = 0; r < 8; r++) {
+      const row: Array<VirtualPiece | null> = [];
+      const rankStr = ranks[r];
+      for (let i = 0; i < rankStr.length; i++) {
+        const ch = rankStr[i];
+        if (ch >= '1' && ch <= '8') {
+          const count = ch.charCodeAt(0) - 48;
+          for (let k = 0; k < count; k++) row.push(null);
+        } else {
+          const lower = ch.toLowerCase();
+          if (
+            lower === 'p' ||
+            lower === 'n' ||
+            lower === 'b' ||
+            lower === 'r' ||
+            lower === 'q' ||
+            lower === 'k'
+          ) {
+            row.push({
+              color: ch >= 'A' && ch <= 'Z' ? 'w' : 'b',
+              type: lower,
+            });
+          } else {
+            return null;
+          }
+        }
+      }
+      if (row.length !== 8) return null;
+      grid.push(row);
+    }
+
+    const castlingStr = parts[2] || '-';
 
     for (const pm of queue) {
       const from = sqToCoords(pm.from);
@@ -46,19 +78,34 @@ export function computeVirtualGrid(
       const piece = grid[from.r][from.c];
       if (!piece || piece.color !== side) continue;
 
-      // Castling rook shift in virtual projection
+      // Castling rook shift in virtual projection (respect FEN rights & clear own pieces)
       if (piece.type === 'k' && Math.abs(to.c - from.c) === 2 && from.r === to.r) {
-        if (to.c === 6) {
-          const rook = grid[from.r][7];
-          if (rook && rook.color === side && rook.type === 'r') {
-            grid[from.r][5] = rook;
-            grid[from.r][7] = null;
-          }
-        } else if (to.c === 2) {
-          const rook = grid[from.r][0];
-          if (rook && rook.color === side && rook.type === 'r') {
-            grid[from.r][3] = rook;
-            grid[from.r][0] = null;
+        const homeRow = side === 'w' ? 7 : 0;
+        if (from.r === homeRow && from.c === 4) {
+          if (to.c === 6) {
+            const hasRight = side === 'w' ? castlingStr.includes('K') : castlingStr.includes('k');
+            const rook = grid[homeRow][7];
+            const pathClear =
+              grid[homeRow][5]?.color !== side && grid[homeRow][6]?.color !== side;
+            if (hasRight && pathClear && rook && rook.color === side && rook.type === 'r') {
+              grid[homeRow][5] = rook;
+              grid[homeRow][7] = null;
+            } else {
+              continue;
+            }
+          } else if (to.c === 2) {
+            const hasRight = side === 'w' ? castlingStr.includes('Q') : castlingStr.includes('q');
+            const rook = grid[homeRow][0];
+            const pathClear =
+              grid[homeRow][1]?.color !== side &&
+              grid[homeRow][2]?.color !== side &&
+              grid[homeRow][3]?.color !== side;
+            if (hasRight && pathClear && rook && rook.color === side && rook.type === 'r') {
+              grid[homeRow][3] = rook;
+              grid[homeRow][0] = null;
+            } else {
+              continue;
+            }
           }
         }
       }
@@ -85,10 +132,11 @@ export function getPremovePseudoLegalTargets(
   fen: string,
   queue: PremoveItem[],
   side: Side,
-  fromSq: string
+  fromSq: string,
+  precomputedGrid?: VirtualGrid | null
 ): Map<string, { isCapture: boolean }> {
   const targets = new Map<string, { isCapture: boolean }>();
-  const grid = computeVirtualGrid(fen, queue, side);
+  const grid = precomputedGrid !== undefined ? precomputedGrid : computeVirtualGrid(fen, queue, side);
   const from = sqToCoords(fromSq);
   if (!grid || !from) return targets;
 
@@ -181,13 +229,29 @@ export function getPremovePseudoLegalTargets(
           addIfNotOwn(from.r + dr, from.c + dc);
         }
       }
-      // Allow castling premove if king is on home square and rook is on corner
+      // Allow castling premove if FEN castling rights hold, rook is on corner, and lane has no friendly pieces
       const homeRow = side === 'w' ? 7 : 0;
+      const castlingStr = fen.trim().split(/\s+/)[2] || '-';
       if (from.r === homeRow && from.c === 4) {
-        if (grid[homeRow][7]?.type === 'r' && grid[homeRow][7]?.color === side) {
+        const canK = side === 'w' ? castlingStr.includes('K') : castlingStr.includes('k');
+        if (
+          canK &&
+          grid[homeRow][7]?.type === 'r' &&
+          grid[homeRow][7]?.color === side &&
+          grid[homeRow][5]?.color !== side &&
+          grid[homeRow][6]?.color !== side
+        ) {
           targets.set(coordsToSq(homeRow, 6), { isCapture: false });
         }
-        if (grid[homeRow][0]?.type === 'r' && grid[homeRow][0]?.color === side) {
+        const canQ = side === 'w' ? castlingStr.includes('Q') : castlingStr.includes('q');
+        if (
+          canQ &&
+          grid[homeRow][0]?.type === 'r' &&
+          grid[homeRow][0]?.color === side &&
+          grid[homeRow][1]?.color !== side &&
+          grid[homeRow][2]?.color !== side &&
+          grid[homeRow][3]?.color !== side
+        ) {
           targets.set(coordsToSq(homeRow, 2), { isCapture: false });
         }
       }
@@ -203,9 +267,10 @@ export function isPremovePromotionMove(
   queue: PremoveItem[],
   side: Side,
   fromSq: string,
-  toSq: string
+  toSq: string,
+  precomputedGrid?: VirtualGrid | null
 ): boolean {
-  const grid = computeVirtualGrid(fen, queue, side);
+  const grid = precomputedGrid !== undefined ? precomputedGrid : computeVirtualGrid(fen, queue, side);
   const from = sqToCoords(fromSq);
   const to = sqToCoords(toSq);
   if (!grid || !from || !to) return false;
@@ -229,7 +294,8 @@ export function resolveLegalPremove(
     const matching = legal.filter((m) => m.to === head.to);
     if (matching.length === 0) return null;
     if (matching.some((m) => m.promotion)) {
-      const promo: PromotionPiece = head.promotion ?? (autoQueen ? 'q' : 'q');
+      if (!head.promotion && !autoQueen) return null;
+      const promo: PromotionPiece = head.promotion ?? 'q';
       const exact = matching.find((m) => m.promotion === promo);
       return exact ? { from: head.from, to: head.to, promotion: promo } : null;
     }

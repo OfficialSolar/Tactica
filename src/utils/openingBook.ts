@@ -144,6 +144,9 @@ const OPENING_LINES: OpeningEntry[] = [
   { name: 'Nimzowitsch Defense', moves: ['e4', 'Nc6'] },
   { name: 'Owen Defense', moves: ['e4', 'b6'] },
   { name: "King's Fianchetto", moves: ['g3'] },
+  { name: "King's Knight Opening", moves: ['e4', 'e5', 'Nf3'] },
+  { name: 'Indian Defense', moves: ['d4', 'Nf6', 'c4'] },
+  { name: 'Sicilian Defense', moves: ['e4', 'c5', 'Nf3'] },
 ];
 
 let bookIndex: Map<string, string> | null = null;
@@ -156,14 +159,15 @@ function fenBookKey(fen: string): string {
 function getBookIndex(): Map<string, string> {
   if (bookIndex) return bookIndex;
   const map = new Map<string, string>();
-  for (const entry of OPENING_LINES) {
+  const sorted = [...OPENING_LINES].sort((a, b) => a.moves.length - b.moves.length);
+  for (const entry of sorted) {
     const chess = new Chess();
     for (const san of entry.moves) {
       try {
         const res = chess.move(san);
         if (!res) break;
         const key = fenBookKey(chess.fen());
-        // Keep the most specific/first meaningful label
+        // Sorted shortest-first so general parent prefixes claim shared positions before deep lines
         if (!map.has(key)) {
           map.set(key, entry.name);
         }

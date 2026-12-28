@@ -74,7 +74,13 @@ class StockfishService {
     callbacks: StockfishOwnerCallbacks,
     variant: StockfishVariant = this.currentVariant ?? 'lite'
   ): Promise<void> {
-    this.ownerCallbacks.set(ownerId, callbacks);
+    const existing = this.ownerCallbacks.get(ownerId);
+    this.ownerCallbacks.set(
+      ownerId,
+      existing && callbacks.onUpdate === undefined
+        ? { ...callbacks, onUpdate: existing.onUpdate }
+        : callbacks
+    );
 
     const client = this.ensureClient();
     const switchingOwner = this.activeOwner !== ownerId;

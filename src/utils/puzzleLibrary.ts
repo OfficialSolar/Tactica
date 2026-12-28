@@ -12,16 +12,31 @@ export interface PuzzleLibraryState {
 function isValidPuzzle(raw: unknown): raw is Puzzle {
   if (!raw || typeof raw !== 'object') return false;
   const p = raw as Partial<Puzzle>;
-  return (
-    typeof p.id === 'string' &&
-    typeof p.fen === 'string' &&
-    (p.turn === 'w' || p.turn === 'b') &&
-    Array.isArray(p.solution) &&
-    p.solution.length > 0 &&
-    typeof p.fenHash === 'string' &&
-    (p.difficulty === 'easy' || p.difficulty === 'medium' || p.difficulty === 'hard') &&
-    typeof p.motif === 'string' &&
-    typeof p.motifKey === 'string'
+  if (
+    typeof p.id !== 'string' ||
+    typeof p.fen !== 'string' ||
+    (p.turn !== 'w' && p.turn !== 'b') ||
+    !Array.isArray(p.solution) ||
+    p.solution.length === 0 ||
+    typeof p.fenHash !== 'string' ||
+    (p.difficulty !== 'easy' && p.difficulty !== 'medium' && p.difficulty !== 'hard') ||
+    typeof p.motif !== 'string' ||
+    typeof p.motifKey !== 'string' ||
+    typeof p.elo !== 'number' ||
+    !Number.isFinite(p.elo) ||
+    !p.metrics ||
+    typeof p.metrics !== 'object'
+  ) {
+    return false;
+  }
+  return p.solution.every(
+    (m) =>
+      m &&
+      typeof m === 'object' &&
+      typeof m.from === 'string' &&
+      typeof m.to === 'string' &&
+      typeof m.uci === 'string' &&
+      typeof m.san === 'string'
   );
 }
 
@@ -63,10 +78,18 @@ function readList(key: string): StoredPuzzleEntry[] {
 }
 
 function writeList(key: string, items: StoredPuzzleEntry[]): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(items.slice(0, MAX_DECK_SIZE)));
-  } catch {
-    // Ignore storage quota errors
+  let slice = items.slice(0, MAX_DECK_SIZE);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    try {
+      localStorage.setItem(key, JSON.stringify(slice));
+      return;
+    } catch (err) {
+      const isQuota =
+        err instanceof DOMException &&
+        (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED');
+      if (!isQuota || slice.length === 0) return;
+      slice = slice.slice(0, Math.floor(slice.length * 0.7));
+    }
   }
 }
 

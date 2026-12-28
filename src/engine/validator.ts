@@ -9,7 +9,8 @@ import {
   PuzzleSource,
   Side,
 } from '../types/chess';
-import { FastBoard, moveTo, moveFrom, PIECE_VALUES } from './fastBoard';
+import { FastBoard, encodeMove, moveTo, moveFrom } from './fastBoard';
+import { PIECE_CP, PIECE_VALUES, applyUci, toPuzzleMove } from './chessUtils';
 import {
   analyzeRootMoves,
   hasMateInOne,
@@ -74,6 +75,8 @@ export function isStrictlyLegalPosition(fen: string): { valid: boolean; chess?: 
   const board = chess.board();
   let whiteKings = 0;
   let blackKings = 0;
+  let whitePawns = 0;
+  let blackPawns = 0;
   for (let r = 0; r < 8; r++) {
     for (let c = 0; c < 8; c++) {
       const sq = board[r][c];
@@ -81,14 +84,16 @@ export function isStrictlyLegalPosition(fen: string): { valid: boolean; chess?: 
       if (sq.type === 'k') {
         if (sq.color === 'w') whiteKings++;
         else blackKings++;
-      }
-      if (sq.type === 'p' && (r === 0 || r === 7)) {
-        return { valid: false };
+      } else if (sq.type === 'p') {
+        if (r === 0 || r === 7) return { valid: false };
+        if (sq.color === 'w') whitePawns++;
+        else blackPawns++;
       }
     }
   }
 
   if (whiteKings !== 1 || blackKings !== 1) return { valid: false };
+  if (whitePawns > 8 || blackPawns > 8) return { valid: false };
 
   const fast = new FastBoard();
   if (!fast.loadFen(fen)) return { valid: false };
@@ -101,28 +106,6 @@ export function isStrictlyLegalPosition(fen: string): { valid: boolean; chess?: 
   if (legalMoves.length < 2) return { valid: false };
 
   return { valid: true, chess };
-}
-
-function uciToChessJsMove(chess: Chess, uci: string): Move | null {
-  const from = uci.slice(0, 2);
-  const to = uci.slice(2, 4);
-  const promotion = uci.length === 5 ? (uci[4] as PromotionPiece) : undefined;
-  try {
-    return chess.move({ from, to, promotion });
-  } catch {
-    return null;
-  }
-}
-
-function toPuzzleMove(move: Move): PuzzleMove {
-  const promo = move.promotion as PromotionPiece | undefined;
-  return {
-    uci: move.from + move.to + (promo ?? ''),
-    from: move.from,
-    to: move.to,
-    promotion: promo,
-    san: move.san,
-  };
 }
 
 /**
@@ -267,10 +250,14 @@ export function synthesizeOpponentSetupMove(
   };
 
   const targetHash = normalizeFenHash(fen);
+  const fastPre = new FastBoard();
+  const solverColorNum = solverTurn === 'w' ? 1 : -1;
+  const oppColorNum = oppTurn === 'w' ? 1 : -1;
   const candidates: Array<{
     score: number;
     preSetupFen: string;
-    setupMove: PuzzleMove;
+    fromSq: string;
+    toSq: string;
   }> = [];
 
   const tryCandidate = (
@@ -294,35 +281,22 @@ export function synthesizeOpponentSetupMove(
     grid[fromR][fromF] = null;
     grid[toR][toF] = piece;
 
-    const fastPre = new FastBoard();
     if (!fastPre.loadFen(preFen)) return;
     // Side NOT to move in preFen (solverTurn) must NOT be in check!
-    const solverColorNum = solverTurn === 'w' ? 1 : -1;
     if (fastPre.inCheck(solverColorNum)) return;
+    if (fastPre.isInsufficientMaterial()) return;
 
-    let preChess: Chess;
-    try {
-      preChess = new Chess(preFen);
-    } catch {
-      return;
-    }
-    if (preChess.isGameOver()) return;
+    const from0x88 = (fromR << 4) | fromF;
+    const to0x88 = (toR << 4) | toF;
+    const oppInCheck = fastPre.inCheck(oppColorNum);
+    if (!fastPre.makeMove(encodeMove(from0x88, to0x88, 0, 0))) return;
 
     const fromSq = toAlg(fromR, fromF);
     const toSq = toAlg(toR, toF);
-    let applied: Move | null = null;
-    try {
-      applied = preChess.move({ from: fromSq, to: toSq });
-    } catch {
-      return;
-    }
-    if (!applied) return;
-    if (normalizeFenHash(preChess.fen()) !== targetHash) return;
 
     // Score realism of the opponent's last move
     let score = Math.random() * 18;
-    const oppColorNum = oppTurn === 'w' ? 1 : -1;
-    if (!fastPre.inCheck(oppColorNum)) score += 40; // Prefer natural non-forced move
+    if (!oppInCheck) score += 40; // Prefer natural non-forced move
     if (lower === 'q' || lower === 'r' || lower === 'b' || lower === 'n') {
       score += 36;
     } else if (lower === 'p') {
@@ -340,7 +314,8 @@ export function synthesizeOpponentSetupMove(
     candidates.push({
       score,
       preSetupFen: preFen,
-      setupMove: toPuzzleMove(applied),
+      fromSq,
+      toSq,
     });
   };
 
@@ -400,10 +375,31 @@ export function synthesizeOpponentSetupMove(
 
   if (candidates.length === 0) return null;
   candidates.sort((a, b) => b.score - a.score);
-  return {
-    preSetupFen: candidates[0].preSetupFen,
-    setupMove: candidates[0].setupMove,
-  };
+
+  // Only instantiate chess.js for the top-scoring candidate (falling back if needed)
+  for (const c of candidates) {
+    let preChess: Chess;
+    try {
+      preChess = new Chess(c.preSetupFen);
+    } catch {
+      continue;
+    }
+    if (preChess.isGameOver()) continue;
+    let applied: Move | null = null;
+    try {
+      applied = preChess.move({ from: c.fromSq, to: c.toSq });
+    } catch {
+      continue;
+    }
+    if (!applied) continue;
+    if (normalizeFenHash(preChess.fen()) !== targetHash) continue;
+    return {
+      preSetupFen: c.preSetupFen,
+      setupMove: toPuzzleMove(applied),
+    };
+  }
+
+  return null;
 }
 
 export interface ValidateCandidateOptions {
@@ -473,7 +469,7 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
   if (opts.preSetupFen && opts.setupUci) {
     try {
       const preChess = new Chess(opts.preSetupFen);
-      const applied = uciToChessJsMove(preChess, opts.setupUci);
+      const applied = applyUci(preChess, opts.setupUci);
       if (applied && normalizeFenHash(preChess.fen()) === normalizeFenHash(opts.fen)) {
         setupMove = toPuzzleMove(applied);
         preSetupFen = opts.preSetupFen;
@@ -542,7 +538,7 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
   const solution: PuzzleMove[] = [];
 
   // Commit solver move #1
-  const firstApplied = uciToChessJsMove(simChess, best.uci);
+  const firstApplied = applyUci(simChess, best.uci);
   if (!firstApplied) return null;
   solution.push(toPuzzleMove(firstApplied));
 
@@ -660,18 +656,21 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
   };
 
   // Walk forward verifying EVERY opponent reply (strongest defense) and EVERY solver move (unique #1)
+  let terminalVerified = false;
   while (!simChess.isGameOver() && !drawSaveTerminated) {
     const curFen = simChess.fen();
 
     if (isDrawSave) {
       if (playerMovesCount >= (opts.maxPlayerMoves ?? 1) && canTerminateDrawSave(curFen)) {
         drawSaveTerminated = true;
+        terminalVerified = true;
         break;
       }
     } else if (!bestIsMate && !simChess.inCheck()) {
       // Allow immediate termination on 1-move clean tactics if requested maxPlayerMoves === 1
       if (playerMovesCount >= (opts.maxPlayerMoves ?? 1)) {
         if (canTerminateNonMate(curFen, playerMovesCount)) {
+          terminalVerified = true;
           break;
         }
       }
@@ -690,7 +689,7 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
     // Reject if opponent has a forced counter-mate!
     if (oppAnalysis.bestMove.score >= MATE_THRESHOLD) return null;
 
-    const oppMove = uciToChessJsMove(simChess, oppAnalysis.bestMove.uci);
+    const oppMove = applyUci(simChess, oppAnalysis.bestMove.uci);
     if (!oppMove) return null;
 
     const fenAfterOpp = simChess.fen();
@@ -727,6 +726,7 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
           if (canTerminateDrawSave(curFen)) {
             simChess.undo();
             drawSaveTerminated = true;
+            terminalVerified = true;
             break;
           }
           return null;
@@ -739,9 +739,10 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
         const pUnique = isMoveUniquelyWinning(pBest.score, pSecond.score);
         if (!pUnique.ok) {
           if (bestIsMate) return null;
-          // For non-mate tactics, if previous position was already a clean quiet winning termination, stop there!
-          if (!simChess.inCheck() && canTerminateNonMate(curFen, playerMovesCount)) {
+          // For non-mate tactics, if previous position (curFen) was already a clean quiet winning termination, stop there!
+          if (canTerminateNonMate(curFen, playerMovesCount)) {
             simChess.undo();
+            terminalVerified = true;
             break;
           }
           return null;
@@ -759,7 +760,7 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
       }
     }
 
-    const playerFollow = uciToChessJsMove(simChess, pBest.uci);
+    const playerFollow = applyUci(simChess, pBest.uci);
     if (!playerFollow) return null;
 
     const fenAfterPlayer = simChess.fen();
@@ -810,8 +811,11 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
       hasUnderpromotion = true;
     }
 
-    if (playerMovesCount === 2 && oppMove.captured) {
-      if (PIECE_VALUES[movedPieceType] > PIECE_VALUES[capturedPieceType] + 120) {
+    if (playerMovesCount === 2 && oppMove.captured && oppMove.to === firstApplied.to) {
+      const movedVal = firstApplied.promotion
+        ? (PIECE_CP[firstApplied.promotion] ?? PIECE_VALUES[movedPieceType])
+        : PIECE_VALUES[movedPieceType];
+      if (movedVal > PIECE_VALUES[capturedPieceType] + 120) {
         firstMoveIsSacrifice = true;
       }
     }
@@ -830,7 +834,7 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
   if (isDrawSave) {
     // Draw-save puzzles must cleanly achieve stalemate, perpetual check, or quiet survival
     if (isMate) return null;
-    if (!canTerminateDrawSave(simChess.fen())) {
+    if (!terminalVerified && !canTerminateDrawSave(simChess.fen())) {
       return null;
     }
   } else {
@@ -856,7 +860,7 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
 
     // Rule 3E: Non-mate puzzles MUST terminate cleanly winning by >= +300cp over starting eval
     if (!isMate) {
-      if (!canTerminateNonMate(simChess.fen(), playerMovesCount)) {
+      if (!terminalVerified && !canTerminateNonMate(simChess.fen(), playerMovesCount)) {
         return null;
       }
     }
@@ -882,7 +886,7 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
       (m) => m.from + m.to + (m.promotion ?? '') === rm.uci
     );
     const isTacticalDistractor = Boolean(vm && (vm.captured || vm.san.includes('+')));
-    const isReasonableScore = rm.score > -250;
+    const isReasonableScore = !rm.isUpperBound && rm.score > -250;
     if (isTacticalDistractor || isReasonableScore) {
       plausibleDistractors++;
     }

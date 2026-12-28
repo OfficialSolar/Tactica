@@ -31,6 +31,8 @@ export interface DrillStep {
   prompt: string;
   /** Alternating moves starting with the player's move (SAN or UCI) */
   solution: string[];
+  /** Alternative equally valid first moves (SAN or UCI) accepted on ply 0 */
+  acceptedFirstMoves?: string[];
   /** Specific 1-line explanations for common tempting mistakes (keyed by UCI or SAN) */
   mistakeHints?: Record<string, string>;
   hintText: string;

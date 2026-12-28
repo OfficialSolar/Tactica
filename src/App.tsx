@@ -154,8 +154,12 @@ export default function App() {
     replaceLibrary,
   } = usePuzzleLibraryState();
   const [savedGames, setSavedGames] = useState<SavedGameRecord[]>(() => loadSavedGames());
+  const savedGamesRef = useRef<SavedGameRecord[]>(savedGames);
+  savedGamesRef.current = savedGames;
   const [appMode, setAppMode] = useState<AppMode>('practice');
   const [mode, setMode] = useState<DifficultyMode>(() => loadDifficultyMode());
+  const modeRef = useRef<DifficultyMode>(mode);
+  modeRef.current = mode;
   const [boardStyle, setBoardStyle] = useState<BoardStyle>(() => loadBoardStyle());
   const [stats, setStats] = useState<SessionStats>(() => loadStats());
   const [statsDrawerOpen, setStatsDrawerOpen] = useState<boolean>(false);
@@ -189,17 +193,23 @@ export default function App() {
 
   const handleGameFinished = useCallback(
     (record: Omit<SavedGameRecord, 'id' | 'playedAt'>) => {
-      setSavedGames(appendSavedGame(record));
+      const next = appendSavedGame(record, savedGamesRef.current);
+      savedGamesRef.current = next;
+      setSavedGames(next);
     },
     []
   );
 
   const handleDeleteSavedGame = useCallback((id: string) => {
-    setSavedGames(deleteSavedGame(id));
+    const next = deleteSavedGame(id, savedGamesRef.current);
+    savedGamesRef.current = next;
+    setSavedGames(next);
   }, []);
 
   const handleClearSavedGames = useCallback(() => {
-    setSavedGames(clearSavedGames());
+    const next = clearSavedGames();
+    savedGamesRef.current = next;
+    setSavedGames(next);
   }, []);
   const [mountedTabs, setMountedTabs] = useState<{
     local: boolean;
@@ -220,15 +230,51 @@ export default function App() {
     seq: number;
   }>({ hint: 'none', seq: 0 });
 
+  const transitionEvalBarForMode = useCallback((nextAppMode: AppMode) => {
+    const prevHadEvalBar = hadEvalBarRef.current;
+    const nextHasEvalBar =
+      nextAppMode === 'analysis'
+        ? evalBarVisibleByTabRef.current.analysis
+        : nextAppMode === 'local'
+        ? evalBarVisibleByTabRef.current.local
+        : nextAppMode === 'bot'
+        ? evalBarVisibleByTabRef.current.bot
+        : false;
+    const hint: EvalBarTransitionHint =
+      !prevHadEvalBar && nextHasEvalBar
+        ? 'enter'
+        : prevHadEvalBar && !nextHasEvalBar
+        ? 'exit'
+        : 'none';
+    hadEvalBarRef.current = nextHasEvalBar;
+    setEvalBarTransition((prev) => ({ hint, seq: prev.seq + 1 }));
+  }, []);
+
   const handleWorkspaceEvalBarChange = useCallback(
     (tab: 'local' | 'bot' | 'analysis', visible: boolean) => {
       evalBarVisibleByTabRef.current[tab] = visible;
-      if (appMode === tab) {
+      if (appModeRef.current === tab) {
         hadEvalBarRef.current = visible;
       }
     },
-    [appMode]
+    []
   );
+
+  const onAnalysisEvalBarChange = useCallback(
+    (visible: boolean) => handleWorkspaceEvalBarChange('analysis', visible),
+    [handleWorkspaceEvalBarChange]
+  );
+  const onLocalEvalBarChange = useCallback(
+    (visible: boolean) => handleWorkspaceEvalBarChange('local', visible),
+    [handleWorkspaceEvalBarChange]
+  );
+  const onBotEvalBarChange = useCallback(
+    (visible: boolean) => handleWorkspaceEvalBarChange('bot', visible),
+    [handleWorkspaceEvalBarChange]
+  );
+  const onInitialPgnConsumed = useCallback(() => setPendingAnalysisPgn(null), []);
+  const onCloseStats = useCallback(() => setStatsDrawerOpen(false), []);
+  const onCloseSettings = useCallback(() => setSettingsDrawerOpen(false), []);
 
   // Track which heavy workspaces have been opened so switching tabs keeps games & analysis alive
   useEffect(() => {
@@ -307,6 +353,7 @@ export default function App() {
         savePremovesEnabled(backup.preferences.premovesEnabled);
       }
       if (backup.savedGames) {
+        savedGamesRef.current = backup.savedGames;
         setSavedGames(backup.savedGames);
         saveGamesArchive(backup.savedGames);
       }
@@ -349,6 +396,7 @@ export default function App() {
   } | null>(null);
   const [shaking, setShaking] = useState<boolean>(false);
   const [hintStage, setHintStage] = useState<0 | 1 | 2>(0);
+  const [wrongAttemptCount, setWrongAttemptCount] = useState<number>(0);
 
   // Wrong-move engine refutation state
   const [lastWrongAttempt, setLastWrongAttempt] = useState<WrongAttemptInfo | null>(null);
@@ -376,9 +424,14 @@ export default function App() {
   const activeRequestIdRef = useRef<string>('');
   const activeRefuteIdRef = useRef<string>('');
   const timersRef = useRef<number[]>([]);
+  const feedbackTimerRef = useRef<number | null>(null);
+  const shakeTimerRef = useRef<number | null>(null);
+  const rushEndTimeMsRef = useRef<number>(0);
+  const tenSecondWarnedRef = useRef<boolean>(false);
   const appModeRef = useRef<AppMode>(appMode);
   const challengePhaseRef = useRef<ChallengePhase>(challengePhase);
   const challengeScoreRef = useRef<number>(challengeScore);
+  const runHistoryRef = useRef<RunHistoryItem[]>(runHistory);
   const rushDurationRef = useRef<RushDuration>(rushDuration);
   const statsRef = useRef<SessionStats>(stats);
   const deckFilterRef = useRef<PuzzleDeckFilter>(deckFilter);
@@ -386,16 +439,29 @@ export default function App() {
   appModeRef.current = appMode;
   challengePhaseRef.current = challengePhase;
   challengeScoreRef.current = challengeScore;
+  runHistoryRef.current = runHistory;
   rushDurationRef.current = rushDuration;
   statsRef.current = stats;
   deckFilterRef.current = deckFilter;
 
+  const clearFeedbackTimers = useCallback(() => {
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+    if (shakeTimerRef.current !== null) {
+      window.clearTimeout(shakeTimerRef.current);
+      shakeTimerRef.current = null;
+    }
+  }, []);
+
   const clearAllTimers = useCallback(() => {
+    clearFeedbackTimers();
     for (const id of timersRef.current) {
       window.clearTimeout(id);
     }
     timersRef.current = [];
-  }, []);
+  }, [clearFeedbackTimers]);
 
   const scheduleTimer = useCallback((fn: () => void, ms: number) => {
     const id = window.setTimeout(() => {
@@ -417,7 +483,7 @@ export default function App() {
     };
   }, []);
 
-  // Sync theme with <html> (with scoped cross-fade on user toggle, never on initial mount)
+  // Sync theme with <html> and <meta name="theme-color"> (with scoped cross-fade on user toggle)
   useEffect(() => {
     const root = document.documentElement;
     if (hasMountedThemeRef.current) {
@@ -437,6 +503,10 @@ export default function App() {
     } else {
       root.classList.remove('dark');
     }
+    const themeColor = theme === 'dark' ? '#0E1116' : '#F6F7F5';
+    document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
+      meta.setAttribute('content', themeColor);
+    });
     saveTheme(theme);
   }, [theme]);
 
@@ -469,6 +539,7 @@ export default function App() {
       setHintStage(0);
       setFeedback(null);
       setShaking(false);
+      setWrongAttemptCount(0);
       setLastPuzzleEloDelta(null);
       setLastWrongAttempt(null);
       setIsAnalyzingRefutation(false);
@@ -551,7 +622,7 @@ export default function App() {
   // Select a puzzle from a completed Rush/Survival run for post-run review
   const handleSelectReviewPuzzle = useCallback(
     (idx: number, sourceHistory?: RunHistoryItem[]) => {
-      const list = sourceHistory ?? runHistory;
+      const list = sourceHistory ?? runHistoryRef.current;
       const item = list[idx];
       if (!item) return;
       const p = item.puzzle;
@@ -561,7 +632,7 @@ export default function App() {
       setReviewTimeline(timeline);
       setReviewPly(0);
     },
-    [runHistory]
+    []
   );
 
   // Finish an active Rush or Survival run cleanly
@@ -582,7 +653,10 @@ export default function App() {
       setChallengeIsNewBest(isBest);
 
       if (isBest) {
-        setStats((prev) => recordChallengeBestScore(prev, bestKey, finalScore));
+        const nextStats = recordChallengeBestScore(statsRef.current, bestKey, finalScore);
+        statsRef.current = nextStats;
+        setStats(nextStats);
+        saveStats(nextStats);
         soundEngine.playAchievement();
       } else {
         soundEngine.playGameEnd();
@@ -602,27 +676,31 @@ export default function App() {
     [clearAllTimers, handleSelectReviewPuzzle]
   );
 
-  // Rush countdown clock effect
+  // Rush countdown clock effect driven by monotonic deadline so ticks never drift
   useEffect(() => {
     if (appMode !== 'rush' || challengePhase !== 'active') return;
-    const interval = window.setInterval(() => {
-      setTimeRemainingSec((prev) => {
-        if (prev === 11) {
-          soundEngine.playTenSeconds();
-        }
-        if (prev <= 1) {
-          window.clearInterval(interval);
-          queueMicrotask(() => {
-            setRunHistory((latestHistory) => {
-              finishChallengeRun(challengeScoreRef.current, latestHistory);
-              return latestHistory;
-            });
-          });
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+    if (rushEndTimeMsRef.current <= 0) {
+      rushEndTimeMsRef.current = performance.now() + rushDurationRef.current * 1000;
+    }
+
+    const tick = () => {
+      const remainingMs = rushEndTimeMsRef.current - performance.now();
+      const remainingSec = Math.max(0, Math.ceil(remainingMs / 1000));
+      setTimeRemainingSec(remainingSec);
+
+      if (!tenSecondWarnedRef.current && remainingSec <= 10 && remainingSec > 0) {
+        tenSecondWarnedRef.current = true;
+        soundEngine.playTenSeconds();
+      }
+
+      if (remainingMs <= 0) {
+        window.clearInterval(interval);
+        finishChallengeRun(challengeScoreRef.current, runHistoryRef.current);
+      }
+    };
+
+    const interval = window.setInterval(tick, 250);
+    tick();
     return () => window.clearInterval(interval);
   }, [appMode, challengePhase, finishChallengeRun]);
 
@@ -663,11 +741,18 @@ export default function App() {
       }
     };
 
+    worker.onerror = () => {
+      activeRequestIdRef.current = '';
+      activeRefuteIdRef.current = '';
+      setIsAnalyzingRefutation(false);
+      setPhase('solving');
+      setStatusMessage('Puzzle engine encountered an error. Tap Next Puzzle to retry.');
+    };
+
     const initMsg: WorkerRequest = { type: 'INIT' };
     worker.postMessage(initMsg);
 
-    const initialStats = loadStats();
-    const initialDiff = resolveTargetDifficulty(loadDifficultyMode(), initialStats.elo);
+    const initialDiff = resolveTargetDifficulty(modeRef.current, statsRef.current.elo);
     requestPuzzle(initialDiff);
 
     return () => {
@@ -681,23 +766,7 @@ export default function App() {
   const handleAppModeChange = useCallback(
     (nextAppMode: AppMode) => {
       if (nextAppMode === appMode) return;
-      const prevHadEvalBar = hadEvalBarRef.current;
-      const nextHasEvalBar =
-        nextAppMode === 'analysis'
-          ? evalBarVisibleByTabRef.current.analysis
-          : nextAppMode === 'local'
-          ? evalBarVisibleByTabRef.current.local
-          : nextAppMode === 'bot'
-          ? evalBarVisibleByTabRef.current.bot
-          : false;
-      const hint: EvalBarTransitionHint =
-        !prevHadEvalBar && nextHasEvalBar
-          ? 'enter'
-          : prevHadEvalBar && !nextHasEvalBar
-          ? 'exit'
-          : 'none';
-      hadEvalBarRef.current = nextHasEvalBar;
-      setEvalBarTransition((prev) => ({ hint, seq: prev.seq + 1 }));
+      transitionEvalBarForMode(nextAppMode);
 
       clearAllTimers();
       activeRefuteIdRef.current = '';
@@ -742,11 +811,13 @@ export default function App() {
         setReviewIndex(null);
         setReviewTimeline([]);
       } else {
+        activeRequestIdRef.current = '';
         setChallengePhase('ready');
         setChallengeScore(0);
         setChallengeStrikes(0);
         setChallengeIsNewBest(false);
         setRunHistory([]);
+        runHistoryRef.current = [];
         setReviewIndex(null);
         setReviewTimeline([]);
         setTimeRemainingSec(rushDuration);
@@ -754,6 +825,7 @@ export default function App() {
     },
     [
       appMode,
+      transitionEvalBarForMode,
       clearAllTimers,
       activeDrill,
       mode,
@@ -767,23 +839,13 @@ export default function App() {
 
   const handleOpenInAnalysis = useCallback(
     (pgn: string) => {
-      const prevHadEvalBar = hadEvalBarRef.current;
-      const nextHasEvalBar = evalBarVisibleByTabRef.current.analysis;
-      const hint: EvalBarTransitionHint =
-        !prevHadEvalBar && nextHasEvalBar
-          ? 'enter'
-          : prevHadEvalBar && !nextHasEvalBar
-          ? 'exit'
-          : 'none';
-      hadEvalBarRef.current = nextHasEvalBar;
-      setEvalBarTransition((prev) => ({ hint, seq: prev.seq + 1 }));
-
+      transitionEvalBarForMode('analysis');
       clearAllTimers();
       activeRequestIdRef.current = '';
       setPendingAnalysisPgn(pgn);
       setAppMode('analysis');
     },
-    [clearAllTimers]
+    [transitionEvalBarForMode, clearAllTimers]
   );
 
   // Start a Rush or Survival run
@@ -793,9 +855,12 @@ export default function App() {
     setChallengeStrikes(0);
     setChallengeIsNewBest(false);
     setRunHistory([]);
+    runHistoryRef.current = [];
     setReviewIndex(null);
     setReviewTimeline([]);
     setReviewPly(0);
+    rushEndTimeMsRef.current = performance.now() + rushDuration * 1000;
+    tenSecondWarnedRef.current = false;
     setTimeRemainingSec(rushDuration);
     setChallengePhase('active');
     challengePhaseRef.current = 'active';
@@ -805,12 +870,13 @@ export default function App() {
 
   // End an active run early
   const handleEndChallengeRun = useCallback(() => {
-    finishChallengeRun(challengeScore, runHistory);
-  }, [finishChallengeRun, challengeScore, runHistory]);
+    finishChallengeRun(challengeScoreRef.current, runHistoryRef.current);
+  }, [finishChallengeRun]);
 
   // Launch a 1-click Weakness Drill from the Stats drawer
   const handleStartWeaknessDrill = useCallback(
     (motifKey: string, label: string, difficulty: Difficulty) => {
+      transitionEvalBarForMode('practice');
       clearAllTimers();
       setAppMode('practice');
       setChallengePhase('ready');
@@ -819,7 +885,7 @@ export default function App() {
       setActiveDrill({ motifKey, label, difficulty });
       requestPuzzle(difficulty, motifKey);
     },
-    [clearAllTimers, requestPuzzle]
+    [transitionEvalBarForMode, clearAllTimers, requestPuzzle]
   );
 
   const handleExitDrill = useCallback(() => {
@@ -918,12 +984,18 @@ export default function App() {
       const isAltCheckmate = chess.isCheckmate();
       const isAltStalemate = puzzle.goal === 'draw-save' && chess.isStalemate();
 
+      // Valid legal move entered: cancel any pending "See why" refutation and stale feedback/shake timers
+      activeRefuteIdRef.current = '';
+      setIsAnalyzingRefutation(false);
+      clearFeedbackTimers();
+
       if (isExpectedMove || isAltCheckmate || isAltStalemate) {
         const nextFen = chess.fen();
         const moveCoords = { from, to };
         setBoardFen(nextFen);
         setLastMove(moveCoords);
         setFeedback({ from, to, type: 'correct' });
+        setShaking(false);
         setHintStage(0);
         setLastWrongAttempt(null);
         setPlayedSans((prev) => [...prev, applied.san]);
@@ -947,7 +1019,8 @@ export default function App() {
           if (appMode !== 'practice') {
             // Challenge Mode: score +1, wait 400ms for move sound + solve chime, then advance
             const nextScore = challengeScore + 1;
-            const nextHistory = [...runHistory, { puzzle, solved: true }];
+            const nextHistory = [...runHistoryRef.current, { puzzle, solved: true }];
+            runHistoryRef.current = nextHistory;
             setChallengeScore(nextScore);
             setRunHistory(nextHistory);
             setPhase('solved');
@@ -987,18 +1060,18 @@ export default function App() {
             if (outcome === 'clean-solve' && deckFilterRef.current === 'missed') {
               clearMissOnCleanSolve(puzzle.fenHash);
             }
-            setStats((prev) => {
-              const { stats: updated, eloDelta } = recordPuzzleOutcome(prev, {
-                difficulty: puzzle.difficulty,
-                puzzleElo: puzzle.elo,
-                motifKey: puzzle.motifKey,
-                motifLabel: puzzle.motif,
-                outcome,
-                rated: true,
-              });
-              setLastPuzzleEloDelta(eloDelta);
-              return updated;
+            const { stats: updated, eloDelta } = recordPuzzleOutcome(statsRef.current, {
+              difficulty: puzzle.difficulty,
+              puzzleElo: puzzle.elo,
+              motifKey: puzzle.motifKey,
+              motifLabel: puzzle.motif,
+              outcome,
+              rated: true,
             });
+            statsRef.current = updated;
+            setStats(updated);
+            saveStats(updated);
+            setLastPuzzleEloDelta(eloDelta);
           }
         } else {
           // Intermediate correct move -> play opponent's strongest defensive reply
@@ -1061,13 +1134,18 @@ export default function App() {
 
         if (appMode === 'rush') {
           // Time-only Rush: no strikes — log as missed and auto-advance to next puzzle
-          const nextHistory = [...runHistory, { puzzle, solved: false }];
+          const nextHistory = [...runHistoryRef.current, { puzzle, solved: false }];
+          runHistoryRef.current = nextHistory;
           setRunHistory(nextHistory);
           setPhase('wrong');
           setStatusMessage(`${applied.san} — Skipping to next...`);
 
-          scheduleTimer(() => {
+          shakeTimerRef.current = window.setTimeout(() => {
+            shakeTimerRef.current = null;
             setShaking(false);
+          }, 320);
+          feedbackTimerRef.current = window.setTimeout(() => {
+            feedbackTimerRef.current = null;
             setFeedback(null);
             if (appModeRef.current === 'rush' && challengePhaseRef.current === 'active') {
               requestPuzzle(challengeDifficultyForScore(challengeScore));
@@ -1079,14 +1157,19 @@ export default function App() {
         if (appMode === 'survival') {
           // Survival Mode: immediate strike & advance (or finish run at 3 strikes)
           const nextStrikes = challengeStrikes + 1;
-          const nextHistory = [...runHistory, { puzzle, solved: false }];
+          const nextHistory = [...runHistoryRef.current, { puzzle, solved: false }];
+          runHistoryRef.current = nextHistory;
           setChallengeStrikes(nextStrikes);
           setRunHistory(nextHistory);
           setPhase('wrong');
           setStatusMessage(`${applied.san} — Strike ${nextStrikes}/${MAX_STRIKES}`);
 
-          scheduleTimer(() => {
+          shakeTimerRef.current = window.setTimeout(() => {
+            shakeTimerRef.current = null;
             setShaking(false);
+          }, 340);
+          feedbackTimerRef.current = window.setTimeout(() => {
+            feedbackTimerRef.current = null;
             setFeedback(null);
             if (nextStrikes >= MAX_STRIKES) {
               finishChallengeRun(challengeScore, nextHistory);
@@ -1105,6 +1188,7 @@ export default function App() {
           recordMiss(puzzle);
         }
         puzzleTaintedRef.current = true;
+        setWrongAttemptCount((c) => c + 1);
         setPhase('wrong');
         setStatusMessage(`${applied.san} isn't the best move. Try again.`);
         setLastWrongAttempt({
@@ -1113,11 +1197,13 @@ export default function App() {
           wrongMoveSan: applied.san,
         });
 
-        scheduleTimer(() => {
+        shakeTimerRef.current = window.setTimeout(() => {
+          shakeTimerRef.current = null;
           setShaking(false);
         }, 300);
 
-        scheduleTimer(() => {
+        feedbackTimerRef.current = window.setTimeout(() => {
+          feedbackTimerRef.current = null;
           setFeedback(null);
         }, 700);
       }
@@ -1131,7 +1217,7 @@ export default function App() {
       boardFen,
       challengeScore,
       challengeStrikes,
-      runHistory,
+      clearFeedbackTimers,
       scheduleTimer,
       requestPuzzle,
       finishChallengeRun,
@@ -1180,6 +1266,12 @@ export default function App() {
     if (!expected) return;
 
     puzzleTaintedRef.current = true;
+    if (phase === 'wrong') {
+      clearFeedbackTimers();
+      setFeedback(null);
+      setShaking(false);
+      setPhase('solving');
+    }
     setHintStage((prev) => {
       if (prev === 0) {
         setStatusMessage(`Look closely at the piece on ${expected.from}.`);
@@ -1191,7 +1283,7 @@ export default function App() {
       }
       return prev;
     });
-  }, [appMode, puzzle, phase, solutionIndex]);
+  }, [appMode, puzzle, phase, solutionIndex, clearFeedbackTimers]);
 
   // Retry current puzzle from start
   const handleRetry = useCallback(() => {
@@ -1209,6 +1301,7 @@ export default function App() {
     setHintStage(0);
     setFeedback(null);
     setShaking(false);
+    setWrongAttemptCount(0);
     setLastWrongAttempt(null);
     setIsAnalyzingRefutation(false);
     setActiveRefutation(null);
@@ -1238,18 +1331,18 @@ export default function App() {
     if (!outcomeRecordedRef.current) {
       outcomeRecordedRef.current = true;
       recordMiss(puzzle);
-      setStats((prev) => {
-        const { stats: updated, eloDelta } = recordPuzzleOutcome(prev, {
-          difficulty: puzzle.difficulty,
-          puzzleElo: puzzle.elo,
-          motifKey: puzzle.motifKey,
-          motifLabel: puzzle.motif,
-          outcome: 'failed',
-          rated: true,
-        });
-        setLastPuzzleEloDelta(eloDelta);
-        return updated;
+      const { stats: updated, eloDelta } = recordPuzzleOutcome(statsRef.current, {
+        difficulty: puzzle.difficulty,
+        puzzleElo: puzzle.elo,
+        motifKey: puzzle.motifKey,
+        motifLabel: puzzle.motif,
+        outcome: 'failed',
+        rated: true,
       });
+      statsRef.current = updated;
+      setStats(updated);
+      saveStats(updated);
+      setLastPuzzleEloDelta(eloDelta);
     }
 
     const initialLast = puzzle.setupMove
@@ -1355,12 +1448,14 @@ export default function App() {
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (
         statsDrawerOpen ||
         settingsDrawerOpen ||
         appMode === 'analysis' ||
         appMode === 'local' ||
-        appMode === 'bot'
+        appMode === 'bot' ||
+        appMode === 'learn'
       ) {
         return;
       }
@@ -1472,7 +1567,7 @@ export default function App() {
       if (challengePhase === 'ready') {
         return {
           fen: puzzle?.fen ?? null,
-          loading: !puzzle,
+          loading: false,
           puzzleKey: 'challenge-ready',
           orientation: puzzle?.turn ?? ('w' as const),
           playerSide: puzzle?.turn ?? ('w' as const),
@@ -1542,20 +1637,21 @@ export default function App() {
       };
     }
 
-    // Standard Practice Live Board
+    // Standard Practice Live Board (keep an already-loaded puzzle playable if user unbookmarks it)
     const expectedMove = puzzle?.solution[solutionIndex];
-    const isDeckEmpty =
+    const isEmptyDeckView =
+      !puzzle &&
       appMode === 'practice' &&
       !activeDrill &&
       deckFilter !== 'all' &&
       (deckFilter === 'saved' ? puzzleLibrary.saved.length === 0 : puzzleLibrary.missed.length === 0);
     return {
       fen: puzzle ? boardFen : null,
-      loading: !isDeckEmpty && (phase === 'loading' || !puzzle),
+      loading: !isEmptyDeckView && (phase === 'loading' || !puzzle),
       puzzleKey: puzzle?.id ?? 'practice',
       orientation: puzzle?.turn ?? ('w' as const),
       playerSide: puzzle?.turn ?? ('w' as const),
-      interactive: !isDeckEmpty && (phase === 'solving' || phase === 'wrong'),
+      interactive: !isEmptyDeckView && (phase === 'solving' || phase === 'wrong'),
       lastMove,
       feedback,
       hintFrom: hintStage >= 1 && expectedMove ? expectedMove.from : null,
@@ -1589,6 +1685,7 @@ export default function App() {
   ]);
 
   const isDeckEmpty =
+    !puzzle &&
     !activeDrill &&
     deckFilter !== 'all' &&
     (deckFilter === 'saved' ? savedCount === 0 : missedCount === 0);
@@ -1596,6 +1693,21 @@ export default function App() {
 
   const handleOpenStats = useCallback(() => setStatsDrawerOpen(true), []);
   const handleOpenSettings = useCallback(() => setSettingsDrawerOpen(true), []);
+  const handleRushDurationChange = useCallback((dur: RushDuration) => {
+    setRushDuration(dur);
+    setTimeRemainingSec(dur);
+  }, []);
+  const handleSelectReviewPuzzleClick = useCallback(
+    (idx: number) => handleSelectReviewPuzzle(idx),
+    [handleSelectReviewPuzzle]
+  );
+  const handleOpenSavedGameInAnalysis = useCallback(
+    (pgn: string) => {
+      setStatsDrawerOpen(false);
+      handleOpenInAnalysis(pgn);
+    },
+    [handleOpenInAnalysis]
+  );
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F7F5] dark:bg-[#0E1116] text-[#111827] dark:text-[#F0F3F7]">
@@ -1619,9 +1731,9 @@ export default function App() {
                 isActive={appMode === 'analysis'}
                 evalBarTransitionHint={appMode === 'analysis' ? evalBarTransition.hint : 'none'}
                 evalBarTransitionSeq={evalBarTransition.seq}
-                onEvalBarStateChange={(visible) => handleWorkspaceEvalBarChange('analysis', visible)}
+                onEvalBarStateChange={onAnalysisEvalBarChange}
                 initialPgn={pendingAnalysisPgn}
-                onInitialPgnConsumed={() => setPendingAnalysisPgn(null)}
+                onInitialPgnConsumed={onInitialPgnConsumed}
               />
             </Suspense>
           </div>
@@ -1639,7 +1751,7 @@ export default function App() {
                 isActive={appMode === 'local'}
                 evalBarTransitionHint={appMode === 'local' ? evalBarTransition.hint : 'none'}
                 evalBarTransitionSeq={evalBarTransition.seq}
-                onEvalBarStateChange={(visible) => handleWorkspaceEvalBarChange('local', visible)}
+                onEvalBarStateChange={onLocalEvalBarChange}
                 onGameFinished={handleGameFinished}
                 onOpenInAnalysis={handleOpenInAnalysis}
               />
@@ -1659,7 +1771,7 @@ export default function App() {
                 isActive={appMode === 'bot'}
                 evalBarTransitionHint={appMode === 'bot' ? evalBarTransition.hint : 'none'}
                 evalBarTransitionSeq={evalBarTransition.seq}
-                onEvalBarStateChange={(visible) => handleWorkspaceEvalBarChange('bot', visible)}
+                onEvalBarStateChange={onBotEvalBarChange}
                 onGameFinished={handleGameFinished}
                 onOpenInAnalysis={handleOpenInAnalysis}
               />
@@ -1733,6 +1845,7 @@ export default function App() {
                   confirmPromotion={confirmPromotion}
                   autoQueen={autoQueen}
                   interactive={boardDisplay.interactive}
+                  isActive={appMode === 'practice' || appMode === 'rush' || appMode === 'survival'}
                   playerSide={boardDisplay.playerSide}
                   lastMove={boardDisplay.lastMove}
                   feedback={boardDisplay.feedback}
@@ -1750,6 +1863,10 @@ export default function App() {
                     phase={phase}
                     puzzle={puzzle}
                     hintStage={hintStage}
+                    deckFilter={deckFilter}
+                    deckEmpty={isDeckEmpty}
+                    hasPlayedMoves={playedSans.length > 0}
+                    onDeckFilterChange={handleDeckFilterChange}
                     onHint={handleHint}
                     onRetry={handleRetry}
                     onShowSolution={handleShowSolution}
@@ -1772,6 +1889,7 @@ export default function App() {
                     onExitRefutation={handleExitRefutation}
                     onRefutationScrub={setRefutationPly}
                     hintStage={hintStage}
+                    wrongAttemptCount={wrongAttemptCount}
                     onRetry={handleRetry}
                     onNextPuzzle={handleNextPuzzle}
                   />
@@ -1783,10 +1901,7 @@ export default function App() {
                   mode={appMode}
                   challengePhase={challengePhase}
                   rushDuration={rushDuration}
-                  onRushDurationChange={(dur) => {
-                    setRushDuration(dur);
-                    setTimeRemainingSec(dur);
-                  }}
+                  onRushDurationChange={handleRushDurationChange}
                   timeRemainingSec={timeRemainingSec}
                   score={challengeScore}
                   strikes={challengeStrikes}
@@ -1800,7 +1915,7 @@ export default function App() {
                   reviewTotalPlies={Math.max(0, reviewTimeline.length - 1)}
                   onStartRun={handleStartChallengeRun}
                   onEndRun={handleEndChallengeRun}
-                  onSelectReviewPuzzle={(idx) => handleSelectReviewPuzzle(idx)}
+                  onSelectReviewPuzzle={handleSelectReviewPuzzleClick}
                   onReviewScrub={setReviewPly}
                 />
               )}
@@ -1849,10 +1964,7 @@ export default function App() {
                   mode={appMode}
                   challengePhase={challengePhase}
                   rushDuration={rushDuration}
-                  onRushDurationChange={(dur) => {
-                    setRushDuration(dur);
-                    setTimeRemainingSec(dur);
-                  }}
+                  onRushDurationChange={handleRushDurationChange}
                   timeRemainingSec={timeRemainingSec}
                   score={challengeScore}
                   strikes={challengeStrikes}
@@ -1868,7 +1980,7 @@ export default function App() {
                   reviewTotalPlies={Math.max(0, reviewTimeline.length - 1)}
                   onStartRun={handleStartChallengeRun}
                   onEndRun={handleEndChallengeRun}
-                  onSelectReviewPuzzle={(idx) => handleSelectReviewPuzzle(idx)}
+                  onSelectReviewPuzzle={handleSelectReviewPuzzleClick}
                   onReviewScrub={setReviewPly}
                 />
               )}
@@ -1883,12 +1995,9 @@ export default function App() {
         stats={stats}
         savedGames={savedGames}
         activeDrillMotifKey={activeDrill?.motifKey ?? null}
-        onClose={() => setStatsDrawerOpen(false)}
+        onClose={onCloseStats}
         onStartWeaknessDrill={handleStartWeaknessDrill}
-        onOpenSavedGameInAnalysis={(pgn) => {
-          setStatsDrawerOpen(false);
-          handleOpenInAnalysis(pgn);
-        }}
+        onOpenSavedGameInAnalysis={handleOpenSavedGameInAnalysis}
         onDeleteSavedGame={handleDeleteSavedGame}
         onClearSavedGames={handleClearSavedGames}
       />
@@ -1903,7 +2012,7 @@ export default function App() {
         confirmPromotion={confirmPromotion}
         autoQueen={autoQueen}
         premovesEnabled={premovesEnabled}
-        onClose={() => setSettingsDrawerOpen(false)}
+        onClose={onCloseSettings}
         onThemeChange={setTheme}
         onBoardStyleChange={handleBoardStyleChange}
         onVolumeChange={setVolumeSettings}

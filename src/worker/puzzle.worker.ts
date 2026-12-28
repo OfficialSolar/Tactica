@@ -8,6 +8,11 @@ import { analyzeWrongMoveRefutation } from '../engine/refuter';
 
 const TARGET_QUEUE_SIZE = 5;
 const MAX_SEEN_HASHES = 2000;
+const TOPUP_ATTEMPTS_PER_TICK = 3;
+const TOPUP_BASE_DELAY_MS = 24;
+const TOPUP_FAILURE_BASE_MS = 150;
+const TOPUP_FAILURE_MAX_MS = 30000;
+const MAX_CONSECUTIVE_TOPUP_FAILURES = 6;
 const DIFFICULTIES: Difficulty[] = ['easy', 'medium', 'hard'];
 
 const queues: Record<Difficulty, Puzzle[]> = {
@@ -18,8 +23,17 @@ const queues: Record<Difficulty, Puzzle[]> = {
 
 const seenHashes = new Set<string>();
 const motifScheduler = createMotifScheduler();
+
 let isToppingUp = false;
 let topUpTimer: ReturnType<typeof setTimeout> | null = null;
+let consecutiveTopUpFailures = 0;
+
+let pendingPuzzleRequest: {
+  difficulty: Difficulty;
+  requestId: string;
+  forcedMotifKey?: string;
+} | null = null;
+let requestDispatchTimer: ReturnType<typeof setTimeout> | null = null;
 
 function pruneSeenHashesIfNeeded(): void {
   if (seenHashes.size > MAX_SEEN_HASHES) {
@@ -40,11 +54,26 @@ function getQueueCounts(): Record<Difficulty, number> {
   };
 }
 
+function isHashQueued(fenHash: string): boolean {
+  for (const d of DIFFICULTIES) {
+    if (queues[d].some((p) => p.fenHash === fenHash)) return true;
+  }
+  return false;
+}
+
 function post(msg: WorkerResponse): void {
   self.postMessage(msg);
 }
 
-function enqueueOverflow(overflow: Puzzle[]): void {
+function cancelPendingTopUp(): void {
+  if (topUpTimer !== null) {
+    clearTimeout(topUpTimer);
+    topUpTimer = null;
+  }
+  isToppingUp = false;
+}
+
+function enqueueOverflow(overflow: Puzzle[], acceptedHash?: string): void {
   for (const p of overflow) {
     const q = queues[p.difficulty];
     // Avoid filling a queue with duplicate motif families
@@ -53,21 +82,37 @@ function enqueueOverflow(overflow: Puzzle[]): void {
     if (q.length < TARGET_QUEUE_SIZE + 1 && !alreadyInQueue && !recentlyUsed) {
       q.push(p);
       recordMotifUsed(motifScheduler, p.difficulty, p.motifKey);
+    } else if (p.fenHash !== acceptedHash && !isHashQueued(p.fenHash)) {
+      // Do not permanently burn seenHashes for discarded overflow puzzles
+      seenHashes.delete(p.fenHash);
     }
   }
 }
 
+function computeTopUpDelay(): number {
+  if (consecutiveTopUpFailures <= 0) return TOPUP_BASE_DELAY_MS;
+  return Math.min(
+    TOPUP_FAILURE_MAX_MS,
+    TOPUP_FAILURE_BASE_MS * Math.pow(2, consecutiveTopUpFailures - 1)
+  );
+}
+
 function scheduleBackgroundTopUp(priority?: Difficulty): void {
   if (isToppingUp) return;
+  if (consecutiveTopUpFailures >= MAX_CONSECUTIVE_TOPUP_FAILURES) return;
 
   const ordered: Difficulty[] = priority
     ? [priority, ...DIFFICULTIES.filter((d) => d !== priority)]
     : DIFFICULTIES;
 
   const nextDiff = ordered.find((d) => queues[d].length < TARGET_QUEUE_SIZE);
-  if (!nextDiff) return;
+  if (!nextDiff) {
+    consecutiveTopUpFailures = 0;
+    return;
+  }
 
   isToppingUp = true;
+  const delay = computeTopUpDelay();
   topUpTimer = setTimeout(() => {
     isToppingUp = false;
     topUpTimer = null;
@@ -77,32 +122,42 @@ function scheduleBackgroundTopUp(priority?: Difficulty): void {
       const { requested, overflow } = generatePuzzleForDifficulty(
         nextDiff,
         seenHashes,
-        65,
+        TOPUP_ATTEMPTS_PER_TICK,
         motifScheduler
       );
+      let madeProgress = false;
       if (requested) {
         queues[nextDiff].push(requested);
+        madeProgress = true;
       }
-      enqueueOverflow(overflow);
-      post({ type: 'QUEUE_STATUS', queueCounts: getQueueCounts() });
+      const prevTotal = queues.easy.length + queues.medium.length + queues.hard.length;
+      enqueueOverflow(overflow, requested?.fenHash);
+      const nextTotal = queues.easy.length + queues.medium.length + queues.hard.length;
+      if (nextTotal > prevTotal) {
+        madeProgress = true;
+      }
+
+      if (madeProgress) {
+        consecutiveTopUpFailures = 0;
+        post({ type: 'QUEUE_STATUS', queueCounts: getQueueCounts() });
+      } else {
+        consecutiveTopUpFailures++;
+      }
     } catch {
-      // Keep worker resilient on unexpected edge cases
+      consecutiveTopUpFailures++;
     }
 
     scheduleBackgroundTopUp(priority);
-  }, 16);
+  }, delay);
 }
 
-function handlePuzzleRequest(
+function executePuzzleRequest(
   difficulty: Difficulty,
   requestId: string,
   forcedMotifKey?: string
 ): void {
-  if (topUpTimer !== null) {
-    clearTimeout(topUpTimer);
-    topUpTimer = null;
-    isToppingUp = false;
-  }
+  cancelPendingTopUp();
+  consecutiveTopUpFailures = 0;
 
   if (forcedMotifKey) {
     // Check if any pre-warmed queue already has a puzzle matching this motif
@@ -145,23 +200,25 @@ function handlePuzzleRequest(
       motifScheduler,
       forcedMotifKey
     );
-    enqueueOverflow(overflow);
     if (requested) {
       found = requested;
-    } else if (!forcedMotifKey && queues[difficulty].length > 0) {
+    }
+    enqueueOverflow(overflow, found?.fenHash);
+    if (!found && !forcedMotifKey && queues[difficulty].length > 0) {
       found = queues[difficulty].shift() ?? null;
     }
   }
 
   // Fallback to general puzzle if a very narrow motif exhausts unique positions in session
   if (!found && forcedMotifKey) {
-    const { requested } = generatePuzzleForDifficulty(
+    const { requested, overflow } = generatePuzzleForDifficulty(
       difficulty,
       seenHashes,
       60,
       motifScheduler
     );
     found = requested;
+    enqueueOverflow(overflow, found?.fenHash);
   }
 
   if (found) {
@@ -182,12 +239,28 @@ function handlePuzzleRequest(
   scheduleBackgroundTopUp(difficulty);
 }
 
+function schedulePuzzleRequest(
+  difficulty: Difficulty,
+  requestId: string,
+  forcedMotifKey?: string
+): void {
+  // Coalesce superseded REQUEST_PUZZLE messages arriving before dispatch
+  pendingPuzzleRequest = { difficulty, requestId, forcedMotifKey };
+  cancelPendingTopUp();
+
+  if (requestDispatchTimer !== null) return;
+  requestDispatchTimer = setTimeout(() => {
+    requestDispatchTimer = null;
+    const req = pendingPuzzleRequest;
+    pendingPuzzleRequest = null;
+    if (req) {
+      executePuzzleRequest(req.difficulty, req.requestId, req.forcedMotifKey);
+    }
+  }, 0);
+}
+
 function handleRefuteMove(fenBefore: string, wrongMoveUci: string, requestId: string): void {
-  if (topUpTimer !== null) {
-    clearTimeout(topUpTimer);
-    topUpTimer = null;
-    isToppingUp = false;
-  }
+  cancelPendingTopUp();
 
   try {
     const refutation = analyzeWrongMoveRefutation(fenBefore, wrongMoveUci);
@@ -225,11 +298,12 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
           seenHashes.add(h);
         }
       }
+      consecutiveTopUpFailures = 0;
       scheduleBackgroundTopUp('medium');
       break;
     }
     case 'REQUEST_PUZZLE': {
-      handlePuzzleRequest(msg.difficulty, msg.requestId, msg.forcedMotifKey);
+      schedulePuzzleRequest(msg.difficulty, msg.requestId, msg.forcedMotifKey);
       break;
     }
     case 'REFUTE_MOVE': {
@@ -237,11 +311,13 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       break;
     }
     case 'TOP_UP_QUEUES': {
+      consecutiveTopUpFailures = 0;
       scheduleBackgroundTopUp(msg.targetDifficulty);
       break;
     }
     case 'RESET_SEEN': {
       seenHashes.clear();
+      consecutiveTopUpFailures = 0;
       break;
     }
   }

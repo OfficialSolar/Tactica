@@ -1,6 +1,7 @@
 import {
   FastBoard,
   FLAG_CAPTURE,
+  FLAG_CASTLE,
   PIECE_VALUES,
   moveFlags,
   moveFrom,
@@ -14,6 +15,9 @@ export const MATE_THRESHOLD = 95000;
 const INF = 200000;
 
 export const QUIESCENCE_MAX_PLIES = 4;
+
+const MAX_SEARCH_PLY = 64;
+const PLY_BUF_SIZE = 256;
 
 // Transposition table constants (262,144 entries, zero GC allocations)
 const TT_SIZE = 1 << 18;
@@ -44,6 +48,8 @@ export interface RootMoveResult {
   uci: string;
   score: number;
   pv: number[];
+  /** True when the move failed low against the root aspiration cutoff without re-search. */
+  isUpperBound?: boolean;
 }
 
 export interface SearchAnalysis {
@@ -60,6 +66,8 @@ interface SearchContext {
   aborted: boolean;
   killers0: Int32Array;
   killers1: Int32Array;
+  moveBuf: Int32Array;
+  scoreBuf: Int32Array;
 }
 
 function createContext(maxNodes: number): SearchContext {
@@ -67,13 +75,15 @@ function createContext(maxNodes: number): SearchContext {
     nodes: 0,
     maxNodes,
     aborted: false,
-    killers0: new Int32Array(32),
-    killers1: new Int32Array(32),
+    killers0: new Int32Array(MAX_SEARCH_PLY),
+    killers1: new Int32Array(MAX_SEARCH_PLY),
+    moveBuf: new Int32Array(MAX_SEARCH_PLY * PLY_BUF_SIZE),
+    scoreBuf: new Int32Array(MAX_SEARCH_PLY * PLY_BUF_SIZE),
   };
 }
 
 function storeKiller(ctx: SearchContext, ply: number, move: number): void {
-  if (ply < 0 || ply >= 32) return;
+  if (ply < 0 || ply >= MAX_SEARCH_PLY) return;
   if (ctx.killers0[ply] !== move) {
     ctx.killers1[ply] = ctx.killers0[ply];
     ctx.killers0[ply] = move;
@@ -101,19 +111,7 @@ export function hasMateInOne(fenOrBoard: string | FastBoard): boolean {
   const moves = board.generatePseudoLegalMoves(false);
   for (let i = 0; i < moves.length; i++) {
     if (!board.makeMove(moves[i])) continue;
-    let isMate = false;
-    if (board.inCheck()) {
-      const oppMoves = board.generatePseudoLegalMoves(false);
-      let hasEscape = false;
-      for (let j = 0; j < oppMoves.length; j++) {
-        if (board.makeMove(oppMoves[j])) {
-          hasEscape = true;
-          board.unmakeMove();
-          break;
-        }
-      }
-      if (!hasEscape) isMate = true;
-    }
+    const isMate = board.inCheck() && !board.hasAnyLegalMove();
     board.unmakeMove();
     if (isMate) return true;
   }
@@ -130,19 +128,7 @@ export function findMateInOneUci(fen: string): string | null {
   for (let i = 0; i < moves.length; i++) {
     const m = moves[i];
     if (!board.makeMove(m)) continue;
-    let isMate = false;
-    if (board.inCheck()) {
-      const oppMoves = board.generatePseudoLegalMoves(false);
-      let hasEscape = false;
-      for (let j = 0; j < oppMoves.length; j++) {
-        if (board.makeMove(oppMoves[j])) {
-          hasEscape = true;
-          board.unmakeMove();
-          break;
-        }
-      }
-      if (!hasEscape) isMate = true;
-    }
+    const isMate = board.inCheck() && !board.hasAnyLegalMove();
     board.unmakeMove();
     if (isMate) return moveToUci(m);
   }
@@ -155,6 +141,52 @@ function isKingAlignedQuiet(board: FastBoard, to: number): boolean {
   const df = (to & 7) - (enemyKingSq & 7);
   if (dr === 0 || df === 0 || dr === df || dr === -df) return true;
   if (dr * dr + df * df === 5) return true;
+  return false;
+}
+
+/**
+ * Fast geometric pre-filter for quiet checking candidates in quiescence search.
+ * Returns true only if `move` could plausibly deliver a direct check, discovered check,
+ * or castling check against `enemyKingSq`.
+ */
+function canQuietMoveGiveCheck(board: FastBoard, move: number, enemyKingSq: number): boolean {
+  if (moveFlags(move) & FLAG_CASTLE) return true;
+
+  const from = moveFrom(move);
+  const to = moveTo(move);
+  const kr = enemyKingSq >> 4;
+  const kf = enemyKingSq & 7;
+
+  // Discovered check potential: moving piece vacates a ray aligned with the enemy king
+  const fdr = (from >> 4) - kr;
+  const fdf = (from & 7) - kf;
+  if (fdr === 0 || fdf === 0 || fdr === fdf || fdr === -fdf) return true;
+
+  // Direct check potential based on piece type
+  const pieceType = Math.abs(board.board[from]);
+  const dr = (to >> 4) - kr;
+  const df = (to & 7) - kf;
+  if (pieceType === 2) {
+    // Knight
+    return dr * dr + df * df === 5;
+  }
+  if (pieceType === 3) {
+    // Bishop
+    return dr !== 0 && (dr === df || dr === -df);
+  }
+  if (pieceType === 4) {
+    // Rook
+    return dr === 0 || df === 0;
+  }
+  if (pieceType === 5) {
+    // Queen
+    return dr === 0 || df === 0 || dr === df || dr === -df;
+  }
+  if (pieceType === 1) {
+    // Pawn (turn=1 White pushes up rank, so white pawn on rank r+1 attacks rank r)
+    const checkDr = board.turn === 1 ? 1 : -1;
+    return dr === checkDr && (df === 1 || df === -1);
+  }
   return false;
 }
 
@@ -180,11 +212,10 @@ function scoreMove(
     const attacker = Math.abs(board.board[from]) || 1;
     score += 200000 + PIECE_VALUES[victim] * 10 - PIECE_VALUES[attacker];
   } else {
-    if (ctx && ply >= 0 && ply < 32) {
+    if (ctx && ply >= 0 && ply < MAX_SEARCH_PLY) {
       if (move === ctx.killers0[ply]) score += 120000;
       else if (move === ctx.killers1[ply]) score += 110000;
     }
-    // Prioritize moves aligned with the enemy king (back-rank checks, sliding checks, knight checks)
     const enemyKingSq = board.turn === 1 ? board.blackKingSq : board.whiteKingSq;
     const kr = enemyKingSq >> 4;
     const toR = to >> 4;
@@ -193,15 +224,15 @@ function scoreMove(
     const pieceType = Math.abs(board.board[from]);
 
     if (dr === 0 && (pieceType === 4 || pieceType === 5)) {
-      score += 9000; // Rook/Queen sliding onto enemy king's rank (back-rank threats!)
+      score += 9000;
     } else if (df === 0 && (pieceType === 4 || pieceType === 5)) {
       score += 8500;
     } else if (Math.abs(dr) === Math.abs(df) && (pieceType === 3 || pieceType === 5)) {
       score += 8000;
     } else if (dr * dr + df * df === 5 && pieceType === 2) {
-      score += 8200; // Knight checking square
+      score += 8200;
     } else if (pieceType === 1 && Math.abs(dr) <= 2 && Math.abs(df) <= 1) {
-      score += 1500; // Pawn attacking/threatening near king
+      score += 1500;
     } else if (isKingAlignedQuiet(board, to)) {
       score += 600;
     }
@@ -209,24 +240,26 @@ function scoreMove(
   return score;
 }
 
-function sortMoves(
+function sortMovesInRange(
   board: FastBoard,
-  moves: number[],
-  hashMove = 0,
-  ply = 0,
+  moves: Int32Array,
+  scores: Int32Array,
+  start: number,
+  end: number,
+  hashMove: number,
+  ply: number,
   ctx?: SearchContext
 ): void {
-  const len = moves.length;
+  const len = end - start;
   if (len <= 1) return;
-  const scores = new Int32Array(len);
-  for (let i = 0; i < len; i++) {
+  for (let i = start; i < end; i++) {
     scores[i] = scoreMove(board, moves[i], hashMove, ply, ctx);
   }
-  for (let i = 1; i < len; i++) {
+  for (let i = start + 1; i < end; i++) {
     const m = moves[i];
     const s = scores[i];
     let j = i - 1;
-    while (j >= 0 && scores[j] < s) {
+    while (j >= start && scores[j] < s) {
       moves[j + 1] = moves[j];
       scores[j + 1] = scores[j];
       j--;
@@ -255,6 +288,15 @@ function quiescence(
     return 0;
   }
 
+  // Draw detection inside quiescence
+  if (board.halfmove >= 100 || board.isInsufficientMaterial() || (ply > 0 && board.isRepetition())) {
+    return 0;
+  }
+
+  if (ply >= MAX_SEARCH_PLY - 1) {
+    return board.evaluate();
+  }
+
   const inCheck = board.inCheck();
 
   if (!inCheck) {
@@ -263,50 +305,44 @@ function quiescence(
     if (standPat > alpha) alpha = standPat;
     if (qDepth <= 0) return alpha;
   } else if (qDepth <= -2) {
-    // Even deep inside qsearch, check if side in check is actually checkmated
-    const evasions = board.generatePseudoLegalMoves(false);
-    for (let i = 0; i < evasions.length; i++) {
-      if (board.makeMove(evasions[i])) {
-        board.unmakeMove();
-        return board.evaluate();
-      }
-    }
-    return -MATE_SCORE + ply;
+    return board.hasAnyLegalMove() ? board.evaluate() : -MATE_SCORE + ply;
   }
 
-  // Generate captures & promotions, OR full evasions if in check
-  let moves: number[];
+  const moveBuf = ctx.moveBuf;
+  const scoreBuf = ctx.scoreBuf;
+  const start = ply * PLY_BUF_SIZE;
+  let end = start;
+
   if (inCheck) {
-    moves = board.generatePseudoLegalMoves(false);
-  } else if (qDepth >= 3) {
-    // Search all captures, promotions, AND checks (full quiet-check test at qDepth>=4 catches discovered checks too!)
-    const allPseudo = board.generatePseudoLegalMoves(false);
-    const tactical: number[] = [];
-    const testAllQuiet = qDepth >= QUIESCENCE_MAX_PLIES;
-    for (let i = 0; i < allPseudo.length; i++) {
-      const m = allPseudo[i];
-      if ((moveFlags(m) & FLAG_CAPTURE) || movePromo(m)) {
-        tactical.push(m);
-      } else if (testAllQuiet || isKingAlignedQuiet(board, moveTo(m))) {
+    end = board.generatePseudoLegalMovesInto(moveBuf, start, false);
+  } else if (qDepth > 2) {
+    // Generate once into the ply buffer; keep captures/promotions directly and only
+    // make/test quiet moves that can geometrically give direct, discovered, or castling check.
+    const rawEnd = board.generatePseudoLegalMovesInto(moveBuf, start, false);
+    const enemyKingSq = board.turn === 1 ? board.blackKingSq : board.whiteKingSq;
+    for (let i = start; i < rawEnd; i++) {
+      const m = moveBuf[i];
+      if ((moveFlags(m) & FLAG_CAPTURE) !== 0 || movePromo(m) !== 0) {
+        moveBuf[end++] = m;
+      } else if (canQuietMoveGiveCheck(board, m, enemyKingSq)) {
         if (board.makeMove(m)) {
           const givesCheck = board.inCheck();
           board.unmakeMove();
           if (givesCheck) {
-            tactical.push(m);
+            moveBuf[end++] = m;
           }
         }
       }
     }
-    moves = tactical;
   } else {
-    moves = board.generatePseudoLegalMoves(true);
+    end = board.generatePseudoLegalMovesInto(moveBuf, start, true);
   }
 
-  sortMoves(board, moves, 0, ply, ctx);
+  sortMovesInRange(board, moveBuf, scoreBuf, start, end, 0, ply, ctx);
 
   let legalCount = 0;
-  for (let i = 0; i < moves.length; i++) {
-    const m = moves[i];
+  for (let i = start; i < end; i++) {
+    const m = moveBuf[i];
     if (!board.makeMove(m)) continue;
     legalCount++;
 
@@ -342,10 +378,16 @@ function negamax(
     return 0;
   }
 
-  // Draw by repetition inside search tree
-  if (ply > 0 && board.isRepetition()) {
+  // Draw rules inside search tree
+  if (board.halfmove >= 100 || board.isInsufficientMaterial() || (ply > 0 && board.isRepetition())) {
     return 0;
   }
+
+  if (ply >= MAX_SEARCH_PLY - 1) {
+    return board.evaluate();
+  }
+
+  const isPvNode = beta - alpha > 1;
 
   // Transposition table probe
   const ttIdx = board.hashLo & TT_MASK;
@@ -357,7 +399,8 @@ function negamax(
     ttHashHi[ttIdx] === board.hashHi
   ) {
     hashMove = ttMove[ttIdx];
-    if (ply > 0 && ttDepth[ttIdx] >= depth) {
+    // Skip TT cutoffs on PV nodes so pvOut is never truncated
+    if (ply > 0 && !isPvNode && ttDepth[ttIdx] >= depth) {
       const flag = ttFlag[ttIdx];
       const sc = scoreFromTT(ttScore[ttIdx], ply);
       if (flag === TT_EXACT) return sc;
@@ -377,16 +420,19 @@ function negamax(
     }
   }
 
-  const moves = board.generatePseudoLegalMoves(false);
-  sortMoves(board, moves, hashMove, ply, ctx);
+  const moveBuf = ctx.moveBuf;
+  const scoreBuf = ctx.scoreBuf;
+  const start = ply * PLY_BUF_SIZE;
+  const end = board.generatePseudoLegalMovesInto(moveBuf, start, false);
+  sortMovesInRange(board, moveBuf, scoreBuf, start, end, hashMove, ply, ctx);
 
   let legalCount = 0;
   let bestScore = -INF;
   let bestMove = 0;
   const childPv: number[] = [];
 
-  for (let i = 0; i < moves.length; i++) {
-    const m = moves[i];
+  for (let i = start; i < end; i++) {
+    const m = moveBuf[i];
     if (!board.makeMove(m)) continue;
     legalCount++;
 
@@ -495,8 +541,9 @@ export function analyzeRootMoves(
       childPv.length = 0;
 
       let score: number;
-      const oppMoves = board.generateLegalMoves();
-      if (oppMoves.length === 0) {
+      let isUpperBound = false;
+
+      if (!board.hasAnyLegalMove()) {
         score = board.inCheck() ? MATE_SCORE - 1 : 0;
       } else if (curDepth <= 1) {
         score = -quiescence(board, -INF, INF, 1, QUIESCENCE_MAX_PLIES, ctx);
@@ -504,26 +551,22 @@ export function analyzeRootMoves(
         score = -negamax(board, curDepth - 1, -INF, INF, 1, ctx, childPv);
       } else {
         // Sound aspiration window on final pass for moves 2..N:
-        // Any move proven <= uniquenessFloor cannot threaten the +250cp uniqueness requirement
-        // Keep exact scores when within 400cp of top1 (or when comparing mate speeds)
+        // Cap non-mate floor at -300 so draw-save losing threshold (-260) is always searched exact.
         const uniquenessFloor =
-          top1Score >= MATE_THRESHOLD ? MATE_THRESHOLD - 1 : top1Score - 400;
+          top1Score >= MATE_THRESHOLD ? MATE_THRESHOLD - 1 : Math.min(top1Score - 400, -300);
         const cutoff = Math.max(top2Score, uniquenessFloor);
-        const bound = -cutoff + 1;
+        const bound = -cutoff;
         score = -negamax(board, curDepth - 1, -INF, bound, 1, ctx, childPv);
         if (!ctx.aborted && score > cutoff) {
           childPv.length = 0;
           score = -negamax(board, curDepth - 1, -INF, INF, 1, ctx, childPv);
+        } else if (!ctx.aborted) {
+          isUpperBound = true;
         }
       }
       board.unmakeMove();
 
       if (ctx.aborted) {
-        // Return null on timeout during final pass so unverified positions are safely rejected
-        if (results.length > 0 && curDepth >= 4) {
-          // Only fall back if we already completed at least depth 4 accurately
-          break;
-        }
         return null;
       }
 
@@ -539,12 +582,12 @@ export function analyzeRootMoves(
         uci: moveToUci(m),
         score,
         pv: [m, ...childPv],
+        isUpperBound: isUpperBound || undefined,
       });
     }
 
     if (ctx.aborted) {
-      if (isFinalPass) return null;
-      break;
+      return null;
     }
 
     passResults.sort((a, b) => b.score - a.score);

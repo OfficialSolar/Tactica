@@ -53,7 +53,7 @@ export const LearnHub: React.FC<LearnHubProps> = ({
   onOpenVision,
   onStartDailyReview,
 }) => {
-  const weakestMotifs = getWeakestMotifs(stats, 3);
+  const weakestMotifs = React.useMemo(() => getWeakestMotifs(stats, 3), [stats.byMotif]);
 
   // Recommend lessons matching the user's weakest puzzle motifs first, otherwise first unmastered lesson
   const recommendedLesson = React.useMemo(() => {

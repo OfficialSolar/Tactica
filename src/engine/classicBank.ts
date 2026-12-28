@@ -1,4 +1,5 @@
 import { Difficulty, PuzzleGoal } from '../types/chess';
+import { transformUci } from './chessUtils';
 import { CandidatePosition, pick } from './synthesizer';
 
 export interface ClassicBankVariant {
@@ -62,25 +63,6 @@ function mirrorBoardFen(fen: string): string {
   return `${rows.join('/')} ${parts[1]} - - 0 1`;
 }
 
-function transformUci(uci: string, mirrored: boolean, flipped: boolean): string {
-  const f1 = uci.charCodeAt(0) - 97;
-  const r1 = 8 - parseInt(uci[1], 10);
-  const f2 = uci.charCodeAt(2) - 97;
-  const r2 = 8 - parseInt(uci[3], 10);
-  const promo = uci.length > 4 ? uci.slice(4) : '';
-  const nf1 = mirrored ? 7 - f1 : f1;
-  const nf2 = mirrored ? 7 - f2 : f2;
-  const nr1 = flipped ? 7 - r1 : r1;
-  const nr2 = flipped ? 7 - r2 : r2;
-  return (
-    String.fromCharCode(97 + nf1) +
-    String(8 - nr1) +
-    String.fromCharCode(97 + nf2) +
-    String(8 - nr2) +
-    promo
-  );
-}
-
 /**
  * Curated, material-balanced bank of iconic tactical & mating patterns.
  * Every position maintains starting material within [-200, +200] cp (unless
@@ -89,8 +71,8 @@ function transformUci(uci: string, mirrored: boolean, flipped: boolean): string 
  */
 export const CLASSIC_BANK: Record<Difficulty, ClassicBankEntry[]> = {
   easy: [
-    // Back-rank mate in 1 (Ra8# / Re8# with balanced Black rook on far flank)
-    { fen: '6k1/5ppp/8/8/8/p6P/r4PP1/R5K1 w - - 0 1', motifHint: 'Back-Rank Mate', motifKey: 'classic_back_rank', searchDepth: 4, maxPlayerMoves: 1, expectedFirstMoveUcis: ['a1a8'] },
+    // Back-rank mate in 1 (Rd8# with Black rook trapped off rank 8 on h2)
+    { fen: '6k1/5ppp/8/8/8/p6P/5PPr/3R2K1 w - - 0 1', motifHint: 'Back-Rank Mate', motifKey: 'classic_back_rank', searchDepth: 4, maxPlayerMoves: 1, expectedFirstMoveUcis: ['d1d8'] },
     // Arabian mate in 1 (Rxh7# with balanced Black rook + knight)
     { fen: 'r5nk/5ppp/5N2/8/8/p6R/5PP1/6K1 w - - 0 1', motifHint: 'Arabian Mate', motifKey: 'classic_arabian', searchDepth: 4, maxPlayerMoves: 1, expectedFirstMoveUcis: ['h3h7'] },
     // Smothered mate in 1 (Nf7#)
@@ -99,14 +81,14 @@ export const CLASSIC_BANK: Record<Difficulty, ClassicBankEntry[]> = {
     { fen: 'r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 0 1', motifHint: 'Mate in 1', motifKey: 'classic_scholars', searchDepth: 4, maxPlayerMoves: 1, expectedFirstMoveUcis: ['h5f7'] },
     // Lolli / Queen + pawn mate in 1 (Qg7#)
     { fen: 'q5k1/5p1p/5PpQ/8/8/7P/5PP1/6K1 w - - 0 1', motifHint: 'Mate in 1', motifKey: 'classic_queen_pawn', searchDepth: 4, maxPlayerMoves: 1, expectedFirstMoveUcis: ['h6g7'] },
-    // Ladder mate in 1 (Ra8#)
+    // Ladder mate in 1 (Rb8#)
     { fen: '3k4/R7/q7/8/8/r6P/1R3PP1/6K1 w - - 0 1', motifHint: 'Back-Rank Mate', motifKey: 'classic_ladder', searchDepth: 4, maxPlayerMoves: 1, expectedFirstMoveUcis: ['b2b8'] },
     // Queen + Bishop battery mate in 1 (Qxg7#)
     { fen: 'q5k1/5ppp/5B2/8/8/1b4QP/5PP1/6K1 w - - 0 1', motifHint: 'Mate in 1', motifKey: 'classic_qb_battery', searchDepth: 4, maxPlayerMoves: 1, expectedFirstMoveUcis: ['g3g7'] },
     // Damiano mate in 1 (Qh7#)
     { fen: 'q5k1/5pp1/6P1/7Q/8/7P/5PP1/6K1 w - - 0 1', motifHint: 'Mate in 1', motifKey: 'classic_damiano_m1', searchDepth: 4, maxPlayerMoves: 1, expectedFirstMoveUcis: ['h5h7'] },
-    // Pawn promotion mate in 1 (e8=Q# with balanced Black rook + queen)
-    { fen: '4k3/4P3/8/8/8/r6P/q4PP1/3R2K1 w - - 0 1', motifHint: 'Back-Rank Mate', motifKey: 'classic_promo_m1', searchDepth: 4, maxPlayerMoves: 1, expectedFirstMoveUcis: ['e7e8q'], allowStartingDeficit: true },
+    // Pawn promotion mate in 1 (e8=Q# diagonal/rank mate — unique over =R and =B)
+    { fen: '8/4Pkpp/5p2/8/8/7P/q4PP1/4R1K1 w - - 0 1', motifHint: 'Promotion Mate', motifKey: 'classic_promo_m1', searchDepth: 4, maxPlayerMoves: 1, expectedFirstMoveUcis: ['e7e8q'], allowStartingDeficit: true },
     // Fool's Mate opening trap (1...Qh4#)
     { fen: 'rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2', motifHint: 'Opening Trap', motifKey: 'classic_fools_setup', searchDepth: 4, maxPlayerMoves: 1, expectedFirstMoveUcis: ['d8h4'] },
     // Traxler / Italian opening blunder (1. Nxd8)

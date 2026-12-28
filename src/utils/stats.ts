@@ -56,69 +56,7 @@ export function loadStats(): SessionStats {
   try {
     const raw = localStorage.getItem(STATS_KEY);
     if (!raw) return structuredClone(DEFAULT_STATS);
-    const parsed = JSON.parse(raw) as Partial<SessionStats>;
-
-    const elo = typeof parsed.elo === 'number' && Number.isFinite(parsed.elo)
-      ? Math.round(Math.max(400, Math.min(3000, parsed.elo)))
-      : STARTING_ELO;
-    const peakElo = typeof parsed.peakElo === 'number' && Number.isFinite(parsed.peakElo)
-      ? Math.max(elo, Math.round(parsed.peakElo))
-      : Math.max(elo, STARTING_ELO);
-    const eloHistory =
-      Array.isArray(parsed.eloHistory) && parsed.eloHistory.length > 0
-        ? parsed.eloHistory
-            .filter((n): n is number => typeof n === 'number' && Number.isFinite(n))
-            .slice(-MAX_ELO_HISTORY)
-        : [elo];
-
-    const byMotif: Record<string, MotifStats> = {};
-    if (parsed.byMotif && typeof parsed.byMotif === 'object') {
-      for (const [k, v] of Object.entries(parsed.byMotif)) {
-        if (v && typeof v === 'object' && typeof v.label === 'string') {
-          byMotif[k] = {
-            label: v.label,
-            difficulty:
-              v.difficulty === 'easy' || v.difficulty === 'medium' || v.difficulty === 'hard'
-                ? v.difficulty
-                : 'medium',
-            solved: Number(v.solved) || 0,
-            attempted: Number(v.attempted) || 0,
-          };
-        }
-      }
-    }
-
-    return {
-      elo,
-      peakElo,
-      eloHistory,
-      lastEloDelta: typeof parsed.lastEloDelta === 'number' ? parsed.lastEloDelta : null,
-      currentStreak: Number(parsed.currentStreak) || 0,
-      bestStreak: Number(parsed.bestStreak) || 0,
-      totalSolved: Number(parsed.totalSolved) || 0,
-      totalAttempted: Number(parsed.totalAttempted) || 0,
-      cleanSolves: Number(parsed.cleanSolves) || 0,
-      byDifficulty: {
-        easy: {
-          solved: Number(parsed.byDifficulty?.easy?.solved) || 0,
-          attempted: Number(parsed.byDifficulty?.easy?.attempted) || 0,
-        },
-        medium: {
-          solved: Number(parsed.byDifficulty?.medium?.solved) || 0,
-          attempted: Number(parsed.byDifficulty?.medium?.attempted) || 0,
-        },
-        hard: {
-          solved: Number(parsed.byDifficulty?.hard?.solved) || 0,
-          attempted: Number(parsed.byDifficulty?.hard?.attempted) || 0,
-        },
-      },
-      byMotif,
-      bestScores: {
-        rush3: Number(parsed.bestScores?.rush3) || 0,
-        rush5: Number(parsed.bestScores?.rush5) || 0,
-        survival: Number(parsed.bestScores?.survival) || 0,
-      },
-    };
+    return sanitizeStatsObject(JSON.parse(raw));
   } catch {
     return structuredClone(DEFAULT_STATS);
   }
@@ -220,7 +158,6 @@ export function recordPuzzleOutcome(
     }
   }
 
-  saveStats(next);
   return { stats: next, eloDelta };
 }
 
@@ -237,7 +174,6 @@ export function recordChallengeBestScore(
       [key]: score,
     },
   };
-  saveStats(next);
   return next;
 }
 
@@ -287,22 +223,6 @@ export function loadTheme(): 'light' | 'dark' {
 export function saveTheme(theme: 'light' | 'dark'): void {
   try {
     localStorage.setItem(THEME_KEY, theme);
-  } catch {
-    // Ignore
-  }
-}
-
-export function loadMuted(): boolean {
-  try {
-    return localStorage.getItem(MUTE_KEY) === 'true';
-  } catch {
-    return false;
-  }
-}
-
-export function saveMuted(muted: boolean): void {
-  try {
-    localStorage.setItem(MUTE_KEY, String(muted));
   } catch {
     // Ignore
   }

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 export type EvalBarTransitionHint = 'none' | 'enter' | 'exit';
 
@@ -44,8 +44,8 @@ export const BoardStage: React.FC<BoardStageProps> = ({
     return showEvalBar;
   });
 
-  // Track last active transitionSeq so each tab entry runs the 1-frame slide exactly once
-  const [handledSeq, setHandledSeq] = useState<number>(-1);
+  // Track last active transitionSeq in a ref so updating it never cancels pending RAF callbacks
+  const handledSeqRef = useRef<number>(-1);
 
   useEffect(() => {
     if (!isActive) {
@@ -54,9 +54,9 @@ export const BoardStage: React.FC<BoardStageProps> = ({
       return;
     }
 
-    const isNewTransition = transitionSeq !== handledSeq;
+    const isNewTransition = transitionSeq !== handledSeqRef.current;
     if (isNewTransition && transitionHint !== 'none') {
-      setHandledSeq(transitionSeq);
+      handledSeqRef.current = transitionSeq;
       if (showEvalBar && transitionHint === 'enter') {
         setSlotOpen(false);
         let raf2 = 0;
@@ -82,12 +82,12 @@ export const BoardStage: React.FC<BoardStageProps> = ({
     }
 
     if (isNewTransition) {
-      setHandledSeq(transitionSeq);
+      handledSeqRef.current = transitionSeq;
     }
 
     // Normal in-tab toggle (e.g., Edit Board tab, or toggling EvalBar inside Play)
     setSlotOpen(showEvalBar);
-  }, [isActive, showEvalBar, transitionHint, transitionSeq, handledSeq]);
+  }, [isActive, showEvalBar, transitionHint, transitionSeq]);
 
   return (
     <div

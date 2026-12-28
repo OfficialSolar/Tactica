@@ -5,6 +5,7 @@ interface AnalysisPgnPanelProps {
   pgnText: string;
   pgnError: string | null;
   copiedFlag: 'fen' | 'pgn' | null;
+  canCopyPgn?: boolean;
   onChangePgn: (value: string) => void;
   onUploadFile: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onCopyPgn: () => void;
@@ -16,12 +17,14 @@ export const AnalysisPgnPanel: React.FC<AnalysisPgnPanelProps> = React.memo(
     pgnText,
     pgnError,
     copiedFlag,
+    canCopyPgn,
     onChangePgn,
     onUploadFile,
     onCopyPgn,
     onLoadPgn,
   }) => {
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const copyDisabled = canCopyPgn !== undefined ? !canCopyPgn : !pgnText.trim();
 
     return (
       <div className="p-4 space-y-3.5">
@@ -47,8 +50,9 @@ export const AnalysisPgnPanel: React.FC<AnalysisPgnPanelProps> = React.memo(
             </button>
             <button
               type="button"
+              disabled={copyDisabled}
               onClick={onCopyPgn}
-              className="h-9 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] whitespace-nowrap shrink-0 cursor-pointer"
+              className="h-9 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer"
             >
               {copiedFlag === 'pgn' ? (
                 <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />

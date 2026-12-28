@@ -39,11 +39,14 @@ const FAMILY_COOLDOWN: Record<Difficulty, number> = {
 };
 
 /**
- * Maps every motif key into a coarse visual/tactical family so the scheduler
- * never deals back-to-back smothered mates, clearance sacrifices, back-rank deflections,
- * or underpromotions during a streak.
+ * Resolves a motif's coarse visual/tactical family so the scheduler never deals
+ * back-to-back smothered mates, clearance sacrifices, back-rank deflections, or
+ * underpromotions during a streak. Prefers explicit `family` metadata on
+ * `MotifGeneratorDef` populated during catalog assembly.
  */
-export function getThemeFamily(motifKey: string): string {
+const MOTIF_FAMILY_MAP = new Map<string, string>();
+
+function inferThemeFamilyFallback(motifKey: string): string {
   if (motifKey === 'self_play') return 'self_play';
   if (motifKey.includes('smothered')) return 'smothered';
   if (motifKey.includes('clearance')) return 'clearance';
@@ -61,7 +64,14 @@ export function getThemeFamily(motifKey: string): string {
   if (motifKey.includes('greek_gift')) return 'greek_gift';
   if (motifKey.includes('double_check')) return 'double_check';
   if (motifKey.includes('decoy_fork')) return 'decoy_fork';
-  if (motifKey.includes('backrank') || motifKey.includes('back_rank') || motifKey.includes('double_rook') || motifKey.includes('triple_battery') || motifKey.includes('e_file_battery') || motifKey.includes('battery')) {
+  if (
+    motifKey.includes('backrank') ||
+    motifKey.includes('back_rank') ||
+    motifKey.includes('double_rook') ||
+    motifKey.includes('triple_battery') ||
+    motifKey.includes('e_file_battery') ||
+    motifKey.includes('battery')
+  ) {
     return 'backrank';
   }
   if (motifKey.includes('deflect')) return 'deflection';
@@ -75,14 +85,34 @@ export function getThemeFamily(motifKey: string): string {
   if (motifKey.includes('opp') || motifKey.includes('promo')) return 'endgame_promo';
   if (motifKey.includes('stalemate') || motifKey.includes('perpetual')) return 'draw_save';
   if (motifKey.includes('overload') || motifKey.includes('removing_defender')) return 'overload';
-  if (motifKey.includes('scholar') || motifKey.includes('legal') || motifKey.includes('f7_mate_trap')) return 'opening_trap';
+  if (motifKey.includes('scholar') || motifKey.includes('legal') || motifKey.includes('f7_mate_trap')) {
+    return 'opening_trap';
+  }
   if (motifKey.includes('hang') || motifKey.includes('tactical_capture')) return 'hanging';
   if (motifKey.includes('ladder') || motifKey.includes('rook_lift')) return 'rook_net';
-  if (motifKey.includes('qn_') || motifKey.includes('qb_') || motifKey.includes('queen_mate') || motifKey.includes('queen_pawn') || motifKey.includes('qh7')) {
+  if (
+    motifKey.includes('qn_') ||
+    motifKey.includes('qb_') ||
+    motifKey.includes('queen_mate') ||
+    motifKey.includes('queen_pawn') ||
+    motifKey.includes('qh7')
+  ) {
     return 'queen_mate';
   }
   if (motifKey.includes('pawn_mate') || motifKey.includes('corner_rook')) return 'mate1';
   return motifKey;
+}
+
+export function getThemeFamily(motifKey: string): string {
+  if (motifKey === 'self_play') return 'self_play';
+  return MOTIF_FAMILY_MAP.get(motifKey) ?? inferThemeFamilyFallback(motifKey);
+}
+
+function withFamily(def: MotifGeneratorDef | undefined, family: string): MotifGeneratorDef | undefined {
+  if (!def) return undefined;
+  const resolved = def.family ?? family;
+  MOTIF_FAMILY_MAP.set(def.key, resolved);
+  return def.family === resolved ? def : { ...def, family: resolved };
 }
 
 function findMotifDef(
@@ -96,14 +126,17 @@ function findMotifDef(
   return undefined;
 }
 
-function classicDef(key: string, searchDepth: number): MotifGeneratorDef | undefined {
+function classicDef(key: string, searchDepth: number, family?: string): MotifGeneratorDef | undefined {
   for (const d of ['easy', 'medium', 'hard'] as const) {
     const entry = CLASSIC_BANK[d].find((e) => e.motifKey === key);
     if (entry) {
-      return {
+      const def: MotifGeneratorDef = {
         key: entry.motifKey,
+        family: family ?? inferThemeFamilyFallback(entry.motifKey),
         generate: () => sampleClassicEntry(entry, searchDepth),
       };
+      if (def.family) MOTIF_FAMILY_MAP.set(def.key, def.family);
+      return def;
     }
   }
   return undefined;
@@ -117,148 +150,153 @@ function classicDef(key: string, searchDepth: number): MotifGeneratorDef | undef
  * and balanced starting material.
  */
 function buildActiveMotifs(): Record<Difficulty, MotifGeneratorDef[]> {
-  const pickSyn = (key: string) => findMotifDef(MOTIFS_BY_DIFFICULTY, key);
-  const pickExtra = (key: string) => findMotifDef(EXTRA_MOTIFS_BY_DIFFICULTY, key);
-  const pickProc = (key: string) => findMotifDef(PROCEDURAL_MOTIFS_BY_DIFFICULTY, key);
-  const pickTac = (key: string) => findMotifDef(TACTICAL_AND_DEFENSIVE_MOTIFS, key);
-  const pickExp = (key: string) => findMotifDef(EXPANDED_MOTIFS_BY_DIFFICULTY, key);
+  const pickSyn = (key: string, family?: string) =>
+    withFamily(findMotifDef(MOTIFS_BY_DIFFICULTY, key), family ?? inferThemeFamilyFallback(key));
+  const pickExtra = (key: string, family?: string) =>
+    withFamily(findMotifDef(EXTRA_MOTIFS_BY_DIFFICULTY, key), family ?? inferThemeFamilyFallback(key));
+  const pickProc = (key: string, family?: string) =>
+    withFamily(findMotifDef(PROCEDURAL_MOTIFS_BY_DIFFICULTY, key), family ?? inferThemeFamilyFallback(key));
+  const pickTac = (key: string, family?: string) =>
+    withFamily(findMotifDef(TACTICAL_AND_DEFENSIVE_MOTIFS, key), family ?? inferThemeFamilyFallback(key));
+  const pickExp = (key: string, family?: string) =>
+    withFamily(findMotifDef(EXPANDED_MOTIFS_BY_DIFFICULTY, key), family ?? inferThemeFamilyFallback(key));
 
-  // EASY (30 motifs: 16 Mates/Traps + 14 Non-Mate Tactics & Endgames)
+  // EASY (30 motifs: 18 Mates/Traps + 12 Non-Mate Tactics & Endgames)
   const easy = [
     // Mates & Opening Traps
-    pickSyn('easy_back_rank'),
-    pickSyn('easy_queen_mate'),
-    pickExtra('easy_smothered_m1'),
-    pickExtra('easy_arabian_m1'),
-    pickExtra('easy_pawn_mate_m1'),
-    pickExtra('easy_scholar_m1'),
-    pickProc('proc_e_corner_rook_m1'),
-    pickProc('proc_e_queen_capture_m1'),
-    classicDef('classic_scholars', 4),
-    classicDef('classic_queen_pawn', 4),
-    classicDef('classic_qb_battery', 4),
-    classicDef('classic_m2_qdeflect', 4),
-    classicDef('classic_arabian', 4),
-    classicDef('classic_smothered', 4),
-    classicDef('classic_m2_qn', 4),
-    pickExp('exp_e_backrank_r'),
-    pickExp('exp_e_f7_mate_trap'),
+    pickSyn('easy_back_rank', 'backrank'),
+    pickSyn('easy_queen_mate', 'queen_mate'),
+    pickExtra('easy_smothered_m1', 'smothered'),
+    pickExtra('easy_arabian_m1', 'arabian'),
+    pickExtra('easy_pawn_mate_m1', 'mate1'),
+    pickExtra('easy_scholar_m1', 'opening_trap'),
+    pickExtra('easy_rook_battery_m1', 'backrank'),
+    pickProc('proc_e_corner_rook_m1', 'mate1'),
+    pickProc('proc_e_queen_capture_m1', 'queen_mate'),
+    classicDef('classic_scholars', 4, 'opening_trap'),
+    classicDef('classic_queen_pawn', 4, 'queen_mate'),
+    classicDef('classic_qb_battery', 4, 'queen_mate'),
+    classicDef('classic_m2_qdeflect', 4, 'deflection'),
+    classicDef('classic_arabian', 4, 'arabian'),
+    classicDef('classic_smothered', 4, 'smothered'),
+    classicDef('classic_m2_qn', 4, 'queen_mate'),
+    pickExp('exp_e_backrank_r', 'backrank'),
+    pickExp('exp_e_f7_mate_trap', 'opening_trap'),
     // Non-Mate Tactics & Endgames
-    pickSyn('easy_endgame_promo'),
-    pickSyn('easy_queen_fork'),
-    pickExtra('easy_rook_battery_m1'),
-    pickExtra('easy_knight_hang_q'),
-    pickProc('proc_e_hang_queen_b'),
-    pickTac('tac_e_pin_capture'),
-    pickTac('tac_e_tactical_capture'),
-    pickTac('tac_e_endgame_promo'),
-    pickTac('tac_e_overloaded_def'),
-    pickTac('tac_e_file_pin_capture'),
-    pickTac('tac_e_diag_hang_rook'),
-    pickExp('exp_e_bishop_hang_r'),
-    pickExp('exp_e_knight_hang_r'),
+    pickSyn('easy_endgame_promo', 'endgame_promo'),
+    pickSyn('easy_queen_fork', 'hanging'),
+    pickExtra('easy_knight_hang_q', 'hanging'),
+    pickProc('proc_e_hang_queen_b', 'hanging'),
+    pickTac('tac_e_pin_capture', 'pin'),
+    pickTac('tac_e_tactical_capture', 'hanging'),
+    pickTac('tac_e_endgame_promo', 'endgame_promo'),
+    pickTac('tac_e_overloaded_def', 'overload'),
+    pickTac('tac_e_file_pin_capture', 'pin'),
+    pickTac('tac_e_diag_hang_rook', 'hanging'),
+    pickExp('exp_e_bishop_hang_r', 'hanging'),
+    pickExp('exp_e_knight_hang_r', 'hanging'),
   ].filter((x): x is MotifGeneratorDef => Boolean(x));
 
   // MEDIUM (45 motifs: 21 Mates/Opening Traps + 24 Non-Mate Tactics & Draw-Saves)
   const medium = [
     // Distinct Checkmates & Opening Traps
-    pickSyn('med_mate2_battery'),
-    pickExtra('med_greek_gift'),
-    pickExtra('med_double_check_m2'),
-    pickExtra('med_qn_mating_net'),
-    pickExtra('hard_hook_mate_m3'),
-    pickExtra('hard_pillsbury_mate'),
-    pickProc('proc_m_rook_ladder_m2'),
-    pickProc('proc_m_qn_mate2'),
-    pickProc('proc_m_double_check_m2'),
-    pickProc('proc_m_greek_gift_m2'),
-    classicDef('classic_h_rook_m3', 6),
-    classicDef('classic_m_legals_trap', 6),
-    classicDef('classic_m_legals_m2', 6),
-    pickExp('exp_m_qn_corner_m2'),
-    pickExp('exp_m_qh7_capture_m2'),
-    pickExp('exp_h_e_file_battery'),
-    pickExp('exp_m_deflect_c_file_2'),
-    pickExp('exp_m_deflect_b_file_m2'),
-    pickExp('exp_h_corridor_m2'),
-    pickExp('exp_m_corridor_d_m2'),
-    pickExp('exp_h_m3_double_rook_br'),
+    pickSyn('med_mate2_battery', 'backrank'),
+    pickExtra('med_greek_gift', 'greek_gift'),
+    pickExtra('med_double_check_m2', 'double_check'),
+    pickExtra('med_qn_mating_net', 'queen_mate'),
+    pickExtra('hard_hook_mate_m3', 'hook'),
+    pickExtra('hard_pillsbury_mate', 'pillsbury'),
+    pickProc('proc_m_rook_ladder_m2', 'rook_net'),
+    pickProc('proc_m_qn_mate2', 'queen_mate'),
+    pickProc('proc_m_double_check_m2', 'double_check'),
+    pickProc('proc_m_greek_gift_m2', 'greek_gift'),
+    classicDef('classic_h_rook_m3', 6, 'deflection'),
+    classicDef('classic_m_legals_trap', 6, 'opening_trap'),
+    classicDef('classic_m_legals_m2', 6, 'opening_trap'),
+    pickExp('exp_m_qn_corner_m2', 'queen_mate'),
+    pickExp('exp_m_qh7_capture_m2', 'queen_mate'),
+    pickExp('exp_h_e_file_battery', 'backrank'),
+    pickExp('exp_m_deflect_c_file_2', 'deflection'),
+    pickExp('exp_m_deflect_b_file_m2', 'deflection'),
+    pickExp('exp_h_corridor_m2', 'corridor'),
+    pickExp('exp_m_corridor_d_m2', 'corridor'),
+    pickExp('exp_h_m3_double_rook_br', 'backrank'),
     // Non-Mate Tactics, Forks, Skewers & Defensive Saves
-    pickSyn('easy_knight_fork'),
-    pickSyn('hard_trapped_queen'),
-    pickExtra('med_zwischenzug'),
-    pickProc('proc_m_bishop_skewer_m2'),
-    pickProc('proc_m_knight_fork_kq_m2'),
-    pickProc('proc_m_knight_fork_kr_m2'),
-    pickProc('proc_m_zwischenzug_m2'),
-    pickTac('tac_e_knight_double_atk'),
-    pickTac('tac_m_stalemate_swindle'),
-    pickTac('tac_m_rook_skewer'),
-    pickTac('tac_m_queen_skewer'),
-    pickTac('tac_m_bishop_fork_check'),
-    pickTac('tac_m_discovered_check'),
-    pickTac('tac_m_removing_defender'),
-    pickTac('tac_m_rook_fork_check'),
-    pickTac('tac_m_trapped_queen'),
-    pickExp('exp_m_bishop_skewer_r'),
-    pickExp('exp_m_bishop_skewer_alt'),
-    pickExp('exp_m_rook_skewer_6r'),
-    pickExp('exp_m_knight_fork_f7'),
-    pickExp('exp_m_knight_fork_kr_b7'),
-    pickExp('exp_m_knight_fork_kq_e7'),
-    pickExp('exp_m_queen_fork_rank'),
-    pickExp('exp_m_stalemate_save_2'),
+    pickSyn('easy_knight_fork', 'fork'),
+    pickSyn('hard_trapped_queen', 'trapped'),
+    pickExtra('med_zwischenzug', 'zwischenzug'),
+    pickProc('proc_m_bishop_skewer_m2', 'skewer'),
+    pickProc('proc_m_knight_fork_kq_m2', 'fork'),
+    pickProc('proc_m_knight_fork_kr_m2', 'fork'),
+    pickProc('proc_m_zwischenzug_m2', 'zwischenzug'),
+    pickTac('tac_e_knight_double_atk', 'fork'),
+    pickTac('tac_m_stalemate_swindle', 'draw_save'),
+    pickTac('tac_m_rook_skewer', 'skewer'),
+    pickTac('tac_m_queen_skewer', 'skewer'),
+    pickTac('tac_m_bishop_fork_check', 'fork'),
+    pickTac('tac_m_discovered_check', 'discovered'),
+    pickTac('tac_m_removing_defender', 'overload'),
+    pickTac('tac_m_rook_fork_check', 'fork'),
+    pickTac('tac_m_trapped_queen', 'trapped'),
+    pickExp('exp_m_bishop_skewer_r', 'skewer'),
+    pickExp('exp_m_bishop_skewer_alt', 'skewer'),
+    pickExp('exp_m_rook_skewer_6r', 'skewer'),
+    pickExp('exp_m_knight_fork_f7', 'fork'),
+    pickExp('exp_m_knight_fork_kr_b7', 'fork'),
+    pickExp('exp_m_knight_fork_kq_e7', 'fork'),
+    pickExp('exp_m_queen_fork_rank', 'fork'),
+    pickExp('exp_m_stalemate_save_2', 'draw_save'),
   ].filter((x): x is MotifGeneratorDef => Boolean(x));
 
   // HARD (45 motifs: balanced diverse mates, sacrifices, quiet moves, endgames & draw-saves)
   const hard = [
     // Diverse Checkmates & Sacrifices (max 2–4 per visual family)
-    pickSyn('hard_boden_mate'),
-    pickSyn('hard_clearance_sac'),
-    pickSyn('hard_arabian_sac'),
-    pickSyn('med_clearance'),
-    pickSyn('hard_smothered_anastasia'),
-    pickSyn('hard_underpromotion'),
-    classicDef('classic_h_underpromo_m1', 5),
-    classicDef('classic_m2_backrank', 6),
-    classicDef('classic_m2_clearance', 6),
-    classicDef('classic_h_smothered', 6),
-    classicDef('classic_h_clearance', 6),
-    pickExtra('med_rook_lift_m2'),
-    pickExtra('hard_underpromo_rook'),
-    pickProc('proc_h_smothered_m3'),
-    pickProc('proc_h_arabian_sac_m3'),
-    pickProc('proc_h_boden_m2'),
-    pickProc('proc_m_double_rook_m2'),
-    pickProc('proc_m_backrank_deflect_m2'),
-    pickProc('proc_h_underpromo_m1'),
-    pickExp('exp_h_smothered_legacy'),
-    pickExp('exp_h_opera_m2'),
-    pickExp('exp_h_anastasia_m2_v2'),
-    pickExp('exp_h_morphy_battery'),
-    pickExp('exp_h_lolli_m2'),
-    pickExp('exp_m_q_deflect_m2'),
-    pickExp('exp_h_deflect_e4_m2'),
-    pickExp('exp_h_triple_battery_m3'),
-    pickExp('exp_h_clearance_r_q'),
-    pickExp('exp_h_underpromo_n_m1'),
+    pickSyn('hard_boden_mate', 'boden'),
+    pickSyn('hard_clearance_sac', 'clearance'),
+    pickSyn('hard_arabian_sac', 'arabian'),
+    pickSyn('med_clearance', 'clearance'),
+    pickSyn('hard_smothered_anastasia', 'smothered'),
+    pickSyn('hard_underpromotion', 'underpromo'),
+    classicDef('classic_h_underpromo_m1', 5, 'underpromo'),
+    classicDef('classic_m2_backrank', 6, 'backrank'),
+    classicDef('classic_m2_clearance', 6, 'clearance'),
+    classicDef('classic_h_smothered', 6, 'smothered'),
+    classicDef('classic_h_clearance', 6, 'clearance'),
+    pickExtra('med_rook_lift_m2', 'rook_net'),
+    pickExtra('hard_underpromo_rook', 'underpromo'),
+    pickProc('proc_h_smothered_m3', 'smothered'),
+    pickProc('proc_h_arabian_sac_m3', 'arabian'),
+    pickProc('proc_h_boden_m2', 'boden'),
+    pickProc('proc_m_double_rook_m2', 'backrank'),
+    pickProc('proc_m_backrank_deflect_m2', 'backrank'),
+    pickProc('proc_h_underpromo_m1', 'underpromo'),
+    pickExp('exp_h_smothered_legacy', 'smothered'),
+    pickExp('exp_h_opera_m2', 'opera'),
+    pickExp('exp_h_anastasia_m2_v2', 'anastasia'),
+    pickExp('exp_h_morphy_battery', 'morphy'),
+    pickExp('exp_h_lolli_m2', 'quiet'),
+    pickExp('exp_m_q_deflect_m2', 'deflection'),
+    pickExp('exp_h_deflect_e4_m2', 'deflection'),
+    pickExp('exp_h_triple_battery_m3', 'backrank'),
+    pickExp('exp_h_clearance_r_q', 'clearance'),
+    pickExp('exp_h_underpromo_n_m1', 'underpromo'),
     // Non-Mate Tactics, Quiet Moves, Endgames & Defensive Draw-Saves
-    pickSyn('hard_decoy_fork'),
-    pickSyn('med_deflection'),
-    pickSyn('hard_quiet_forcing'),
-    pickProc('proc_h_decoy_fork_m3'),
-    pickTac('tac_m_discovered_bishop'),
-    pickTac('tac_h_quiet_pin'),
-    pickTac('tac_h_trapped_rook'),
-    pickTac('tac_h_pawn_breakthrough'),
-    pickTac('tac_h_underpromo_fork'),
-    pickTac('tac_h_stalemate_2'),
-    pickTac('tac_h_perpetual_check'),
-    pickTac('tac_h_perpetual_sac'),
-    pickExp('exp_h_3v3_breakthrough'),
-    pickExp('exp_h_kp_promo_opp'),
-    pickExp('exp_h_kp_break_g'),
-    pickExp('exp_h_backrank_q_sac'),
+    pickSyn('hard_decoy_fork', 'decoy_fork'),
+    pickSyn('med_deflection', 'deflection'),
+    pickSyn('hard_quiet_forcing', 'quiet'),
+    pickProc('proc_h_decoy_fork_m3', 'decoy_fork'),
+    pickTac('tac_m_discovered_bishop', 'discovered'),
+    pickTac('tac_h_quiet_pin', 'pin'),
+    pickTac('tac_h_trapped_rook', 'trapped'),
+    pickTac('tac_h_pawn_breakthrough', 'breakthrough'),
+    pickTac('tac_h_underpromo_fork', 'underpromo_fork'),
+    pickTac('tac_h_stalemate_2', 'draw_save'),
+    pickTac('tac_h_perpetual_check', 'draw_save'),
+    pickTac('tac_h_perpetual_sac', 'draw_save'),
+    pickExp('exp_h_3v3_breakthrough', 'breakthrough'),
+    pickExp('exp_h_kp_promo_opp', 'endgame_promo'),
+    pickExp('exp_h_kp_break_g', 'breakthrough'),
+    pickExp('exp_h_backrank_q_sac', 'deflection'),
   ].filter((x): x is MotifGeneratorDef => Boolean(x));
 
   return { easy, medium, hard };

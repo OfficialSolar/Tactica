@@ -13,16 +13,18 @@ interface ReviewSummaryCardProps {
 export const MoveBadgeGlyph: React.FC<{
   classification: MoveClassification;
   sizeClass?: string;
-}> = ({ classification, sizeClass = 'w-4 h-4' }) => {
+}> = React.memo(({ classification, sizeClass = 'w-4 h-4' }) => {
   return (
     <MoveIcon
       classification={classification}
       className={`${sizeClass} shrink-0 drop-shadow-[0_1px_1px_rgba(0,0,0,0.12)]`}
     />
   );
-};
+});
 
-export const ReviewSummaryCard: React.FC<ReviewSummaryCardProps> = ({
+MoveBadgeGlyph.displayName = 'MoveBadgeGlyph';
+
+export const ReviewSummaryCard: React.FC<ReviewSummaryCardProps> = React.memo(({
   summary,
   whiteLabel = 'White',
   blackLabel = 'Black',
@@ -124,4 +126,6 @@ export const ReviewSummaryCard: React.FC<ReviewSummaryCardProps> = ({
       </div>
     </div>
   );
-};
+});
+
+ReviewSummaryCard.displayName = 'ReviewSummaryCard';

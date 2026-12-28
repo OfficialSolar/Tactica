@@ -177,8 +177,8 @@ export const MobileChallengePopups: React.FC<MobileChallengeProps> = ({
         : stats.bestScores.survival;
 
     return (
-      <div className="lg:hidden fixed inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-40 animate-sheet-up">
-        <div className="rounded-2xl bg-white/98 dark:bg-[#161B22]/98 backdrop-blur-md border border-[#E4E7EC] dark:border-[#2A323E] shadow-[0_16px_44px_-12px_rgba(15,23,42,0.28)] dark:shadow-[0_18px_48px_-12px_rgba(0,0,0,0.75)] p-4 space-y-3">
+      <div className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px))] mx-auto mt-2.5 animate-sheet-up">
+        <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#2A323E] shadow-sm p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-[#111827] dark:text-[#F0F3F7]">
@@ -238,8 +238,8 @@ export const MobileChallengePopups: React.FC<MobileChallengeProps> = ({
   if (challengePhase === 'summary') {
     const activeReview = reviewIndex !== null ? runHistory[reviewIndex] : null;
     return (
-      <div className="lg:hidden fixed inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-40 animate-sheet-up">
-        <div className="rounded-2xl bg-white/98 dark:bg-[#161B22]/98 backdrop-blur-md border border-[#E4E7EC] dark:border-[#2A323E] shadow-[0_16px_44px_-12px_rgba(15,23,42,0.28)] dark:shadow-[0_18px_48px_-12px_rgba(0,0,0,0.75)] p-3.5 space-y-2.5">
+      <div className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px))] mx-auto mt-2.5 animate-sheet-up">
+        <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#2A323E] shadow-sm p-3.5 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div>
               <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">

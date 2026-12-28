@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BoardStyle, Difficulty, SessionStats } from '../types/chess';
 import {
   LearnLesson,
@@ -7,7 +7,7 @@ import {
   OpeningLineLesson,
   VisionBestScores,
 } from '../types/learn';
-import { getLessonsForTrack } from '../data/learnCurriculum';
+import { getLessonById, getLessonsForTrack, getOpeningById } from '../data/learnCurriculum';
 import {
   getDueReviewItems,
   recordLessonCompleted,
@@ -15,6 +15,7 @@ import {
   recordOpeningDrillCompleted,
   recordOpeningLearned,
   recordVisionBest,
+  saveLearnProgress,
 } from '../utils/learnProgress';
 import { LearnHub } from './learn/LearnHub';
 import { LessonRunner } from './learn/LessonRunner';
@@ -40,7 +41,7 @@ interface LearnWorkspaceProps {
   onOpenInAnalysis: (pgn: string) => void;
 }
 
-export const LearnWorkspace: React.FC<LearnWorkspaceProps> = ({
+const LearnWorkspaceInner: React.FC<LearnWorkspaceProps> = ({
   boardStyle,
   confirmPromotion = false,
   autoQueen = false,
@@ -52,8 +53,25 @@ export const LearnWorkspace: React.FC<LearnWorkspaceProps> = ({
 }) => {
   const [view, setView] = useState<LearnView>({ kind: 'hub' });
   const [selectedTrack, setSelectedTrack] = useState<LearnTrackId | null>(null);
+  const initialProgressRef = useRef(progress);
+  const didSkipInitialSaveRef = useRef(false);
 
-  const dueItems = useMemo(() => getDueReviewItems(progress), [progress]);
+  // Persist learn progress outside state updaters, skipping initial mount write if unchanged
+  useEffect(() => {
+    if (!didSkipInitialSaveRef.current) {
+      didSkipInitialSaveRef.current = true;
+      if (progress === initialProgressRef.current) return;
+    }
+    saveLearnProgress(progress);
+  }, [progress]);
+
+  const dueItems = useMemo(
+    () =>
+      getDueReviewItems(progress).filter((item) =>
+        item.kind === 'lesson' ? Boolean(getLessonById(item.id)) : Boolean(getOpeningById(item.id))
+      ),
+    [progress]
+  );
 
   const handleStepComplete = useCallback(
     (lessonId: string, stepId: string) => {
@@ -189,3 +207,5 @@ export const LearnWorkspace: React.FC<LearnWorkspaceProps> = ({
     />
   );
 };
+
+export const LearnWorkspace = React.memo(LearnWorkspaceInner);

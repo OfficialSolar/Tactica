@@ -21,7 +21,8 @@ export function usePWAInstall() {
     checkInstalled();
 
     const ios =
-      /iPad|iPhone|iPod/.test(navigator.userAgent) &&
+      (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) &&
       !(window as Window & { MSStream?: unknown }).MSStream;
     setIsIOS(ios);
 
@@ -46,13 +47,16 @@ export function usePWAInstall() {
 
   const promptInstall = async () => {
     if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
+    const promptEvent = deferredPrompt;
+    try {
+      await promptEvent.prompt();
+      const { outcome } = await promptEvent.userChoice;
+      return outcome === 'accepted';
+    } catch {
+      return false;
+    } finally {
       setDeferredPrompt(null);
-      return true;
     }
-    return false;
   };
 
   return {

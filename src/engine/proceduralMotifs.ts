@@ -58,7 +58,7 @@ function procEasyKnightSmotherM1(): CandidatePosition {
   b.set(0, 6, 'r');
   b.set(1, 6, 'p');
   b.set(1, 7, 'p');
-  const candidates: Array<[number, number]> = [[2, 4], [3, 4], [3, 6], [2, 3]];
+  const candidates: Array<[number, number]> = [[2, 7], [3, 4], [3, 6], [2, 3]];
   const [nr, nf] = pick(candidates);
   b.set(nr, nf, 'N');
   b.set(7, 2, 'K');
@@ -477,43 +477,42 @@ function procHardBodenSacM2(): CandidatePosition {
 
 function procHardDecoyForkM3(): CandidatePosition {
   const b = new BoardBuilder();
-  // 1. Rxg7+! Kxg7 2. Nf5+! K-moves 3. Nxd6
-  b.set(0, 6, 'k');
-  b.set(0, 5, 'r');
-  b.set(0, 7, 'r');
-  b.set(1, 6, 'p');
-  b.set(1, 7, 'p');
-  b.set(1, 5, 'p');
-  b.set(2, 3, 'q');
-  b.set(5, 6, 'R');
-  b.set(5, 4, 'N');
-  b.set(7, 2, 'K');
-  b.set(6, 1, 'P');
-  b.set(6, 2, 'P');
-  b.set(5, 3, 'P');
-  b.set(7, 1, 'Q');
-  b.set(7, 0, 'R');
-  b.set(1, 0, 'n');
+  // 1. Rxf7+! Kxf7 2. Ne5+! Kg7 3. Nxc6 (distinct from g7-to-d6 hard_decoy_fork)
+  b.set(0, 4, 'r'); // e8
+  b.set(0, 5, 'k'); // f8
+  b.set(0, 6, 'r'); // g8
+  b.set(1, 4, 'p'); // e7
+  b.set(1, 5, 'p'); // f7
+  b.set(1, 7, 'p'); // h7
+  b.set(2, 2, 'q'); // c6 (royal fork target from e5!)
+  b.set(5, 3, 'N'); // d3 -> 2. Ne5+!
+  b.set(5, 5, 'R'); // f3 -> 1. Rxf7+!
+  b.set(6, 5, 'P');
+  b.set(6, 6, 'P');
+  b.set(6, 7, 'P');
+  b.set(7, 3, 'Q'); // d1
+  b.set(7, 6, 'K'); // g1
   return finalizeBuilder(b, 'Decoy & Fork', 'proc_h_decoy_fork_m3', 6, 3, true, {
-    expectedFirstMoveUcis: ['g3g7'],
+    expectedFirstMoveUcis: ['f3f7'],
   });
 }
 
 function procHardUnderpromoMateM1(): CandidatePosition {
   const b = new BoardBuilder();
-  // 1. f8=N#! smothered underpromotion checkmate stopping ...Qd1#
-  b.set(1, 7, 'k');
-  b.set(0, 7, 'b');
-  b.set(1, 6, 'p');
-  b.set(2, 7, 'p');
-  b.set(5, 1, 'B');
-  b.set(1, 5, 'P');
-  b.set(4, 6, 'R');
+  // 1. f8=N#! smothered underpromotion checkmate stopping ...Qd1# (distinct g8/h8 blockade from classic_h_underpromo_m1)
+  b.set(1, 7, 'k'); // h7
+  b.set(0, 6, 'n'); // g8
+  b.set(0, 7, 'r'); // h8
+  b.set(1, 6, 'p'); // g7
+  b.set(2, 7, 'p'); // h6
+  b.set(5, 1, 'B'); // b3
+  b.set(1, 5, 'P'); // f7 -> f8=N#!
+  b.set(4, 6, 'R'); // g4
   b.set(7, 1, 'K');
   b.set(6, 0, 'P');
   b.set(6, 1, 'P');
   b.set(6, 2, 'P');
-  b.set(5, 3, 'q');
+  b.set(5, 3, 'q'); // d3
   return finalizeBuilder(b, 'Underpromotion Mate', 'proc_h_underpromo_m1', 4, 1, true, {
     expectedFirstMoveUcis: ['f7f8n'],
     allowStartingDeficit: true,

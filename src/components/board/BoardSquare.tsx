@@ -15,6 +15,20 @@ const SQUARE_MARK_BG: Record<BoardMarkColor, string> = {
 const BASE_URL = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
 const BROWN_TILESET_URL = `${BASE_URL.endsWith('/') ? BASE_URL : `${BASE_URL}/`}assets/aistudio/brown_tileset.png_7c285af8.png`;
 
+const BROWN_LIGHT_STYLE: React.CSSProperties = {
+  backgroundImage: `url(${BROWN_TILESET_URL})`,
+  backgroundSize: '200% 100%',
+  backgroundPosition: '0% 0%',
+  backgroundRepeat: 'no-repeat',
+};
+
+const BROWN_DARK_STYLE: React.CSSProperties = {
+  backgroundImage: `url(${BROWN_TILESET_URL})`,
+  backgroundSize: '200% 100%',
+  backgroundPosition: '100% 0%',
+  backgroundRepeat: 'no-repeat',
+};
+
 interface BoardSquareProps {
   sq: string;
   rankLabel: string;
@@ -94,12 +108,9 @@ export const BoardSquare: React.FC<BoardSquareProps> = React.memo(
 
     const squareStyle: React.CSSProperties | undefined =
       boardStyle === 'brown'
-        ? {
-            backgroundImage: `url(${BROWN_TILESET_URL})`,
-            backgroundSize: '200% 100%',
-            backgroundPosition: isLight ? '0% 0%' : '100% 0%',
-            backgroundRepeat: 'no-repeat',
-          }
+        ? isLight
+          ? BROWN_LIGHT_STYLE
+          : BROWN_DARK_STYLE
         : undefined;
 
     const coordColor =

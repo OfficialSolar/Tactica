@@ -11,7 +11,7 @@ interface MoveIconProps {
 /**
  * Crisp Chess.com-inspired circular move classification icons (100% inline SVG).
  */
-export const MoveIcon: React.FC<MoveIconProps> = ({
+export const MoveIcon: React.FC<MoveIconProps> = React.memo(({
   classification,
   className = 'w-4 h-4',
   withBorder = false,
@@ -114,4 +114,6 @@ export const MoveIcon: React.FC<MoveIconProps> = ({
       )}
     </svg>
   );
-};
+});
+
+MoveIcon.displayName = 'MoveIcon';

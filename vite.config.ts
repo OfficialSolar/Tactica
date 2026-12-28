@@ -103,7 +103,8 @@ export default defineConfig(() => {
               urlPattern: /stockfish-19-single\.(js|wasm)(\?.*)?$/i,
               handler: 'CacheFirst',
               options: {
-                cacheName: 'tactica-stockfish-full-v1',
+                // Bump this cacheName version whenever upgrading the Stockfish WASM bundle
+                cacheName: 'tactica-stockfish-full-v2',
                 expiration: {
                   maxEntries: 4,
                   maxAgeSeconds: 60 * 60 * 24 * 365,

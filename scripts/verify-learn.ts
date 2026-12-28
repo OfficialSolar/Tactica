@@ -5,6 +5,7 @@ import {
   VISION_HANGING_POSITIONS,
 } from '../src/data/learnCurriculum';
 import { getActiveMotifsByDifficulty } from '../src/engine/generator';
+import { lookupOpeningBook } from '../src/utils/openingBook';
 
 const SQUARE_RE = /^[a-h][1-8]$/;
 
@@ -139,6 +140,21 @@ function main() {
         drillCount++;
         checkAnnotations(ctx, step.arrows, step.squareHighlights, errors);
 
+        if (!Array.isArray(step.solution) || step.solution.length === 0) {
+          errors.push(`[${ctx}] Drill solution must contain at least one move`);
+          continue;
+        }
+
+        if (step.acceptedFirstMoves) {
+          for (const alt of step.acceptedFirstMoves) {
+            const test = new Chess(step.fen);
+            const res = tryMove(test, alt);
+            if (!res) {
+              errors.push(`[${ctx}] Illegal acceptedFirstMoves entry "${alt}" at starting FEN "${step.fen}"`);
+            }
+          }
+        }
+
         if (step.mistakeHints) {
           for (const key of Object.keys(step.mistakeHints)) {
             const test = new Chess(step.fen);
@@ -195,8 +211,28 @@ function main() {
     validateFenLegality(vp.fen, `vision:${vp.id}`, errors);
   }
 
+  // Opening-book prefix collision sanity checks
+  const bookChecks: Array<{ moves: string[]; expected: string }> = [
+    { moves: ['d4', 'Nf6'], expected: 'Indian Defense' },
+    { moves: ['d4', 'Nf6', 'c4'], expected: 'Indian Defense' },
+    { moves: ['e4', 'e5', 'Nf3'], expected: "King's Knight Opening" },
+    { moves: ['e4', 'c5', 'Nf3'], expected: 'Sicilian Defense' },
+    { moves: ['d4', 'd5'], expected: "Queen's Pawn Game" },
+    { moves: ['e4', 'e5'], expected: "King's Pawn Opening" },
+  ];
+  for (const check of bookChecks) {
+    const c = new Chess();
+    for (const mv of check.moves) c.move(mv);
+    const got = lookupOpeningBook(c.fen(), check.moves.length);
+    if (got !== check.expected) {
+      errors.push(
+        `[openingBook] Expected "${check.expected}" after ${check.moves.join(' ')}, got "${got}"`
+      );
+    }
+  }
+
   console.log(
-    `Checked ${ALL_LESSONS.length} lessons (${stepCount} steps: ${drillCount} drills, ${sparCount} spars), ${ALL_OPENINGS.length} openings (${openingMovesCount} moves), ${VISION_HANGING_POSITIONS.length} vision positions.`
+    `Checked ${ALL_LESSONS.length} lessons (${stepCount} steps: ${drillCount} drills, ${sparCount} spars), ${ALL_OPENINGS.length} openings (${openingMovesCount} moves), ${VISION_HANGING_POSITIONS.length} vision positions, ${bookChecks.length} book prefix checks.`
   );
 
   if (errors.length > 0) {

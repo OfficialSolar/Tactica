@@ -59,7 +59,7 @@ const MIXER_CHANNELS: Array<{
   { key: 'events', label: 'Events & Alerts', description: 'Run start, end, low-time, records' },
 ];
 
-export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
+export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
   open,
   theme,
   boardStyle,
@@ -81,6 +81,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 }) => {
   const hapticsSupported = isHapticsSupported();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const [pasteText, setPasteText] = useState<string>('');
   const [showPasteBox, setShowPasteBox] = useState<boolean>(false);
   const [copiedBackup, setCopiedBackup] = useState<boolean>(false);
@@ -88,6 +89,14 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
     kind: 'success' | 'error';
     message: string;
   } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -100,6 +109,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
   const updateChannel = (key: keyof VolumeSettings, value: number | boolean) => {
     const next: VolumeSettings = { ...volumeSettings, [key]: value };
+    soundEngine.setVolumeSettings(next);
     onVolumeChange(next);
   };
 
@@ -131,7 +141,13 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
       await navigator.clipboard.writeText(json);
       setCopiedBackup(true);
       setBackupFeedback({ kind: 'success', message: 'Backup JSON copied to clipboard.' });
-      window.setTimeout(() => setCopiedBackup(false), 1600);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedBackup(false);
+      }, 1600);
     } catch {
       setBackupFeedback({
         kind: 'error',
@@ -169,8 +185,9 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   return (
     <div
       aria-hidden={!open}
+      inert={!open || undefined}
       className={`fixed inset-0 z-50 transition-opacity duration-200 ${
-        open ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        open ? 'opacity-100 pointer-events-auto visible' : 'opacity-0 pointer-events-none invisible'
       }`}
     >
       {/* Backdrop */}
@@ -399,10 +416,12 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                 value={Math.round(volumeSettings.master * 100)}
                 onChange={(e) => {
                   const val = Number(e.target.value) / 100;
-                  updateChannel('master', val);
-                  if (volumeSettings.muted && val > 0) {
-                    onVolumeChange({ ...volumeSettings, master: val, muted: false });
-                  }
+                  const next: VolumeSettings =
+                    volumeSettings.muted && val > 0
+                      ? { ...volumeSettings, master: val, muted: false }
+                      : { ...volumeSettings, master: val };
+                  soundEngine.setVolumeSettings(next);
+                  onVolumeChange(next);
                 }}
                 onPointerUp={() => {
                   soundEngine.previewCategory('moves');
@@ -438,8 +457,9 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                           type="button"
                           onClick={() => {
                             if (volumeSettings.muted) {
-                              onVolumeChange({ ...volumeSettings, muted: false });
-                              soundEngine.setVolumeSettings({ ...volumeSettings, muted: false });
+                              const next = { ...volumeSettings, muted: false };
+                              soundEngine.setVolumeSettings(next);
+                              onVolumeChange(next);
                             }
                             soundEngine.previewCategory(ch.key);
                           }}
@@ -588,4 +608,6 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
       </aside>
     </div>
   );
-};
+});
+
+SettingsDrawer.displayName = 'SettingsDrawer';

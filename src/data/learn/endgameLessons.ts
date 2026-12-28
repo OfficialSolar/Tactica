@@ -17,7 +17,7 @@ export const ENDGAME_LESSONS: LearnLesson[] = [
         fen: '4k3/8/4K3/4P3/8/8/8/8 w - - 0 1',
         orientation: 'w',
         coaching:
-          'When two kings stand directly across from each other separated by one square, the side NOT to move holds the opposition. Wait — when White’s king is already in front of the pawn, keeping opposition forces the Black king to yield side squares so your pawn promotes.',
+          'When two kings stand directly across from each other separated by one square, the side NOT to move holds the opposition. When White’s king is already in front of the pawn, keeping opposition forces the Black king to yield side squares so your pawn promotes.',
         arrows: [{ from: 'e6', to: 'f6', color: 'emerald' }],
         squareHighlights: [
           { square: 'e8', color: 'rose' },
@@ -32,7 +32,8 @@ export const ENDGAME_LESSONS: LearnLesson[] = [
         orientation: 'w',
         prompt: 'Advance the king to stay in front of the pawn and contest opposition.',
         solution: ['Kf5'],
-        hintText: 'Wait — bring the king ahead of the pawn onto the 5th/6th rank.',
+        acceptedFirstMoves: ['Kf5', 'Kd5'],
+        hintText: 'Bring the king ahead of the pawn onto the 5th/6th rank.',
         successNote: 'Always lead with your king before pushing the pawn too far.',
       },
       {
@@ -136,6 +137,7 @@ export const ENDGAME_LESSONS: LearnLesson[] = [
         orientation: 'w',
         prompt: 'Lead with your king toward c6, d6, and e6.',
         solution: ['Ke4'],
+        acceptedFirstMoves: ['Ke4', 'Kc4'],
         mistakeHints: {
           d5: 'Pushing the pawn early pulls the key squares farther from your king and allows a draw!',
         },
@@ -174,7 +176,7 @@ export const ENDGAME_LESSONS: LearnLesson[] = [
         prompt: 'Lift your rook to the 4th rank to prepare the bridge.',
         solution: ['Rc4'],
         mistakeHints: {
-          Rd1: 'Check forces Black off the d-file? Actually Wait — Black stays close. Lift to the 4th rank with Rc4 or Rd1+.',
+          Rd1: 'That check lets the Black king stay close without preparing the bridge. Lift to the 4th rank with Rc4 instead.',
         },
         hintText: 'Move your c1 rook up to the 4th rank.',
         successNote: 'Once the king walks out to b4/c5, the rook steps over to shield checks!',
@@ -205,7 +207,7 @@ export const ENDGAME_LESSONS: LearnLesson[] = [
         id: 'end-ph-1',
         type: 'explain',
         title: 'The 6th-Rank Wall',
-        fen: '3k4/8/r7/3PK3/8/8/8/R7 b - - 0 1',
+        fen: '3k4/8/r7/3P4/4K3/8/8/7R b - - 0 1',
         orientation: 'b',
         coaching:
           'When defending a pawn down with rooks, park your rook on the 6th rank (your 3rd rank). That blocks the enemy king from ever stepping ahead of its pawn — and the instant the pawn pushes to the 6th rank, drop your rook to the back rank and check endlessly.',
@@ -219,12 +221,16 @@ export const ENDGAME_LESSONS: LearnLesson[] = [
         id: 'end-ph-2',
         type: 'drill',
         title: 'Hold the Wall',
-        fen: '3k4/8/r7/3PK3/8/8/8/R7 b - - 0 1',
+        fen: '3k4/8/r7/3P4/4K3/8/8/7R b - - 0 1',
         orientation: 'b',
-        prompt: 'Defend the draw actively on the 6th rank.',
-        solution: ['Rxa1'],
-        hintText: 'Look closely — the a1 rook is actually free here!',
-        successNote: 'Always stay alert for tactical gifts even in theoretical endgames.',
+        prompt: 'Slide your rook along the 6th rank to shield the king and seal out White’s king.',
+        solution: ['Rf6'],
+        mistakeHints: {
+          Rh6: 'Careful — White captures your rook with Rxh6!',
+          Rc6: 'The d5 pawn captures your rook with dxc6!',
+        },
+        hintText: 'Move the rook horizontally to f6 to build the classic Philidor 6th-rank wall.',
+        successNote: 'Textbook Philidor wall! As soon as White pushes d6, drop to the 1st rank for rear checks.',
       },
       {
         id: 'end-ph-3',

@@ -52,7 +52,7 @@ function formatClock(totalSeconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
-export const ChallengePanel: React.FC<ChallengePanelProps> = ({
+export const ChallengePanel = React.memo<ChallengePanelProps>(({
   mode,
   challengePhase,
   rushDuration,
@@ -484,4 +484,6 @@ export const ChallengePanel: React.FC<ChallengePanelProps> = ({
       )}
     </aside>
   );
-};
+});
+
+ChallengePanel.displayName = 'ChallengePanel';

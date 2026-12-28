@@ -121,8 +121,12 @@ export const AppHeader = React.memo<AppHeaderProps>(
                 <div
                   key={group.id}
                   className="relative h-full flex items-center"
-                  onMouseEnter={() => openMenuImmediate(group.id)}
-                  onMouseLeave={scheduleMenuClose}
+                  onPointerEnter={(e) => {
+                    if (e.pointerType === 'mouse') openMenuImmediate(group.id);
+                  }}
+                  onPointerLeave={(e) => {
+                    if (e.pointerType === 'mouse') scheduleMenuClose();
+                  }}
                 >
                   <button
                     type="button"

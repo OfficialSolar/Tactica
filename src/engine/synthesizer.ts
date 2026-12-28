@@ -1,4 +1,5 @@
 import { Difficulty, PuzzleGoal } from '../types/chess';
+import { transformUci } from './chessUtils';
 
 export interface CandidatePosition {
   fen: string;
@@ -13,6 +14,7 @@ export interface CandidatePosition {
 
 export interface MotifGeneratorDef {
   key: string;
+  family?: string;
   generate: () => CandidatePosition;
 }
 
@@ -121,27 +123,6 @@ export function pick<T>(arr: readonly T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
 }
 
-function transformUci(uci: string, mirrored: boolean, flipped: boolean): string {
-  const f1 = uci.charCodeAt(0) - 97;
-  const r1 = 8 - parseInt(uci[1], 10);
-  const f2 = uci.charCodeAt(2) - 97;
-  const r2 = 8 - parseInt(uci[3], 10);
-  const promo = uci.length > 4 ? uci.slice(4) : '';
-
-  const nf1 = mirrored ? 7 - f1 : f1;
-  const nf2 = mirrored ? 7 - f2 : f2;
-  const nr1 = flipped ? 7 - r1 : r1;
-  const nr2 = flipped ? 7 - r2 : r2;
-
-  return (
-    String.fromCharCode(97 + nf1) +
-    String(8 - nr1) +
-    String.fromCharCode(97 + nf2) +
-    String(8 - nr2) +
-    promo
-  );
-}
-
 export function finalizeBuilder(
   b: BoardBuilder,
   motifHint: string,
@@ -212,11 +193,13 @@ function synthEasyBackRank(): CandidatePosition {
   b.set(oppMajorRank, oppMajorFile, isQueen ? 'q' : 'r');
 
   const nf = (atkFile + randInt(1, 3)) % 5;
+  let nWhiteF = (nf + 1) % 5;
+  if (nWhiteF === atkFile) nWhiteF = (nWhiteF + 1) % 5;
   const nBlackR = randInt(3, 4);
   const nWhiteR = randInt(4, 5);
-  if (b.isEmpty(nBlackR, nf) && b.isEmpty(nWhiteR, (nf + 1) % 5)) {
+  if (b.isEmpty(nBlackR, nf) && b.isEmpty(nWhiteR, nWhiteF)) {
     b.set(nBlackR, nf, 'n');
-    b.set(nWhiteR, (nf + 1) % 5, 'N');
+    b.set(nWhiteR, nWhiteF, 'N');
   }
 
   const prot: Array<[number, number]> = [[oppMajorRank, oppMajorFile]];
@@ -784,23 +767,20 @@ function synthMedTrappedPiece(): CandidatePosition {
 
 function synthMedPromoTactic(): CandidatePosition {
   const b = new BoardBuilder();
-  // 1. Rxg8+! Kxg8 2. (pf)8=Q# (Black has a SECOND active Rook threatening mate if White plays quietly!)
-  const pf = randInt(1, 3);
-  b.set(1, pf, 'P'); // 7th rank passed pawn
-  b.set(0, 6, 'r'); // g8 stops promo
-  b.set(0, 7, 'k'); // h8
-  b.set(1, 7, 'p'); // h7
-  b.set(1, 6, 'p'); // g7
+  // 1. Rd8! threatens 2. Rxe8# AND 2. c8=Q (deflecting/pinning Black's back-rank Rook!)
+  b.set(0, 4, 'r'); // e8
+  b.set(0, 6, 'k'); // g8
+  b.set(1, 2, 'P'); // c7
   b.set(1, 5, 'p'); // f7
-  b.set(5, 6, 'R'); // g3 -> 1. Rxg8+! Kxg8 2. (pf)8=Q#
-  b.set(7, 2, 'K');
-  b.set(6, 1, 'P');
-  b.set(6, 2, 'P');
-  b.set(5, 3, 'P'); // luft
-  b.set(6, 7, 'r'); // Black Rook threatens ...Rxh2 / ...Rb2 stopping slow moves!
+  b.set(1, 6, 'p'); // g7
+  b.set(1, 7, 'p'); // h7
+  b.set(6, 3, 'R'); // d2 -> 1. Rd8!
+  b.set(6, 5, 'P'); // f2
+  b.set(6, 6, 'P'); // g2
+  b.set(6, 7, 'P'); // h2
+  b.set(7, 6, 'K'); // g1
   return finalizeBuilder(b, 'Promotion Tactic', 'med_promo_tactic', 6, 2, true, {
-    expectedFirstMoveUcis: ['g3g8'],
-    allowStartingDeficit: true,
+    expectedFirstMoveUcis: ['d2d8'],
   });
 }
 
@@ -877,52 +857,38 @@ function synthHardBodenMate(): CandidatePosition {
  */
 function synthHardOperaCorridorMate(): CandidatePosition {
   const b = new BoardBuilder();
-  if (Math.random() < 0.5) {
-    // Classic Opera Mate (balanced, low branching!): 1. Qb8+! Nxb8 2. Rd8#
-    b.set(0, 4, 'k'); // e8
-    b.set(0, 5, 'b'); // f8 (blocks f8)
-    b.set(1, 3, 'n'); // d7 (defends b8; forced Nxb8 clears d8!)
-    b.set(1, 4, 'p'); // e7
-    b.set(1, 5, 'p'); // f7
-    b.set(3, 6, 'B'); // g5 (protects d8!)
-    b.set(7, 3, 'R'); // d1 -> 2. Rd8#!
-    const qStart = pick<[number, number]>([[5, 1], [6, 1]]); // b3 or b2 -> 1. Qb8+!
-    b.set(qStart[0], qStart[1], 'Q');
-    b.set(7, 6, 'K');
-    b.set(6, 5, 'P');
-    b.set(6, 6, 'P');
-    b.set(5, 7, 'P'); // luft
-    b.set(0, 7, 'r'); // h8 (passive)
-    b.set(2, 0, 'q'); // a6 (passive equal Queen — keeps balance <= 0cp!)
-    b.set(2, 1, 'p'); // b6 (blocks Qa6 from rank 6 / b-file!)
-    const fromAlg = 'b' + String(8 - qStart[0]);
-    return finalizeBuilder(b, 'Corridor Mate', 'hard_corridor_opera', 6, 2, true, {
-      expectedFirstMoveUcis: [fromAlg + 'b8'],
-      allowStartingDeficit: true,
-    });
+  const useB2 = Math.random() < 0.5;
+  // Classic Opera Mate: 1. Qb8+! Nxb8 2. Rd8#
+  b.set(0, 4, 'k'); // e8
+  b.set(0, 5, 'b'); // f8 (blocks f8)
+  b.set(0, 7, 'r'); // h8 (passive)
+  b.set(1, 0, 'p'); // a7
+  b.set(1, 3, 'n'); // d7 (defends b8; forced Nxb8 clears d8!)
+  b.set(1, 5, 'p'); // f7
+  b.set(1, 6, 'p'); // g7
+  b.set(1, 7, 'p'); // h7
+  b.set(2, 4, 'q'); // e6 (equal Queen, cannot stop Qb8+ Rd8#!)
+  b.set(3, 4, 'p'); // e5
+  b.set(3, 6, 'B'); // g5 (protects d8!)
+  b.set(4, 4, 'P'); // e4
+  b.set(6, 0, 'P'); // a2
+  if (useB2) {
+    b.set(6, 1, 'Q'); // b2 -> 1. Qb8+!
   } else {
-    // Damiano's Mate in 3 (balanced, low branching!): 1. Rh8+! Kxh8 2. Qh3+ Kg8 3. Qh7#
-    b.set(0, 6, 'k'); // g8
-    b.set(0, 5, 'r'); // f8
-    b.set(1, 6, 'p'); // g7
-    b.set(2, 5, 'p'); // f6
-    b.set(2, 6, 'P'); // g6 (protects h7 & covers f7!)
-    b.set(3, 7, 'R'); // h5 -> 1. Rh8+! Kxh8
-    b.set(5, 4, 'Q'); // e3 -> ONLY 2. Qh3+ checks on h-file!
-    b.set(4, 5, 'P'); // f4 (blocks Qe3-h6 diagonal!)
-    b.set(2, 4, 'p'); // e6 (blocks Qe3-e6 shortcut!)
-    b.set(7, 2, 'K');
-    b.set(6, 1, 'P');
-    b.set(6, 2, 'P');
-    b.set(5, 3, 'P'); // luft
-    b.set(2, 0, 'q'); // a6 (passive equal Queen!)
-    b.set(2, 1, 'p'); // b6 (blocks Qa6!)
-    b.set(0, 0, 'r');
-    return finalizeBuilder(b, 'Corridor Mate', 'hard_corridor_opera', 6, 3, true, {
-      expectedFirstMoveUcis: ['h5h8'],
-      allowStartingDeficit: true,
-    });
+    b.set(5, 1, 'Q'); // b3 -> 1. Qb8+!
+    b.set(6, 1, 'P'); // b2
   }
+  b.set(6, 2, 'P'); // c2
+  b.set(6, 5, 'P'); // f2
+  b.set(6, 6, 'P'); // g2
+  b.set(6, 7, 'P'); // h2
+  b.set(7, useB2 ? 2 : 6, 'K'); // c1 or g1
+  b.set(7, 3, 'R'); // d1 -> 2. Rd8#!
+  const fromAlg = useB2 ? 'b2' : 'b3';
+  return finalizeBuilder(b, 'Corridor Mate', 'hard_corridor_opera', 5, 2, true, {
+    expectedFirstMoveUcis: [fromAlg + 'b8'],
+    allowStartingDeficit: true,
+  });
 }
 
 /**
@@ -1022,51 +988,26 @@ function synthHardArabianSacMate(): CandidatePosition {
  */
 function synthHardUnderpromotion(): CandidatePosition {
   const b = new BoardBuilder();
-  if (Math.random() < 0.55) {
-    // 1. e8=N+! forks King (d6) & Queen (g7) while stopping Qxg2#
-    b.set(1, 4, 'P'); // e7
-    b.set(2, 3, 'k'); // d6
-    b.set(1, 6, 'q'); // g7 (threatens Qxg2#)
-    b.set(5, 5, 'p'); // f3 pawn (supports Qxg2#; Black doesn't have an extra Bishop!)
-    b.set(7, 7, 'K'); // h1
-    b.set(6, 6, 'P'); // g2
-    b.set(6, 7, 'P'); // h2
-    b.set(4, 0, 'R'); // a4
-    b.set(3, 1, 'r'); // b5
-    b.addSurroundingNoise({
-      protectedSquares: [[0, 4], [1, 4], [2, 3], [1, 6], [5, 5], [6, 6], [2, 6], [3, 6], [4, 6], [5, 6]],
-      extraPawns: randInt(0, 1),
-      avoidRanks: [0, 1],
-      avoidFiles: [4, 6],
-    });
-    return finalizeBuilder(b, 'Underpromotion', 'hard_underpromotion', 6, 2, true, {
-      expectedFirstMoveUcis: ['e7e8n'],
-      allowStartingDeficit: true,
-    });
-  } else {
-    // 1. f8=N#! smothered underpromotion mate where f8=Q loses to Qd1#
-    b.set(1, 7, 'k'); // h7
-    b.set(0, 7, 'b'); // h8
-    b.set(1, 6, 'p'); // g7
-    b.set(2, 7, 'p'); // h6
-    b.set(5, 1, 'B'); // b3 covers g8
-    b.set(1, 5, 'P'); // f7 -> f8=N#!
-    b.set(4, 6, 'R'); // g4 covers g6
-    b.set(7, 1, 'K');
-    b.set(6, 0, 'P');
-    b.set(6, 1, 'P');
-    b.set(6, 2, 'P');
-    b.set(5, 3, 'q'); // d3 threatens Qd1#
-    b.addSurroundingNoise({
-      protectedSquares: [[0, 5], [0, 6], [1, 5], [2, 4], [3, 3], [4, 2], [5, 1], [2, 6], [3, 6], [4, 6], [5, 3], [6, 3], [7, 3]],
-      extraPawns: 0,
-      avoidRanks: [0, 1, 7],
-    });
-    return finalizeBuilder(b, 'Underpromotion Mate', 'hard_underpromotion', 4, 1, true, {
-      expectedFirstMoveUcis: ['f7f8n'],
-      allowStartingDeficit: true,
-    });
+  const variant = pick<0 | 1 | 2>([0, 1, 2]);
+  // 1. e8=N+! forks King (g7) & Queen (c7) while avoiding slower/losing alternatives
+  b.set(1, 2, 'q'); // c7
+  b.set(1, 4, 'P'); // e7 -> 1. e8=N+!
+  b.set(1, 6, 'k'); // g7
+  b.set(2, 0, 'p'); // a6 (locked pair)
+  b.set(3, 0, 'P'); // a5
+  if (variant === 1 || variant === 2) {
+    b.set(2, 1, 'p'); // b6 (locked pair)
+    b.set(3, 1, 'P'); // b5
   }
+  b.set(6, 0, 'r'); // a2
+  b.set(6, 6, 'P'); // g2
+  b.set(variant === 2 ? 5 : 6, 7, 'P'); // h2 or h3
+  b.set(7, 6, 'R'); // g1
+  b.set(7, 7, 'K'); // h1
+  return finalizeBuilder(b, 'Underpromotion', 'hard_underpromotion', 6, 2, true, {
+    expectedFirstMoveUcis: ['e7e8n'],
+    allowStartingDeficit: true,
+  });
 }
 
 /**
@@ -1105,28 +1046,21 @@ function synthHardQuietForcing(): CandidatePosition {
 }
 
 /**
- * 8. Endgame Passed Pawn Sacrifice & Deflection Promotion:
- * 1. Rxg8+! Kxg8 2. (pf)8=Q+! (Rook deflection sacrifice into unstoppable Queen promotion!)
+ * 8. Endgame 3v3 Pawn Breakthrough:
+ * 1. g6! hxg6 2. f6! gxf6 3. h6! (classic unstoppable pawn breakthrough!)
  */
 function synthHardEndgameBreakthrough(): CandidatePosition {
   const b = new BoardBuilder();
-  // 1. Rxg8+! Kxg8 2. (pf)8=Q# (Black has a Rook threatening ...Rh2+ / ...Rd8 stopping slow moves!)
-  const pf = randInt(1, 3);
-  b.set(1, pf, 'P'); // pawn on 7th rank
-  b.set(0, 6, 'r'); // g8 stops promotion
-  b.set(0, 7, 'k'); // h8
-  b.set(1, 7, 'p'); // h7
-  b.set(1, 6, 'p'); // g7
+  b.set(3, 5, 'P'); // f5
+  b.set(3, 6, 'P'); // g5
+  b.set(3, 7, 'P'); // h5
   b.set(1, 5, 'p'); // f7
-  b.set(5, 6, 'R'); // g3 -> 1. Rxg8+! Kxg8 2. (pf)8=Q#
-  b.set(7, 2, 'K');
-  b.set(6, 1, 'P');
-  b.set(6, 2, 'P');
-  b.set(5, 3, 'P'); // luft
-  b.set(6, 7, 'r'); // forces immediate tactical break!
-  return finalizeBuilder(b, 'Endgame Promotion', 'hard_endgame_breakthrough', 6, 2, true, {
-    expectedFirstMoveUcis: ['g3g8'],
-    allowStartingDeficit: true,
+  b.set(1, 6, 'p'); // g7
+  b.set(1, 7, 'p'); // h7
+  b.set(5, 1, 'K'); // b3
+  b.set(2, 1, 'k'); // b6
+  return finalizeBuilder(b, 'Pawn Breakthrough', 'hard_endgame_breakthrough', 8, 3, true, {
+    expectedFirstMoveUcis: ['g5g6'],
   });
 }
 
