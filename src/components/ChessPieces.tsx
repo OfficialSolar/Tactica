@@ -4,63 +4,98 @@ interface ChessPieceProps {
   color: 'w' | 'b';
   type: 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
   className?: string;
+  disableShadow?: boolean;
+}
+
+const BASE_URL = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
+
+function assetUrl(relativePath: string): string {
+  const base = BASE_URL.endsWith('/') ? BASE_URL : `${BASE_URL}/`;
+  return `${base}${relativePath.replace(/^\/+/, '')}`;
 }
 
 const PIECE_SPRITES: Record<'w' | 'b', Record<'p' | 'n' | 'b' | 'r' | 'q' | 'k', string>> = {
   w: {
-    k: '/assets/aistudio/White_King.png_ba1e0c4e.png',
-    q: '/assets/aistudio/White_Queen.png_f61f8b19.png',
-    r: '/assets/aistudio/White_Rook.png_a65e688c.png',
-    b: '/assets/aistudio/White_Bishop.png_4545ec79.png',
-    n: '/assets/aistudio/White_Knight.png_ac893e1b.png',
-    p: '/assets/aistudio/White_Pawn.png_fa95a806.png',
+    k: assetUrl('assets/aistudio/White_King.png_ba1e0c4e.png'),
+    q: assetUrl('assets/aistudio/White_Queen.png_f61f8b19.png'),
+    r: assetUrl('assets/aistudio/White_Rook.png_a65e688c.png'),
+    b: assetUrl('assets/aistudio/White_Bishop.png_4545ec79.png'),
+    n: assetUrl('assets/aistudio/White_Knight.png_ac893e1b.png'),
+    p: assetUrl('assets/aistudio/White_Pawn.png_fa95a806.png'),
   },
   b: {
-    k: '/assets/aistudio/Black_King.png_2e615dc7.png',
-    q: '/assets/aistudio/Black_Queen.png_a22d929f.png',
-    r: '/assets/aistudio/Black_Rook.png_d25adb17.png',
-    b: '/assets/aistudio/Black_Bishop.png_36290da7.png',
-    n: '/assets/aistudio/Black_Knight.png_97314ab4.png',
-    p: '/assets/aistudio/Black_Pawn.png_7b3948cf.png',
+    k: assetUrl('assets/aistudio/Black_King.png_2e615dc7.png'),
+    q: assetUrl('assets/aistudio/Black_Queen.png_a22d929f.png'),
+    r: assetUrl('assets/aistudio/Black_Rook.png_d25adb17.png'),
+    b: assetUrl('assets/aistudio/Black_Bishop.png_36290da7.png'),
+    n: assetUrl('assets/aistudio/Black_Knight.png_97314ab4.png'),
+    p: assetUrl('assets/aistudio/Black_Pawn.png_7b3948cf.png'),
   },
+};
+
+// Preload all 12 piece sprites once so moves, captures, and promotions never flash an old or missing sprite
+if (typeof window !== 'undefined') {
+  for (const side of ['w', 'b'] as const) {
+    for (const type of ['k', 'q', 'r', 'b', 'n', 'p'] as const) {
+      const img = new Image();
+      img.decoding = 'sync';
+      img.src = PIECE_SPRITES[side][type];
+    }
+  }
+}
+
+const blockNativeInteraction = (e: React.SyntheticEvent) => {
+  e.preventDefault();
 };
 
 /**
  * Renders the local tirth3575 2D Chess Asset Pack PNG sprites with automatic
  * vector SVG fallback so no piece ever renders broken.
  */
-export const ChessPiece: React.FC<ChessPieceProps> = React.memo(({ color, type, className }) => {
-  const [imgFailed, setImgFailed] = useState(false);
-  const src = PIECE_SPRITES[color][type];
+export const ChessPiece: React.FC<ChessPieceProps> = React.memo(
+  ({ color, type, className, disableShadow = false }) => {
+    const [imgFailed, setImgFailed] = useState(false);
+    const src = PIECE_SPRITES[color][type];
 
-  if (!imgFailed) {
+    if (!imgFailed) {
+      return (
+        <img
+          src={src}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          decoding="sync"
+          onContextMenu={blockNativeInteraction}
+          onDragStart={blockNativeInteraction}
+          onError={() => setImgFailed(true)}
+          className={`object-contain pointer-events-none select-none chess-piece-static ${className ?? ''}`}
+          style={{
+            filter: disableShadow ? undefined : 'drop-shadow(0 1.5px 1.5px rgba(0, 0, 0, 0.2))',
+            WebkitTouchCallout: 'none',
+            WebkitUserSelect: 'none',
+          }}
+        />
+      );
+    }
+
+    // Resilient crisp Staunton SVG fallback
+    const isWhite = color === 'w';
+    const fill = isWhite ? '#FFFFFF' : '#1E242B';
+    const stroke = isWhite ? '#1E242B' : '#11161B';
+    const detailStroke = isWhite ? '#1E242B' : '#E5E9F0';
+
     return (
-      <img
-        src={src}
-        alt=""
+      <svg
+        viewBox="0 0 45 45"
+        className={`pointer-events-none select-none chess-piece-static ${className ?? ''}`}
         aria-hidden="true"
-        draggable={false}
-        decoding="async"
-        onError={() => setImgFailed(true)}
-        className={`object-contain select-none ${className ?? ''}`}
-        style={{ filter: 'drop-shadow(0 1.5px 1.5px rgba(0, 0, 0, 0.2))' }}
-      />
-    );
-  }
-
-  // Resilient crisp Staunton SVG fallback
-  const isWhite = color === 'w';
-  const fill = isWhite ? '#FFFFFF' : '#1E242B';
-  const stroke = isWhite ? '#1E242B' : '#11161B';
-  const detailStroke = isWhite ? '#1E242B' : '#E5E9F0';
-
-  return (
-    <svg
-      viewBox="0 0 45 45"
-      className={className}
-      aria-hidden="true"
-      style={{ filter: 'drop-shadow(0 1.5px 1.5px rgba(0, 0, 0, 0.22))' }}
-    >
+        onContextMenu={blockNativeInteraction}
+        style={{
+          filter: disableShadow ? undefined : 'drop-shadow(0 1.5px 1.5px rgba(0, 0, 0, 0.22))',
+          WebkitTouchCallout: 'none',
+          WebkitUserSelect: 'none',
+        }}
+      >
       {type === 'p' && (
         <path
           d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z"

@@ -5,6 +5,7 @@ interface DifficultyBadgeProps {
   difficulty: Difficulty;
   elo: number;
   depthLabel: string;
+  align?: 'left' | 'right' | 'center';
 }
 
 const BADGE_STYLES: Record<Difficulty, { label: string; classes: string }> = {
@@ -29,10 +30,25 @@ export const DifficultyBadge: React.FC<DifficultyBadgeProps> = ({
   difficulty,
   elo,
   depthLabel,
+  align = 'right',
 }) => {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const style = BADGE_STYLES[difficulty];
+
+  const alignClass =
+    align === 'left'
+      ? 'left-0 origin-top-left'
+      : align === 'center'
+      ? 'left-1/2 -translate-x-1/2 origin-top'
+      : 'right-0 origin-top-right';
+
+  const caretClass =
+    align === 'left'
+      ? 'left-4'
+      : align === 'center'
+      ? 'left-1/2 -translate-x-1/2'
+      : 'right-4';
 
   // Close mobile tap tooltip when tapping outside
   useEffect(() => {
@@ -68,7 +84,7 @@ export const DifficultyBadge: React.FC<DifficultyBadgeProps> = ({
       <div
         id="difficulty-elo-tooltip"
         role="tooltip"
-        className={`pointer-events-none absolute right-0 top-full mt-2 z-40 w-max min-w-[164px] rounded-lg bg-[#111827] dark:bg-[#F3F4F6] text-white dark:text-[#111827] px-3 py-2 shadow-lg transition-all duration-150 ease-out origin-top-right ${
+        className={`pointer-events-none absolute top-full mt-2 z-50 w-max min-w-[156px] max-w-[calc(100vw-24px)] rounded-lg bg-[#111827] dark:bg-[#F3F4F6] text-white dark:text-[#111827] px-3 py-2 shadow-lg transition-all duration-150 ease-out ${alignClass} ${
           open
             ? 'opacity-100 translate-y-0 scale-100'
             : 'opacity-0 -translate-y-1 scale-95'
@@ -83,7 +99,7 @@ export const DifficultyBadge: React.FC<DifficultyBadgeProps> = ({
         {/* Subtle upward caret */}
         <span
           aria-hidden="true"
-          className="absolute -top-1 right-4 h-2 w-2 rotate-45 bg-[#111827] dark:bg-[#F3F4F6]"
+          className={`absolute -top-1 h-2 w-2 rotate-45 bg-[#111827] dark:bg-[#F3F4F6] ${caretClass}`}
         />
       </div>
     </div>

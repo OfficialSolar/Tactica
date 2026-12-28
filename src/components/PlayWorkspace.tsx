@@ -9,201 +9,105 @@ import {
   ExternalLink,
   Flag,
   Handshake,
+  List,
   Loader2,
   Minus,
   Play,
   Plus,
   RefreshCw,
   RotateCcw,
+  Settings,
+  SlidersHorizontal,
   Sparkles,
   Timer,
   Undo2,
   Users,
   Bot,
   X,
-  Zap,
 } from 'lucide-react';
 import {
   BoardStyle,
   EngineLine,
-  GameReviewSummary,
   LiveAidSettings,
   MoveClassification,
+  PremoveItem,
   PromotionPiece,
   PuzzleMove,
+  SavedGameRecord,
   Side,
   TimeControl,
   TimeControlCategory,
 } from '../types/chess';
-import { StockfishClient } from '../engine/stockfishClient';
+import { useConfirmAction } from '../utils/useConfirmAction';
+import { stockfishService } from '../engine/stockfishService';
 import { START_FEN, formatEvalScore } from '../utils/analysisTree';
 import {
-  BOT_LEVELS,
   DEFAULT_LIVE_AIDS,
   TIME_CONTROLS,
-  TIME_CONTROL_CATEGORIES,
-  buildCustomTimeControl,
   formatClockMs,
   getBotProfile,
-  getTimeControlsByCategory,
 } from '../utils/gameConfig';
 import {
   CLASSIFICATION_META,
   classifyMoveEnhanced,
-  createEmptyClassificationCounts,
 } from '../utils/moveClassification';
 import { findOpeningForLine } from '../utils/openingBook';
+import { resolveLegalPremove } from '../utils/premoves';
+import { BoardStage, EvalBarTransitionHint } from './BoardStage';
 import { BoardArrowOverlay, ChessBoard } from './ChessBoard';
 import { EvalBar } from './EvalBar';
 import { MoveBadgeGlyph, ReviewSummaryCard } from './ReviewSummaryCard';
 import { ToggleSwitch } from './ToggleSwitch';
+import { PlaySetupPanel } from './play/PlaySetupPanel';
+import { PremoveQueueBanner } from './play/PremoveQueueBanner';
+import {
+  AID_ANALYSIS_DEPTH,
+  ColorChoice,
+  GameHistoryEntry,
+  LIVE_AID_ITEMS,
+  PlayStatus,
+  REVIEW_DEPTH,
+  buildPgn,
+  computeMaterialDiff,
+  formatPvWithNumbers,
+  summarizeHistory,
+} from './play/playHelpers';
 import { soundEngine } from '../utils/sound';
-
-const BulletIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3.5' }) => (
-  <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className={className}>
-    <path d="M2 5.5h5.2c2.5 0 4.9 1 6.8 2.5-1.9 1.5-4.3 2.5-6.8 2.5H2a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Zm1.5 1.2v2.6h.8V6.7h-.8Z" />
-  </svg>
-);
-
-const LIVE_AID_ITEMS: Array<{ key: keyof LiveAidSettings; label: string }> = [
-  { key: 'engine', label: 'Engine' },
-  { key: 'evalBar', label: 'Evaluation Bar' },
-  { key: 'threatArrows', label: 'Threat Arrows' },
-  { key: 'suggestionArrows', label: 'Suggestions' },
-  { key: 'moveFeedback', label: 'Move Feedback' },
-];
-
-type PlayStatus = 'setup' | 'playing' | 'ended';
-type ColorChoice = 'w' | 'b' | 'random';
-
-interface GameHistoryEntry {
-  move: PuzzleMove;
-  fenBefore: string;
-  fenAfter: string;
-  moverSide: Side;
-  classification?: MoveClassification;
-  accuracy?: number;
-  bestMoveSan?: string;
-  openingName?: string;
-  scoreCp?: number;
-  mateIn?: number | null;
-}
 
 interface PlayWorkspaceProps {
   mode: 'local' | 'bot';
   boardStyle: BoardStyle;
+  confirmPromotion?: boolean;
+  autoQueen?: boolean;
+  premovesEnabled?: boolean;
+  isActive?: boolean;
+  evalBarTransitionHint?: EvalBarTransitionHint;
+  evalBarTransitionSeq?: number;
+  onEvalBarStateChange?: (visible: boolean) => void;
+  onGameFinished?: (record: Omit<SavedGameRecord, 'id' | 'playedAt'>) => void;
   onOpenInAnalysis: (pgn: string) => void;
-}
-
-const PIECE_VALUES: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9 };
-const REVIEW_DEPTH = 10;
-const AID_ANALYSIS_DEPTH = 15;
-
-function formatPvWithNumbers(fen: string, pvSan: string[], maxMoves = 6): string {
-  const parts = fen.split(' ');
-  let turn: Side = parts[1] === 'b' ? 'b' : 'w';
-  let moveNum = Math.max(1, parseInt(parts[5] || '1', 10) || 1);
-  const out: string[] = [];
-
-  for (let i = 0; i < Math.min(pvSan.length, maxMoves); i++) {
-    const san = pvSan[i];
-    if (turn === 'w') {
-      out.push(`${moveNum}. ${san}`);
-      turn = 'b';
-    } else {
-      if (i === 0) out.push(`${moveNum}... ${san}`);
-      else out.push(san);
-      turn = 'w';
-      moveNum++;
-    }
-  }
-  return out.join(' ');
-}
-
-function computeMaterialDiff(fen: string): { whiteLead: number } {
-  try {
-    const chess = new Chess(fen);
-    const board = chess.board();
-    let w = 0;
-    let b = 0;
-    for (let r = 0; r < 8; r++) {
-      for (let f = 0; f < 8; f++) {
-        const c = board[r][f];
-        if (!c || c.type === 'k') continue;
-        const val = PIECE_VALUES[c.type] ?? 0;
-        if (c.color === 'w') w += val;
-        else b += val;
-      }
-    }
-    return { whiteLead: w - b };
-  } catch {
-    return { whiteLead: 0 };
-  }
-}
-
-function buildPgn(
-  history: GameHistoryEntry[],
-  headers: { White: string; Black: string; Result: string; Event: string }
-): string {
-  const lines = [
-    `[Event "${headers.Event}"]`,
-    `[White "${headers.White}"]`,
-    `[Black "${headers.Black}"]`,
-    `[Result "${headers.Result}"]`,
-  ];
-  const tokens: string[] = [];
-  for (let i = 0; i < history.length; i++) {
-    if (i % 2 === 0) tokens.push(`${Math.floor(i / 2) + 1}. ${history[i].move.san}`);
-    else tokens.push(history[i].move.san);
-  }
-  if (headers.Result !== '*') tokens.push(headers.Result);
-  return `${lines.join('\n')}\n\n${tokens.join(' ')}`.trim();
-}
-
-function summarizeHistory(
-  history: GameHistoryEntry[],
-  reviewedMap?: Record<number, { classification: MoveClassification; accuracy: number }>
-): GameReviewSummary {
-  const counts = {
-    w: createEmptyClassificationCounts(),
-    b: createEmptyClassificationCounts(),
-  };
-  let wSum = 0;
-  let wN = 0;
-  let bSum = 0;
-  let bN = 0;
-
-  for (let i = 0; i < history.length; i++) {
-    const entry = history[i];
-    const override = reviewedMap?.[i];
-    const cls = override?.classification ?? entry.classification;
-    const acc = override?.accuracy ?? entry.accuracy;
-    if (cls) {
-      counts[entry.moverSide][cls] = (counts[entry.moverSide][cls] ?? 0) + 1;
-    }
-    if (typeof acc === 'number' && Number.isFinite(acc)) {
-      if (entry.moverSide === 'w') {
-        wSum += acc;
-        wN++;
-      } else {
-        bSum += acc;
-        bN++;
-      }
-    }
-  }
-
-  return {
-    whiteAccuracy: wN > 0 ? Math.round((wSum / wN) * 10) / 10 : null,
-    blackAccuracy: bN > 0 ? Math.round((bSum / bN) * 10) / 10 : null,
-    counts,
-  };
 }
 
 export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
   mode,
   boardStyle,
+  confirmPromotion = false,
+  autoQueen = false,
+  premovesEnabled = true,
+  isActive = true,
+  evalBarTransitionHint = 'none',
+  evalBarTransitionSeq = 0,
+  onEvalBarStateChange,
+  onGameFinished,
   onOpenInAnalysis,
 }) => {
+  const sfOwnerId = mode === 'bot' ? 'play-bot' : 'play-local';
+  const [mobileOptionsOpen, setMobileOptionsOpen] = useState(false);
+  const [mobileMovesOpen, setMobileMovesOpen] = useState(false);
+  const [gameOverDismissed, setGameOverDismissed] = useState(false);
+  const [endingPending, setEndingPending] = useState(false);
+  const endSoundTimerRef = useRef<number | null>(null);
+  const savedCurrentGameRef = useRef<boolean>(false);
   // Setup state
   const [status, setStatus] = useState<PlayStatus>('setup');
   const [timeCategory, setTimeCategory] = useState<TimeControlCategory>('untimed');
@@ -228,6 +132,21 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
   const [pgnResult, setPgnResult] = useState<string>('*');
   const [drawOfferedBy, setDrawOfferedBy] = useState<Side | null>(null);
   const [drawNotice, setDrawNotice] = useState<string | null>(null);
+
+  // Multi-move premove queue (enabled by default on Local & Bot games)
+  const [premoveQueue, setPremoveQueue] = useState<PremoveItem[]>([]);
+  const [premoveOwner, setPremoveOwner] = useState<Side | null>(null);
+  const premoveQueueRef = useRef<PremoveItem[]>([]);
+  const premoveOwnerRef = useRef<Side | null>(null);
+  premoveQueueRef.current = premoveQueue;
+  premoveOwnerRef.current = premoveOwner;
+
+  const clearPremoves = useCallback(() => {
+    premoveQueueRef.current = [];
+    premoveOwnerRef.current = null;
+    setPremoveQueue([]);
+    setPremoveOwner(null);
+  }, []);
 
   // Clocks (ms remaining)
   const [whiteTimeMs, setWhiteTimeMs] = useState<number>(0);
@@ -257,7 +176,6 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
   });
   const [hasQuickReview, setHasQuickReview] = useState<boolean>(false);
 
-  const clientRef = useRef<StockfishClient | null>(null);
   const botThinkingRef = useRef<boolean>(false);
   const botTokenRef = useRef<number>(0);
   const aidTokenRef = useRef<number>(0);
@@ -285,8 +203,52 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     }
   }, [fen]);
 
+  // Premoves apply strictly to Bot games (never Local pass-and-play)
+  const activePremoveSide: Side | null = useMemo(() => {
+    if (
+      mode !== 'bot' ||
+      !premovesEnabled ||
+      status !== 'playing' ||
+      viewPly !== history.length ||
+      endingPending
+    ) {
+      return null;
+    }
+    return humanSide;
+  }, [mode, premovesEnabled, status, viewPly, history.length, endingPending, humanSide]);
+
+  const handleQueuePremove = useCallback(
+    (item: PremoveItem) => {
+      if (mode !== 'bot' || !premovesEnabled || !activePremoveSide) return;
+      const owner = premoveOwnerRef.current ?? activePremoveSide;
+      if (owner !== activePremoveSide) {
+        setPremoveOwner(activePremoveSide);
+        setPremoveQueue([item]);
+      } else {
+        setPremoveOwner(owner);
+        setPremoveQueue((prev) => [...prev, item]);
+      }
+      soundEngine.playPremove();
+    },
+    [mode, premovesEnabled, activePremoveSide]
+  );
+
+  // Clear queued premoves whenever premoves are disabled, mode is Local, or game leaves active play
+  useEffect(() => {
+    if (mode !== 'bot' || !premovesEnabled || status !== 'playing') {
+      if (premoveQueueRef.current.length > 0) clearPremoves();
+    }
+  }, [mode, premovesEnabled, status, clearPremoves]);
+
+  const anyLiveAidActive =
+    liveAids.engine ||
+    liveAids.evalBar ||
+    liveAids.threatArrows ||
+    liveAids.suggestionArrows ||
+    liveAids.moveFeedback;
+
   const needStockfish =
-    mode === 'bot' || liveAids.engine || isReviewing;
+    isActive && (mode === 'bot' || anyLiveAidActive || isReviewing);
 
   // Reset state cleanly if switching between Local and Bot mode (in case React reuses instance)
   useEffect(() => {
@@ -314,24 +276,32 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     evalFeedbackCacheRef.current.clear();
   }, [mode]);
 
-  // Lazily initialize Stockfish only when needed (Bot mode, Engine aid enabled, or Quick Analysis)
+  // Acquire shared Stockfish only when active and needed (Bot mode, Engine aid enabled, or Quick Analysis)
   useEffect(() => {
     if (!needStockfish) {
-      if (clientRef.current) {
-        clientRef.current.dispose();
-        clientRef.current = null;
-        setEngineReady(false);
+      botTokenRef.current++;
+      aidTokenRef.current++;
+      if (!isActive) {
+        reviewTokenRef.current++;
+        setIsReviewing(false);
       }
+      botThinkingRef.current = false;
+      setIsBotThinking(false);
+      setEngineReady(false);
+      stockfishService.release(sfOwnerId);
       return;
     }
-    if (clientRef.current) return;
 
     let cancelled = false;
     setEngineError(null);
-    setEngineReady(false);
+    const alreadyOwnedAndReady =
+      stockfishService.isOwner(sfOwnerId) && stockfishService.isReady();
+    if (!alreadyOwnedAndReady) {
+      setEngineReady(false);
+    }
 
-    const client = new StockfishClient(
-      (st, msg) => {
+    const callbacks = {
+      onStatus: (st: 'idle' | 'loading' | 'ready' | 'searching' | 'error', msg?: string) => {
         if (cancelled) return;
         if (st === 'ready' || st === 'searching') {
           setEngineReady(true);
@@ -341,37 +311,48 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
           setEngineReady(false);
         }
       },
-      (payload) => {
+      onUpdate: (payload: { lines: EngineLine[]; depth: number }) => {
         if (cancelled || botThinkingRef.current || reviewTokenRef.current === -1) return;
-        if (!liveAidsRef.current.engine) return;
+        const aids = liveAidsRef.current;
+        if (!aids.engine && !aids.evalBar && !aids.suggestionArrows) return;
         const nextLines = payload.lines.slice(0, 3);
-        setEngineLines(nextLines);
-        setEngineDepth(payload.depth || nextLines[0]?.depth || 0);
+        if (aids.engine) {
+          setEngineLines(nextLines);
+          setEngineDepth(payload.depth || nextLines[0]?.depth || 0);
+        }
         const top = nextLines[0];
         if (!top) return;
-        setEvalState({ scoreCp: top.scoreCp, mateIn: top.mateIn });
-        if (liveAidsRef.current.suggestionArrows && top.bestFrom && top.bestTo) {
+        if (aids.evalBar || aids.engine) {
+          setEvalState({ scoreCp: top.scoreCp, mateIn: top.mateIn });
+        }
+        if (aids.suggestionArrows && top.bestFrom && top.bestTo) {
           setSuggestionArrow({ from: top.bestFrom, to: top.bestTo });
         } else {
           setSuggestionArrow(null);
         }
-      }
-    );
+      },
+    };
 
-    clientRef.current = client;
-    client.init('lite').catch(() => {
-      // surfaced via callback
-    });
+    if (alreadyOwnedAndReady) {
+      stockfishService.updateCallbacks(sfOwnerId, callbacks);
+      setEngineReady(true);
+    } else {
+      stockfishService
+        .acquire(sfOwnerId, callbacks, 'lite')
+        .then(() => {
+          if (!cancelled) setEngineReady(true);
+        })
+        .catch(() => {
+          if (!cancelled) setEngineReady(false);
+        });
+    }
 
     return () => {
       cancelled = true;
-      client.dispose();
-      if (clientRef.current === client) {
-        clientRef.current = null;
-      }
+      stockfishService.release(sfOwnerId);
       setEngineReady(false);
     };
-  }, [needStockfish]);
+  }, [needStockfish, isActive, sfOwnerId]);
 
   // Keep active move visible strictly inside the Moves container (never scroll the page viewport)
   useEffect(() => {
@@ -387,13 +368,32 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     }
   }, [viewPly, history.length]);
 
+  const clearEndSoundTimer = useCallback(() => {
+    if (endSoundTimerRef.current !== null) {
+      window.clearTimeout(endSoundTimerRef.current);
+      endSoundTimerRef.current = null;
+    }
+    setEndingPending(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (endSoundTimerRef.current !== null) {
+        window.clearTimeout(endSoundTimerRef.current);
+      }
+    };
+  }, []);
+
   const endGame = useCallback(
     (label: string, result: string, sound: 'win' | 'lose' | 'draw' | 'end') => {
+      clearEndSoundTimer();
       botTokenRef.current++;
       aidTokenRef.current++;
       botThinkingRef.current = false;
       setIsBotThinking(false);
-      clientRef.current?.stop();
+      setMobileMovesOpen(false);
+      setMobileOptionsOpen(false);
+      stockfishService.stop(sfOwnerId);
       setStatus('ended');
       setResultText(label);
       setPgnResult(result);
@@ -404,17 +404,52 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
       setEngineDepth(0);
       setHoveredLineIdx(null);
 
+      // Persist completed game to local archive (once per game, if at least 1 move played)
+      const finishedHistory = historyRef.current;
+      if (
+        !savedCurrentGameRef.current &&
+        finishedHistory.length > 0 &&
+        (result === '1-0' || result === '0-1' || result === '1/2-1/2') &&
+        onGameFinished
+      ) {
+        savedCurrentGameRef.current = true;
+        const wName =
+          mode === 'bot' ? (humanSide === 'w' ? 'You' : `Bot (${botProfile.elo})`) : 'White';
+        const bName =
+          mode === 'bot' ? (humanSide === 'b' ? 'You' : `Bot (${botProfile.elo})`) : 'Black';
+        const openingSlice = finishedHistory
+          .slice(0, Math.min(finishedHistory.length, 16))
+          .map((entry, idx) => ({ fen: entry.fenAfter, ply: idx + 1 }));
+        const openingName = findOpeningForLine(openingSlice) ?? undefined;
+        const pgn = buildPgn(finishedHistory, {
+          Event: mode === 'bot' ? `Tactica vs Bot (${botProfile.elo})` : 'Tactica Local Game',
+          White: wName,
+          Black: bName,
+          Result: result,
+        });
+        onGameFinished({
+          mode,
+          botElo: mode === 'bot' ? botProfile.elo : undefined,
+          humanSide: mode === 'bot' ? humanSide : undefined,
+          result,
+          resultText: label,
+          openingName,
+          moveCount: finishedHistory.length,
+          pgn,
+        });
+      }
+
       if (sound === 'win') soundEngine.playGameWin();
       else if (sound === 'lose') soundEngine.playGameLose();
       else if (sound === 'draw') soundEngine.playGameDraw();
       else soundEngine.playGameEnd();
     },
-    []
+    [sfOwnerId, clearEndSoundTimer, onGameFinished, mode, humanSide, botProfile.elo]
   );
 
-  // Accurate timestamp-delta chess clocks
+  // Accurate timestamp-delta chess clocks (paused cleanly while tab is hidden)
   useEffect(() => {
-    if (status !== 'playing' || isUntimed) return;
+    if (!isActive || status !== 'playing' || isUntimed) return;
     // Start ticking once at least 1 move has been played (standard chess clock rule)
     if (history.length === 0) return;
 
@@ -468,7 +503,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     }, 100);
 
     return () => window.clearInterval(timer);
-  }, [status, isUntimed, history.length, mode, humanSide, endGame]);
+  }, [isActive, status, isUntimed, history.length, mode, humanSide, endGame]);
 
   // Apply a validated move & check for terminal game states
   const commitMove = useCallback(
@@ -527,12 +562,40 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
         else setBlackTimeMs((t) => t + incMs);
       }
 
-      // Check end of game
+      // Play authentic move sound immediately so impact registers before any end-of-game fanfare
+      if (chess.inCheck()) soundEngine.playCheck();
+      else if (promo) soundEngine.playPromote();
+      else if (applied.san.startsWith('O-O')) soundEngine.playCastle();
+      else if (applied.captured) soundEngine.playCapture();
+      else if (isBotMove) soundEngine.playMoveOpponent();
+      else soundEngine.playMove();
+
+      // Check end of game -> wait 400ms before playing win/lose/draw fanfare & showing summary
+      const scheduleDelayedEnd = (
+        label: string,
+        result: string,
+        sound: 'win' | 'lose' | 'draw' | 'end'
+      ) => {
+        clearEndSoundTimer();
+        setEndingPending(true);
+        botTokenRef.current++;
+        aidTokenRef.current++;
+        botThinkingRef.current = false;
+        setIsBotThinking(false);
+        stockfishService.stop(sfOwnerId);
+        endSoundTimerRef.current = window.setTimeout(() => {
+          endSoundTimerRef.current = null;
+          setEndingPending(false);
+          endGame(label, result, sound);
+        }, 400);
+      };
+
       if (chess.isCheckmate()) {
+        clearPremoves();
         const whiteWon = moverSide === 'w';
         const sound =
           mode === 'bot' ? (moverSide === humanSide ? 'win' : 'lose') : 'win';
-        endGame(
+        scheduleDelayedEnd(
           `${whiteWon ? 'White' : 'Black'} wins by checkmate`,
           whiteWon ? '1-0' : '0-1',
           sound
@@ -540,29 +603,25 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
         return true;
       }
       if (chess.isStalemate()) {
-        endGame('Draw by stalemate', '1/2-1/2', 'draw');
+        clearPremoves();
+        scheduleDelayedEnd('Draw by stalemate', '1/2-1/2', 'draw');
         return true;
       }
       if (chess.isThreefoldRepetition()) {
-        endGame('Draw by repetition', '1/2-1/2', 'draw');
+        clearPremoves();
+        scheduleDelayedEnd('Draw by repetition', '1/2-1/2', 'draw');
         return true;
       }
       if (chess.isInsufficientMaterial()) {
-        endGame('Draw by insufficient material', '1/2-1/2', 'draw');
+        clearPremoves();
+        scheduleDelayedEnd('Draw by insufficient material', '1/2-1/2', 'draw');
         return true;
       }
       if (chess.isDraw()) {
-        endGame('Draw by fifty-move rule', '1/2-1/2', 'draw');
+        clearPremoves();
+        scheduleDelayedEnd('Draw by fifty-move rule', '1/2-1/2', 'draw');
         return true;
       }
-
-      // Play move sound
-      if (chess.inCheck()) soundEngine.playCheck();
-      else if (promo) soundEngine.playPromote();
-      else if (applied.san.startsWith('O-O')) soundEngine.playCastle();
-      else if (applied.captured) soundEngine.playCapture();
-      else if (isBotMove) soundEngine.playMoveOpponent();
-      else soundEngine.playMove();
 
       // Local mode auto-flip
       if (mode === 'local' && autoFlipLocal) {
@@ -571,13 +630,67 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
 
       return true;
     },
-    [isUntimed, selectedTimeControl.incrementSeconds, mode, humanSide, autoFlipLocal, endGame]
+    [
+      isUntimed,
+      selectedTimeControl.incrementSeconds,
+      mode,
+      humanSide,
+      autoFlipLocal,
+      endGame,
+      clearEndSoundTimer,
+      clearPremoves,
+      sfOwnerId,
+    ]
   );
+
+  // Execute head of premove queue automatically when the player's turn arrives in Bot games
+  useEffect(() => {
+    if (mode !== 'bot' || !premovesEnabled || status !== 'playing' || endingPending) return;
+    if (viewPly !== history.length) return;
+    const queue = premoveQueueRef.current;
+    const owner = premoveOwnerRef.current;
+    if (queue.length === 0 || !owner || activeTurn !== owner) return;
+
+    const [head, ...rest] = queue;
+    const timer = window.setTimeout(() => {
+      if (statusRef.current !== 'playing') return;
+      const legal = resolveLegalPremove(fenRef.current, head, autoQueen);
+      if (!legal) {
+        // Head premove became illegal/blocked -> abort remaining chain safely
+        clearPremoves();
+        return;
+      }
+      premoveQueueRef.current = rest;
+      setPremoveQueue(rest);
+      if (rest.length === 0) {
+        premoveOwnerRef.current = null;
+        setPremoveOwner(null);
+      }
+      const ok = commitMove(legal.from, legal.to, legal.promotion, false);
+      if (!ok) {
+        clearPremoves();
+      }
+    }, 60);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    mode,
+    premovesEnabled,
+    status,
+    endingPending,
+    viewPly,
+    history.length,
+    activeTurn,
+    fen,
+    autoQueen,
+    commitMove,
+    clearPremoves,
+  ]);
 
   // Trigger Bot move whenever it's the bot's turn in Bot mode
   useEffect(() => {
-    if (mode !== 'bot' || status !== 'playing') return;
-    if (!engineReady || !clientRef.current) return;
+    if (!isActive || mode !== 'bot' || status !== 'playing') return;
+    if (!engineReady) return;
     if (activeTurn === humanSide) return;
 
     const token = ++botTokenRef.current;
@@ -596,7 +709,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     const desiredDelay = minDelay + Math.random() * Math.max(0, maxDelay - minDelay);
     const fenToPlay = fen;
 
-    clientRef.current.findBotMove(fenToPlay, botProfile).then((result) => {
+    stockfishService.findBotMove(sfOwnerId, fenToPlay, botProfile).then((result) => {
       if (botTokenRef.current !== token || statusRef.current !== 'playing') return;
       const elapsed = Date.now() - startTime;
       const waitMs = Math.max(0, desiredDelay - elapsed);
@@ -609,12 +722,12 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
         }
       }, waitMs);
     });
-  }, [mode, status, engineReady, activeTurn, humanSide, fen, botProfile, commitMove]);
+  }, [isActive, mode, status, engineReady, activeTurn, humanSide, fen, botProfile, sfOwnerId, commitMove]);
 
-  // Run Live Engine Aids (EvalBar, Suggestion Arrows, Threat Arrows, Move Feedback) when allowed
+  // Run Live Engine Aids independently (Chess.com style: each aid runs without toggling others)
   useEffect(() => {
-    if (status !== 'playing' || !liveAids.engine || !engineReady || !clientRef.current) {
-      if (!liveAids.engine) {
+    if (!isActive || status !== 'playing' || !anyLiveAidActive || !engineReady) {
+      if (!anyLiveAidActive) {
         setSuggestionArrow(null);
         setThreatArrow(null);
         setEngineLines([]);
@@ -627,7 +740,6 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
       return;
     }
 
-    const client = clientRef.current;
     const token = ++aidTokenRef.current;
     let cancelled = false;
 
@@ -639,13 +751,13 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
         if (!entry.classification) {
           let beforeEval = evalFeedbackCacheRef.current.get(entry.fenBefore) ?? null;
           if (!beforeEval) {
-            beforeEval = await client.evaluateSinglePosition(entry.fenBefore, 9, 2);
+            beforeEval = await stockfishService.evaluateSinglePosition(sfOwnerId, entry.fenBefore, 9, 2);
             if (cancelled || aidTokenRef.current !== token || botThinkingRef.current) return;
             if (beforeEval) evalFeedbackCacheRef.current.set(entry.fenBefore, beforeEval);
           }
           let afterEval = evalFeedbackCacheRef.current.get(entry.fenAfter) ?? null;
           if (!afterEval) {
-            afterEval = await client.evaluateSinglePosition(entry.fenAfter, 9, 2);
+            afterEval = await stockfishService.evaluateSinglePosition(sfOwnerId, entry.fenAfter, 9, 2);
             if (cancelled || aidTokenRef.current !== token || botThinkingRef.current) return;
             if (afterEval) evalFeedbackCacheRef.current.set(entry.fenAfter, afterEval);
           }
@@ -686,24 +798,36 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
               };
               return next;
             });
-            setEvalState({ scoreCp: afterEval.scoreCp, mateIn: afterEval.mateIn });
+            if (liveAids.evalBar || liveAids.engine) {
+              setEvalState({ scoreCp: afterEval.scoreCp, mateIn: afterEval.mateIn });
+            }
           }
         }
       }
 
       // 2. Threat arrow (opponent's strongest move if side-to-move passed)
       if (liveAids.threatArrows) {
-        const threat = await client.findThreatMove(fenRef.current, 9);
+        const threat = await stockfishService.findThreatMove(sfOwnerId, fenRef.current, 9);
         if (cancelled || aidTokenRef.current !== token || botThinkingRef.current) return;
         setThreatArrow(threat ? { from: threat.from, to: threat.to } : null);
       } else {
         setThreatArrow(null);
       }
 
-      // 3. Live Top-3 Engine Lines, EvalBar & Suggestion Arrow
-      client.analyzePosition(fenRef.current, AID_ANALYSIS_DEPTH, 3);
+      // 3. Live Analysis for Engine Lines (MultiPV 3), Eval Bar, and/or Suggestion Arrow (MultiPV 1)
+      if (!liveAids.engine) {
+        setEngineLines([]);
+        setEngineDepth(0);
+        setHoveredLineIdx(null);
+      }
       if (!liveAids.suggestionArrows) {
         setSuggestionArrow(null);
+      }
+      if (liveAids.engine || liveAids.evalBar || liveAids.suggestionArrows) {
+        const multiPv = liveAids.engine ? 3 : 1;
+        stockfishService.analyzePosition(sfOwnerId, fenRef.current, AID_ANALYSIS_DEPTH, multiPv);
+      } else if (!botThinkingRef.current) {
+        stockfishService.stop(sfOwnerId);
       }
     };
 
@@ -713,6 +837,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
       cancelled = true;
     };
   }, [
+    isActive,
     status,
     fen,
     engineReady,
@@ -720,6 +845,8 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     mode,
     activeTurn,
     humanSide,
+    sfOwnerId,
+    anyLiveAidActive,
     liveAids.engine,
     liveAids.evalBar,
     liveAids.threatArrows,
@@ -727,32 +854,37 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     liveAids.moveFeedback,
   ]);
 
-  // Helper to toggle live aids with smart Engine coupling
+  // Independent Chess.com-style assist toggles (turning one aid on never forces another on)
   const toggleAid = (key: keyof LiveAidSettings) => {
     setLiveAids((prev) => {
-      if (key === 'engine') {
-        const nextEngine = !prev.engine;
-        if (!nextEngine) {
-          clientRef.current?.stop();
-          setSuggestionArrow(null);
-          setThreatArrow(null);
+      const nextVal = !prev[key];
+      const next = { ...prev, [key]: nextVal };
+
+      if (!nextVal) {
+        if (key === 'engine') {
           setEngineLines([]);
           setEngineDepth(0);
           setHoveredLineIdx(null);
+        } else if (key === 'suggestionArrows') {
+          setSuggestionArrow(null);
+        } else if (key === 'threatArrows') {
+          setThreatArrow(null);
         }
-        return { ...prev, engine: nextEngine };
+
+        const stillNeedsLiveSearch = next.engine || next.evalBar || next.suggestionArrows;
+        if (!stillNeedsLiveSearch && !botThinkingRef.current) {
+          stockfishService.stop(sfOwnerId);
+        }
       }
-      const nextVal = !prev[key];
-      return {
-        ...prev,
-        [key]: nextVal,
-        engine: nextVal ? true : prev.engine,
-      };
+
+      return next;
     });
   };
 
   // Start a new game from setup
   const handleStartGame = () => {
+    clearEndSoundTimer();
+    savedCurrentGameRef.current = false;
     botTokenRef.current++;
     aidTokenRef.current++;
     reviewTokenRef.current++;
@@ -760,6 +892,9 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     setIsBotThinking(false);
     setIsReviewing(false);
     setHasQuickReview(false);
+    setGameOverDismissed(false);
+    setMobileMovesOpen(false);
+    setMobileOptionsOpen(false);
     evalFeedbackCacheRef.current.clear();
 
     const chosenSide: Side =
@@ -789,18 +924,23 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     setWhiteTimeMs(selectedTimeControl.baseSeconds * 1000);
     setBlackTimeMs(selectedTimeControl.baseSeconds * 1000);
     lowTimeWarnedRef.current = { w: false, b: false };
+    clearPremoves();
     setStatus('playing');
     soundEngine.playGameStart();
   };
 
   const handleNewGame = () => {
+    clearEndSoundTimer();
+    clearPremoves();
     botTokenRef.current++;
     aidTokenRef.current++;
     reviewTokenRef.current++;
     botThinkingRef.current = false;
     setIsBotThinking(false);
     setIsReviewing(false);
-    clientRef.current?.stop();
+    setMobileMovesOpen(false);
+    setMobileOptionsOpen(false);
+    stockfishService.stop(sfOwnerId);
     setStatus('setup');
     setSuggestionArrow(null);
     setThreatArrow(null);
@@ -811,11 +951,12 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
 
   const handleTakeback = () => {
     if (status !== 'playing' || history.length === 0) return;
+    clearPremoves();
     botTokenRef.current++;
     aidTokenRef.current++;
     botThinkingRef.current = false;
     setIsBotThinking(false);
-    clientRef.current?.stop();
+    stockfishService.stop(sfOwnerId);
 
     // In Bot mode, take back both bot's reply and human's move when it's human's turn
     let removeCount = 1;
@@ -842,8 +983,8 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     }
   };
 
-  const handleResign = () => {
-    if (status !== 'playing') return;
+  const handleResign = useCallback(() => {
+    if (statusRef.current !== 'playing') return;
     const loser: Side = mode === 'bot' ? humanSide : activeTurn;
     const winner = loser === 'w' ? 'Black' : 'White';
     endGame(
@@ -851,7 +992,9 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
       loser === 'w' ? '0-1' : '1-0',
       mode === 'bot' ? 'lose' : 'end'
     );
-  };
+  }, [mode, humanSide, activeTurn, endGame]);
+
+  const resignConfirm = useConfirmAction(handleResign, 3000);
 
   const handleDrawAction = () => {
     if (status !== 'playing') return;
@@ -876,47 +1019,83 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     }
   };
 
+  const handleCancelQuickAnalysis = useCallback(() => {
+    reviewTokenRef.current++;
+    stockfishService.stop(sfOwnerId);
+    setIsReviewing(false);
+  }, [sfOwnerId]);
+
   // One-click Quick Analysis at end of game
   const handleQuickAnalysis = useCallback(async () => {
-    if (history.length === 0 || isReviewing) return;
+    const snapshot = historyRef.current;
+    if (snapshot.length === 0 || isReviewing) return;
 
-    // Ensure Stockfish worker exists
-    if (!clientRef.current) {
-      const client = new StockfishClient();
-      clientRef.current = client;
-      setIsReviewing(true);
-      setReviewProgress({ done: 0, total: history.length + 1 });
-      try {
-        await client.init('lite');
-        setEngineReady(true);
-      } catch {
-        setIsReviewing(false);
-        return;
-      }
-    }
-
-    const client = clientRef.current;
     const token = ++reviewTokenRef.current;
+    setEngineError(null);
     setIsReviewing(true);
     setHasQuickReview(false);
-    setReviewProgress({ done: 0, total: history.length + 1 });
+    setReviewProgress({ done: 0, total: snapshot.length + 1 });
+
+    // Ensure shared Stockfish service is ready and owned by this workspace
+    try {
+      await stockfishService.acquire(
+        sfOwnerId,
+        {
+          onStatus: (st, msg) => {
+            if (st === 'ready' || st === 'searching') {
+              setEngineReady(true);
+              setEngineError(null);
+            } else if (st === 'error') {
+              setEngineError(msg || 'Stockfish failed to load.');
+              setEngineReady(false);
+            }
+          },
+        },
+        'lite'
+      );
+      setEngineReady(true);
+    } catch {
+      if (reviewTokenRef.current === token) {
+        setEngineError('Stockfish failed to initialize. Please try again.');
+        setIsReviewing(false);
+      }
+      return;
+    }
+
+    if (reviewTokenRef.current !== token) {
+      return;
+    }
 
     // 1. Evaluate start FEN
-    let prevEval = await client.evaluateSinglePosition(START_FEN, REVIEW_DEPTH, 2);
-    if (reviewTokenRef.current !== token || !prevEval) {
+    let prevEval = await stockfishService.evaluateSinglePosition(
+      sfOwnerId,
+      START_FEN,
+      REVIEW_DEPTH,
+      2
+    );
+    if (reviewTokenRef.current !== token) return;
+    if (!prevEval) {
+      setEngineError('Engine analysis was interrupted. Please try again.');
       setIsReviewing(false);
       return;
     }
-    setReviewProgress({ done: 1, total: history.length + 1 });
+    setReviewProgress({ done: 1, total: snapshot.length + 1 });
 
-    const updated = [...history];
+    const updated = [...snapshot];
     let prevCls: MoveClassification | undefined;
 
     for (let i = 0; i < updated.length; i++) {
       if (reviewTokenRef.current !== token) return;
       const entry = updated[i];
-      const nextEval = await client.evaluateSinglePosition(entry.fenAfter, REVIEW_DEPTH, 2);
-      if (reviewTokenRef.current !== token || !nextEval) {
+      const nextEval = await stockfishService.evaluateSinglePosition(
+        sfOwnerId,
+        entry.fenAfter,
+        REVIEW_DEPTH,
+        2
+      );
+      if (reviewTokenRef.current !== token) return;
+      if (!nextEval) {
+        setEngineError('Engine analysis was interrupted. Please try again.');
         setIsReviewing(false);
         return;
       }
@@ -961,7 +1140,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
       setIsReviewing(false);
       setHasQuickReview(true);
     }
-  }, [history, isReviewing]);
+  }, [isReviewing, sfOwnerId]);
 
   const handleOpenAnalysisTab = () => {
     const whiteName =
@@ -1014,7 +1193,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
   }, [history, viewPly]);
 
   const engineArrows = useMemo<BoardArrowOverlay[]>(() => {
-    if (status !== 'playing' || !isViewingLive || !liveAids.engine) return [];
+    if (status !== 'playing' || !isViewingLive) return [];
     const arrows: BoardArrowOverlay[] = [];
     if (liveAids.threatArrows && threatArrow) {
       arrows.push({ from: threatArrow.from, to: threatArrow.to, color: 'rose', opacity: 0.84 });
@@ -1028,7 +1207,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
         opacity: hoveredLineIdx !== null && hoveredLineIdx > 0 ? 0.42 : 0.86,
       });
     }
-    if (hoveredLineIdx !== null && engineLines[hoveredLineIdx]) {
+    if (liveAids.engine && hoveredLineIdx !== null && engineLines[hoveredLineIdx]) {
       const hovered = engineLines[hoveredLineIdx];
       if (hovered.bestFrom && hovered.bestTo && (hoveredLineIdx > 0 || !showTopArrow)) {
         arrows.push({
@@ -1058,7 +1237,19 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
     [hasQuickReview, history]
   );
 
-  const showEvalBar = status === 'playing' && liveAids.engine && liveAids.evalBar;
+  const showEvalBar = status === 'playing' && liveAids.evalBar;
+
+  // Report live EvalBar visibility to App for cross-tab slide animations
+  useEffect(() => {
+    onEvalBarStateChange?.(showEvalBar);
+  }, [showEvalBar, onEvalBarStateChange]);
+
+  // Reset mobile overlays when starting or leaving a game
+  useEffect(() => {
+    if (status !== 'ended') setGameOverDismissed(false);
+    if (status !== 'playing') setMobileOptionsOpen(false);
+  }, [status]);
+
   const displayedEval =
     displayedEntry?.scoreCp !== undefined
       ? { scoreCp: displayedEntry.scoreCp, mateIn: displayedEntry.mateIn ?? null }
@@ -1066,32 +1257,173 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
 
   const canInteractBoard =
     status === 'playing' &&
+    !endingPending &&
     isViewingLive &&
     (mode === 'local' || (activeTurn === humanSide && !isBotThinking && engineReady));
 
+  const renderMobilePlayerBar = (side: Side) => {
+    const label = side === 'w' ? whiteLabel : blackLabel;
+    const timeMs = side === 'w' ? whiteTimeMs : blackTimeMs;
+    const isActiveTurn = status === 'playing' && activeTurn === side;
+    const isLow = !isUntimed && timeMs <= 20_000 && status === 'playing';
+    const lead = side === 'w' ? whiteLead : -whiteLead;
+    return (
+      <div
+        className={`w-full flex items-center justify-between gap-2 px-2 h-9 rounded-xl border transition-colors ${
+          isActiveTurn
+            ? 'bg-white dark:bg-[#161B22] border-[#2F6F4E]/45 dark:border-emerald-500/45'
+            : 'bg-transparent border-transparent'
+        }`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            aria-hidden="true"
+            className={`w-3.5 h-3.5 rounded-[3px] border shrink-0 ${
+              side === 'w' ? 'bg-white border-slate-400' : 'bg-[#1E242B] border-slate-600'
+            }`}
+          />
+          <span className="text-xs font-semibold text-[#111827] dark:text-[#F0F3F7] truncate">
+            {label}
+          </span>
+          {lead > 0 && (
+            <span className="text-[11px] font-mono text-[#6B7280] dark:text-[#8B949E] shrink-0">
+              +{lead}
+            </span>
+          )}
+          {mode === 'bot' && side !== humanSide && isBotThinking && status === 'playing' && (
+            <Loader2 className="w-3 h-3 animate-spin text-[#2F6F4E] dark:text-emerald-400 shrink-0" />
+          )}
+        </div>
+        {!isUntimed && (
+          <span
+            className={`font-mono text-sm font-semibold tabular-nums px-2 py-0.5 rounded shrink-0 ${
+              isLow
+                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                : isActiveTurn
+                ? 'bg-[#111827] text-white dark:bg-[#F0F3F7] dark:text-[#0E1116]'
+                : 'text-[#525866] dark:text-[#8B949E]'
+            }`}
+          >
+            {formatClockMs(timeMs)}
+          </span>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,656px)_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
-      {/* Left Column: Shared Responsive EvalBar/Spacer Gutter + ChessBoard */}
-      <div className="w-full max-w-[656px] mx-auto grid grid-cols-[20px_minmax(0,1fr)] sm:grid-cols-[24px_minmax(0,1fr)] md:grid-cols-[26px_minmax(0,1fr)] gap-1.5 sm:gap-2 items-stretch">
-        {showEvalBar ? (
-          <EvalBar
-            scoreCp={displayedEval.scoreCp}
-            mateIn={displayedEval.mateIn}
-            orientation={orientation}
-          />
-        ) : (
-          <div aria-hidden="true" />
+      {/* Left Column: Mobile player bars + Centered animated BoardStage + Mobile action bar */}
+      <div className="w-full min-w-0 flex flex-col items-center">
+        {status !== 'setup' && (
+          <div className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px))] mx-auto mb-1.5 space-y-1">
+            {status === 'playing' && liveAids.engine && (() => {
+              const top = engineLines[0] ?? null;
+              const scoreStr = top ? formatEvalScore(top.scoreCp, top.mateIn) : '—';
+              const whiteLead = top
+                ? top.mateIn !== null
+                  ? top.mateIn >= 0 && top.scoreCp >= 0
+                  : top.scoreCp >= 0
+                : true;
+              const pvText = engineError
+                ? engineError
+                : endingPending
+                ? 'Game finished'
+                : !engineReady
+                ? 'Loading engine...'
+                : isBotThinking
+                ? 'Waiting for bot move...'
+                : top && top.pvSan.length > 0
+                ? formatPvWithNumbers(fen, top.pvSan, 5)
+                : 'Calculating...';
+              const canPlayTop = Boolean(canInteractBoard && top && top.pvUci.length > 0);
+              return (
+                <button
+                  type="button"
+                  disabled={!canPlayTop}
+                  onClick={() => {
+                    if (!canPlayTop || !top) return;
+                    const uci = top.pvUci[0];
+                    if (!uci || uci.length < 4) return;
+                    const promo = uci.length >= 5 ? (uci[4] as PromotionPiece) : undefined;
+                    commitMove(uci.slice(0, 2), uci.slice(2, 4), promo, false);
+                  }}
+                  className="w-full h-8 px-2.5 rounded-xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#242B35] flex items-center gap-2 text-left disabled:cursor-default cursor-pointer"
+                >
+                  <span
+                    className={`min-w-[44px] px-1.5 text-center py-0.5 rounded text-[11px] font-mono font-semibold tabular-nums shrink-0 ${
+                      whiteLead
+                        ? 'bg-[#ECEEEB] text-[#111827] dark:bg-[#E6EDF3] dark:text-[#0E1116]'
+                        : 'bg-[#2A2D32] text-[#F3F4F1] dark:bg-[#0D1117] dark:text-[#E6EDF3]'
+                    }`}
+                  >
+                    {scoreStr}
+                  </span>
+                  <span className="flex-1 min-w-0 text-[11px] font-mono text-[#374151] dark:text-[#C9D1D9] truncate">
+                    {pvText}
+                  </span>
+                  {engineDepth > 0 && !isBotThinking && !endingPending && (
+                    <span className="text-[10px] font-mono tabular-nums text-[#6B7280] dark:text-[#8B949E] shrink-0">
+                      d{engineDepth}
+                    </span>
+                  )}
+                </button>
+              );
+            })()}
+            {renderMobilePlayerBar(orientation === 'w' ? 'b' : 'w')}
+            {drawOfferedBy && status === 'playing' && (
+              <div className="px-2.5 py-1.5 rounded-xl bg-amber-500/12 border border-amber-500/35 flex items-center justify-between gap-2 text-xs">
+                <span className="truncate text-[#374151] dark:text-[#E6EDF3]">
+                  {drawOfferedBy === 'w' ? 'White' : 'Black'} offered a draw
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => endGame('Draw by agreement', '1/2-1/2', 'draw')}
+                    className="h-7 px-2.5 rounded-lg bg-[#2F6F4E] text-white text-[11px] font-semibold cursor-pointer"
+                  >
+                    Accept
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDrawOfferedBy(null)}
+                    className="h-7 px-2 rounded-lg border border-[#D8DCE3] dark:border-[#30363D] text-[11px] cursor-pointer"
+                  >
+                    Decline
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         )}
 
-        <div className="min-w-0">
+        <BoardStage
+          showEvalBar={showEvalBar}
+          isActive={isActive}
+          transitionHint={evalBarTransitionHint}
+          transitionSeq={evalBarTransitionSeq}
+          evalBar={
+            <EvalBar
+              scoreCp={displayedEval.scoreCp}
+              mateIn={displayedEval.mateIn}
+              orientation={orientation}
+            />
+          }
+        >
           <ChessBoard
             fen={displayedFen}
             puzzleKey={`${mode}-${status}`}
             orientation={orientation}
             boardStyle={boardStyle}
+            confirmPromotion={confirmPromotion}
+            autoQueen={autoQueen}
             interactive={canInteractBoard}
             freePlay={mode === 'local'}
             playerSide={mode === 'bot' ? humanSide : activeTurn}
+            premoveSide={mode === 'bot' ? activePremoveSide : null}
+            premoveQueue={mode === 'bot' ? premoveQueue : undefined}
+            onPremoveQueue={mode === 'bot' ? handleQueuePremove : undefined}
+            onPremoveClear={mode === 'bot' ? clearPremoves : undefined}
             lastMove={
               displayedEntry
                 ? { from: displayedEntry.move.from, to: displayedEntry.move.to }
@@ -1104,299 +1436,445 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
               commitMove(from, to, promo, false);
             }}
           />
-        </div>
-      </div>
+        </BoardStage>
 
-      {/* Right Column: Setup / Active Play / End-of-Game Summary */}
-      <aside className="w-full max-w-[656px] lg:max-w-none mx-auto bg-white dark:bg-[#161B22] rounded-2xl border border-[#E4E7EC] dark:border-[#242B35] shadow-[0_8px_24px_-14px_rgba(15,23,42,0.12)] dark:shadow-none overflow-hidden">
-        {/* ==================== SETUP VIEW ==================== */}
-        {status === 'setup' && (
-          <div className="p-5 space-y-5">
-            <div className="flex items-center gap-2">
-              {mode === 'bot' ? (
-                <Bot className="w-4 h-4 text-[#2F6F4E] dark:text-emerald-400 shrink-0" />
-              ) : (
-                <Users className="w-4 h-4 text-[#2F6F4E] dark:text-emerald-400 shrink-0" />
-              )}
-              <h2 className="text-base font-semibold tracking-tight text-[#111827] dark:text-[#F0F3F7]">
-                {mode === 'bot' ? 'Play vs Bot' : 'Local Game'}
-              </h2>
-            </div>
+        {mode === 'bot' && status === 'playing' && premoveQueue.length > 0 && (
+          <div className="w-full max-w-[min(100%,calc(100dvh-210px))] lg:max-w-[656px] mx-auto mt-1.5">
+            <PremoveQueueBanner queue={premoveQueue} onClear={clearPremoves} />
+          </div>
+        )}
 
-            {/* Bot Elo Selector (Level 1 - 25: 250 - 3200 Elo) */}
-            {mode === 'bot' && (
-              <div className="space-y-2.5">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-xs font-medium text-[#525866] dark:text-[#8B949E]">
-                    Bot Strength · Level {botProfile.level} of 25
-                  </span>
-                  <span className="text-sm font-mono font-semibold tabular-nums text-[#111827] dark:text-[#F0F3F7]">
-                    {botProfile.elo} Elo
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    aria-label="Decrease bot level"
-                    disabled={botLevel <= 1}
-                    onClick={() => setBotLevel((l) => Math.max(1, l - 1))}
-                    className="w-8 h-8 rounded-lg border border-[#E4E7EC] dark:border-[#2A323E] flex items-center justify-center text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] disabled:opacity-35 cursor-pointer shrink-0"
-                  >
-                    <Minus className="w-3.5 h-3.5" />
-                  </button>
-                  <input
-                    type="range"
-                    min={1}
-                    max={25}
-                    step={1}
-                    value={botLevel}
-                    onChange={(e) => setBotLevel(Number(e.target.value))}
-                    aria-label="Bot Elo level"
-                    className="flex-1 accent-[#2F6F4E] cursor-pointer"
-                  />
-                  <button
-                    type="button"
-                    aria-label="Increase bot level"
-                    disabled={botLevel >= 25}
-                    onClick={() => setBotLevel((l) => Math.min(25, l + 1))}
-                    className="w-8 h-8 rounded-lg border border-[#E4E7EC] dark:border-[#2A323E] flex items-center justify-center text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] disabled:opacity-35 cursor-pointer shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <div className="flex items-center justify-between text-[11px] text-[#6B7280] dark:text-[#8B949E]">
-                  <span>{botProfile.title}</span>
-                  <span className="font-mono tabular-nums">
-                    {BOT_LEVELS[0].elo}–{BOT_LEVELS[BOT_LEVELS.length - 1].elo}
-                  </span>
-                </div>
+        {status !== 'setup' && (
+          <div className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px))] mx-auto mt-1.5 space-y-1.5">
+            {renderMobilePlayerBar(orientation)}
 
-                {/* Play As */}
-                <div className="pt-1">
-                  <div className="text-xs font-medium text-[#525866] dark:text-[#8B949E] mb-1.5">
-                    Play As
-                  </div>
-                  <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#F1F3F2] dark:bg-[#0E1116]">
-                    {(
-                      [
-                        { id: 'w', label: 'White' },
-                        { id: 'b', label: 'Black' },
-                        { id: 'random', label: 'Random' },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setColorChoice(opt.id)}
-                        className={`py-1.5 text-xs font-medium rounded-md transition-all cursor-pointer ${
-                          colorChoice === opt.id
-                            ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
-                            : 'text-[#525866] dark:text-[#8B949E]'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+            {/* Mobile Action Bar: active controls during play, Rematch/Analyze/Settings/Summary after game ends */}
+            {status === 'ended' ? (
+              <div className="grid grid-cols-4 gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleStartGame}
+                  className="h-11 rounded-xl bg-[#2F6F4E] hover:bg-[#275D41] text-white text-[11px] font-semibold inline-flex flex-col items-center justify-center gap-0.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span className="leading-none">Rematch</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={history.length === 0}
+                  onClick={handleOpenAnalysisTab}
+                  className="h-11 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[11px] font-medium text-[#111827] dark:text-[#F0F3F7] inline-flex flex-col items-center justify-center gap-0.5 disabled:opacity-35 cursor-pointer"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span className="leading-none">Analyze</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleNewGame}
+                  className="h-11 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[11px] font-medium text-[#374151] dark:text-[#C9D1D9] inline-flex flex-col items-center justify-center gap-0.5 cursor-pointer"
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                  <span className="leading-none">Settings</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGameOverDismissed(false)}
+                  className="h-11 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[11px] font-medium text-[#374151] dark:text-[#C9D1D9] inline-flex flex-col items-center justify-center gap-0.5 cursor-pointer"
+                >
+                  {isReviewing ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2F6F4E] dark:text-emerald-400" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-emerald-400" />
+                  )}
+                  <span className="leading-none">{isReviewing ? 'Analyzing' : 'Summary'}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-6 gap-1">
+                <button
+                  type="button"
+                  onClick={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
+                  className="h-10 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[10px] font-medium text-[#374151] dark:text-[#C9D1D9] inline-flex flex-col items-center justify-center gap-0.5 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span className="leading-none">Flip</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={status !== 'playing' || history.length === 0 || endingPending}
+                  onClick={handleTakeback}
+                  className="h-10 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[10px] font-medium text-[#374151] dark:text-[#C9D1D9] inline-flex flex-col items-center justify-center gap-0.5 disabled:opacity-35 cursor-pointer"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                  <span className="leading-none">Undo</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOptionsOpen(false);
+                    setMobileMovesOpen((v) => !v);
+                  }}
+                  aria-expanded={mobileMovesOpen}
+                  className={`h-10 rounded-xl border text-[10px] font-medium inline-flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                    mobileMovesOpen
+                      ? 'bg-[#2F6F4E] border-[#2F6F4E] text-white'
+                      : 'border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[#374151] dark:text-[#C9D1D9]'
+                  }`}
+                >
+                  <List className="w-3.5 h-3.5" />
+                  <span className="leading-none">Moves</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={status !== 'playing' || endingPending}
+                  onClick={handleDrawAction}
+                  className="h-10 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[10px] font-medium text-[#374151] dark:text-[#C9D1D9] inline-flex flex-col items-center justify-center gap-0.5 disabled:opacity-35 cursor-pointer"
+                >
+                  <Handshake className="w-3.5 h-3.5" />
+                  <span className="leading-none">Draw</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={status !== 'playing' || endingPending}
+                  onClick={resignConfirm.trigger}
+                  onBlur={resignConfirm.disarm}
+                  className={`h-10 rounded-xl border text-[10px] font-medium inline-flex flex-col items-center justify-center gap-0.5 disabled:opacity-35 cursor-pointer transition-colors ${
+                    resignConfirm.armed
+                      ? 'bg-rose-600 border-rose-600 text-white'
+                      : 'border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-rose-600 dark:text-rose-400'
+                  }`}
+                >
+                  <Flag className="w-3.5 h-3.5" />
+                  <span className="leading-none">{resignConfirm.armed ? 'Confirm?' : 'Resign'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMovesOpen(false);
+                    setMobileOptionsOpen((v) => !v);
+                  }}
+                  aria-expanded={mobileOptionsOpen}
+                  className={`h-10 rounded-xl border text-[10px] font-medium inline-flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                    mobileOptionsOpen
+                      ? 'bg-[#2F6F4E] border-[#2F6F4E] text-white'
+                      : 'border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[#374151] dark:text-[#C9D1D9]'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span className="leading-none">Aids</span>
+                </button>
               </div>
             )}
 
-            {/* Time Control Selector */}
-            <div className="space-y-2">
-              <div className="text-xs font-medium text-[#525866] dark:text-[#8B949E]">
-                Time Control
+            {currentOpeningName && (
+              <p className="text-[11px] text-center text-[#525866] dark:text-[#8B949E] truncate px-2">
+                {currentOpeningName}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Mobile Slide-Up Move List Sheet */}
+        {status === 'playing' && mobileMovesOpen && (
+          <div className="lg:hidden fixed inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-40 animate-sheet-up">
+            <div className="rounded-2xl bg-white/98 dark:bg-[#161B22]/98 backdrop-blur-md border border-[#E4E7EC] dark:border-[#2A323E] shadow-[0_16px_44px_-12px_rgba(15,23,42,0.28)] dark:shadow-[0_18px_48px_-12px_rgba(0,0,0,0.75)] p-3.5 space-y-2.5">
+              <div className="w-10 h-1 rounded-full bg-[#D8DCE3] dark:bg-[#30363D] mx-auto -mt-1" />
+              <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#ECEEEB] dark:border-[#242B35]">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[#111827] dark:text-[#F0F3F7]">
+                    Moves
+                  </div>
+                  <div className="text-[11px] text-[#525866] dark:text-[#8B949E] truncate">
+                    {currentOpeningName ?? (history.length > 0 ? `${history.length} plies` : 'Starting position')}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileMovesOpen(false)}
+                  aria-label="Close move list"
+                  className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-[#6B7280] shrink-0 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#F1F3F2] dark:bg-[#0E1116]">
-                {TIME_CONTROL_CATEGORIES.map((cat) => {
-                  const active = timeCategory === cat.id;
-                  const icon =
-                    cat.id === 'bullet' ? (
-                      <BulletIcon className="w-3.5 h-3.5 shrink-0" />
-                    ) : cat.id === 'blitz' ? (
-                      <Zap className="w-3.5 h-3.5 shrink-0" />
-                    ) : cat.id === 'rapid' ? (
-                      <Timer className="w-3.5 h-3.5 shrink-0" />
-                    ) : null;
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => {
-                        setTimeCategory(cat.id);
-                        setIsCustomRapid(false);
-                        const presets = getTimeControlsByCategory(cat.id);
-                        if (presets.length > 0) setSelectedTimeControl(presets[0]);
-                      }}
-                      className={`min-h-[36px] py-1.5 px-1 text-[10.5px] sm:text-[11px] font-medium rounded-md transition-all whitespace-nowrap inline-flex items-center justify-center gap-1 cursor-pointer ${
-                        active
-                          ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
-                          : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
-                      }`}
-                    >
-                      {icon}
-                      <span>{cat.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              {timeCategory !== 'untimed' && (
-                <div className="space-y-1.5 pt-1">
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {getTimeControlsByCategory(timeCategory).map((tc) => {
-                      const active = !isCustomRapid && selectedTimeControl.id === tc.id;
+
+              <div className="max-h-[180px] overflow-y-auto pr-1 overscroll-contain">
+                {history.length === 0 ? (
+                  <p className="text-xs text-[#6B7280] dark:text-[#8B949E] py-6 text-center">
+                    No moves yet.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-[28px_1fr_1fr] gap-y-0.5 text-xs font-mono tabular-nums">
+                    {Array.from({ length: Math.ceil(history.length / 2) }).map((_, pairIdx) => {
+                      const wIdx = pairIdx * 2;
+                      const bIdx = wIdx + 1;
+                      const wEntry = history[wIdx];
+                      const bEntry = history[bIdx];
                       return (
-                        <button
-                          key={tc.id}
-                          type="button"
-                          onClick={() => {
-                            setIsCustomRapid(false);
-                            setSelectedTimeControl(tc);
-                          }}
-                          className={`min-h-[36px] py-1.5 px-2 text-xs font-mono font-medium rounded-lg border transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#2F6F4E] border-[#2F6F4E] text-white'
-                              : 'border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630]'
-                          }`}
-                        >
-                          {tc.label}
-                        </button>
+                        <React.Fragment key={pairIdx}>
+                          <span className="text-[#8A92A0] dark:text-[#6E7681] py-1">
+                            {pairIdx + 1}.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setViewPly(wIdx + 1)}
+                            className={`text-left px-2 py-1 rounded cursor-pointer ${
+                              viewPly === wIdx + 1
+                                ? 'bg-[#2F6F4E] text-white font-semibold'
+                                : 'text-[#111827] dark:text-[#E6EDF3] hover:bg-[#ECEEEB] dark:hover:bg-[#242B35]'
+                            }`}
+                          >
+                            {wEntry.move.san}
+                          </button>
+                          {bEntry ? (
+                            <button
+                              type="button"
+                              onClick={() => setViewPly(bIdx + 1)}
+                              className={`text-left px-2 py-1 rounded cursor-pointer ${
+                                viewPly === bIdx + 1
+                                  ? 'bg-[#2F6F4E] text-white font-semibold'
+                                  : 'text-[#111827] dark:text-[#E6EDF3] hover:bg-[#ECEEEB] dark:hover:bg-[#242B35]'
+                              }`}
+                            >
+                              {bEntry.move.san}
+                            </button>
+                          ) : (
+                            <span />
+                          )}
+                        </React.Fragment>
                       );
                     })}
                   </div>
+                )}
+              </div>
 
-                  {timeCategory === 'rapid' && (
-                    <div className="space-y-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsCustomRapid(true);
-                          const mins = parseInt(customMinutes, 10) || 15;
-                          const inc = parseInt(customIncrement, 10) || 0;
-                          setSelectedTimeControl(buildCustomTimeControl(mins, inc));
-                        }}
-                        className={`w-full min-h-[36px] py-1.5 px-3 text-xs font-medium rounded-lg border transition-colors cursor-pointer flex items-center justify-between gap-2 ${
-                          isCustomRapid
-                            ? 'bg-[#2F6F4E] border-[#2F6F4E] text-white'
-                            : 'border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630]'
-                        }`}
-                      >
-                        <span>Custom</span>
-                        <span className="font-mono tabular-nums opacity-85">
-                          {buildCustomTimeControl(
-                            parseInt(customMinutes, 10) || 15,
-                            parseInt(customIncrement, 10) || 0
-                          ).label}
-                        </span>
-                      </button>
+              <div className="grid grid-cols-4 gap-1.5 pt-1 border-t border-[#ECEEEB] dark:border-[#242B35]">
+                <button
+                  type="button"
+                  onClick={() => setViewPly(0)}
+                  disabled={viewPly <= 0}
+                  aria-label="Start"
+                  className="h-9 rounded-xl border border-[#E4E7EC] dark:border-[#2A323E] flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                >
+                  <ChevronFirst className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewPly((p) => Math.max(0, p - 1))}
+                  disabled={viewPly <= 0}
+                  aria-label="Previous"
+                  className="h-9 rounded-xl border border-[#E4E7EC] dark:border-[#2A323E] flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewPly((p) => Math.min(history.length, p + 1))}
+                  disabled={viewPly >= history.length}
+                  aria-label="Next"
+                  className="h-9 rounded-xl border border-[#E4E7EC] dark:border-[#2A323E] flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewPly(history.length)}
+                  disabled={viewPly >= history.length}
+                  aria-label="Latest"
+                  className="h-9 rounded-xl border border-[#E4E7EC] dark:border-[#2A323E] flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                >
+                  <ChevronLast className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
-                      {isCustomRapid && (
-                        <div className="grid grid-cols-2 gap-2">
-                          <label className="flex flex-col gap-1">
-                            <span className="text-[11px] font-medium text-[#525866] dark:text-[#8B949E]">
-                              Minutes
-                            </span>
-                            <input
-                              type="number"
-                              inputMode="numeric"
-                              min={1}
-                              max={180}
-                              value={customMinutes}
-                              onChange={(e) => {
-                                const raw = e.target.value;
-                                setCustomMinutes(raw);
-                                const parsed = parseInt(raw, 10);
-                                if (Number.isFinite(parsed) && parsed >= 1) {
-                                  const inc = parseInt(customIncrement, 10) || 0;
-                                  setSelectedTimeControl(buildCustomTimeControl(parsed, inc));
-                                }
-                              }}
-                              onBlur={() => {
-                                const clamped = Math.max(1, Math.min(180, parseInt(customMinutes, 10) || 15));
-                                const inc = Math.max(0, Math.min(180, parseInt(customIncrement, 10) || 0));
-                                setCustomMinutes(String(clamped));
-                                setCustomIncrement(String(inc));
-                                setSelectedTimeControl(buildCustomTimeControl(clamped, inc));
-                              }}
-                              className="h-9 px-2.5 rounded-lg border border-[#D8DCE3] dark:border-[#2A323E] bg-white dark:bg-[#0E1116] text-xs font-mono tabular-nums text-[#111827] dark:text-[#F0F3F7] focus:outline-none focus:ring-2 focus:ring-[#2F6F4E]/40"
-                            />
-                          </label>
-                          <label className="flex flex-col gap-1">
-                            <span className="text-[11px] font-medium text-[#525866] dark:text-[#8B949E]">
-                              Increment (s)
-                            </span>
-                            <input
-                              type="number"
-                              inputMode="numeric"
-                              min={0}
-                              max={180}
-                              placeholder="0"
-                              value={customIncrement}
-                              onChange={(e) => {
-                                const raw = e.target.value;
-                                setCustomIncrement(raw);
-                                const mins = parseInt(customMinutes, 10) || 15;
-                                const inc = raw === '' ? 0 : parseInt(raw, 10);
-                                if (Number.isFinite(inc) && inc >= 0) {
-                                  setSelectedTimeControl(buildCustomTimeControl(mins, inc));
-                                }
-                              }}
-                              onBlur={() => {
-                                const clamped = Math.max(1, Math.min(180, parseInt(customMinutes, 10) || 15));
-                                const inc = Math.max(0, Math.min(180, parseInt(customIncrement, 10) || 0));
-                                setCustomMinutes(String(clamped));
-                                setCustomIncrement(String(inc));
-                                setSelectedTimeControl(buildCustomTimeControl(clamped, inc));
-                              }}
-                              className="h-9 px-2.5 rounded-lg border border-[#D8DCE3] dark:border-[#2A323E] bg-white dark:bg-[#0E1116] text-xs font-mono tabular-nums text-[#111827] dark:text-[#F0F3F7] focus:outline-none focus:ring-2 focus:ring-[#2F6F4E]/40"
-                            />
-                          </label>
-                        </div>
-                      )}
-                    </div>
-                  )}
+        {/* Mobile Floating Engine Aids / Options Sheet */}
+        {status === 'playing' && mobileOptionsOpen && (
+          <div className="lg:hidden fixed inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-40 animate-sheet-up">
+            <div className="rounded-2xl bg-white/98 dark:bg-[#161B22]/98 backdrop-blur-md border border-[#E4E7EC] dark:border-[#2A323E] shadow-[0_16px_44px_-12px_rgba(15,23,42,0.28)] dark:shadow-[0_18px_48px_-12px_rgba(0,0,0,0.75)] p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2 pb-1 border-b border-[#ECEEEB] dark:border-[#242B35]">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111827] dark:text-[#F0F3F7]">
+                  <Cpu className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-emerald-400" />
+                  <span>Options &amp; Engine Aids</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileOptionsOpen(false)}
+                  aria-label="Close options"
+                  className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-[#6B7280] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {mode === 'local' && (
+                <div className="pb-1 border-b border-[#ECEEEB] dark:border-[#242B35]">
+                  <ToggleSwitch
+                    compact
+                    label="Auto-flip"
+                    checked={autoFlipLocal}
+                    onChange={() => setAutoFlipLocal((v) => !v)}
+                  />
                 </div>
               )}
-            </div>
-
-            {/* Board preference: Auto-flip (kept separate from engine aids) */}
-            {mode === 'local' && (
-              <div className="pt-2 border-t border-[#ECEEEB] dark:border-[#242B35]">
-                <ToggleSwitch
-                  label="Auto-flip"
-                  checked={autoFlipLocal}
-                  onChange={() => setAutoFlipLocal((v) => !v)}
-                />
-              </div>
-            )}
-
-            {/* Engine Aids (separated with machine icon) */}
-            <div className="pt-2.5 border-t border-[#ECEEEB] dark:border-[#242B35] space-y-0.5">
-              <div className="flex items-center gap-1.5 px-1 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">
-                <Cpu className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-emerald-400 shrink-0" />
-                <span>Engine Aids</span>
-              </div>
               <div className="divide-y divide-[#ECEEEB]/70 dark:divide-[#242B35]/70">
                 {LIVE_AID_ITEMS.map((item) => (
                   <ToggleSwitch
                     key={item.key}
+                    compact
                     label={item.label}
                     checked={liveAids[item.key]}
                     onChange={() => toggleAid(item.key)}
                   />
                 ))}
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOptionsOpen(false);
+                  handleNewGame();
+                }}
+                className="w-full h-9 rounded-xl border border-[#E4E7EC] dark:border-[#2A323E] text-xs font-medium text-[#525866] dark:text-[#C9D1D9] cursor-pointer"
+              >
+                New Game Settings
+              </button>
             </div>
-
-            <button
-              type="button"
-              onClick={handleStartGame}
-              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#2F6F4E] hover:bg-[#275D41] dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors cursor-pointer"
-            >
-              <Play className="w-4 h-4 fill-current" />
-              <span>Start Game</span>
-            </button>
           </div>
+        )}
+
+        {/* Mobile Floating Game Over Pop-up */}
+        {status === 'ended' && !gameOverDismissed && (
+          <div className="lg:hidden fixed inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-40 animate-sheet-up">
+            <div className="max-h-[82dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white/98 dark:bg-[#161B22]/98 backdrop-blur-md border border-[#E4E7EC] dark:border-[#2A323E] shadow-[0_16px_44px_-12px_rgba(15,23,42,0.28)] dark:shadow-[0_18px_48px_-12px_rgba(0,0,0,0.75)] p-4 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">
+                    Game Over · {pgnResult}
+                  </div>
+                  <div className="text-sm font-semibold text-[#111827] dark:text-[#F0F3F7] mt-0.5">
+                    {resultText}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setGameOverDismissed(true)}
+                  aria-label="Inspect board"
+                  className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-[#6B7280] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {isReviewing ? (
+                <div className="space-y-1.5 rounded-xl bg-[#F6F7F5] dark:bg-[#0E1116] border border-[#E4E7EC] dark:border-[#242B35] p-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-medium tabular-nums text-[#111827] dark:text-[#F0F3F7]">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2F6F4E] dark:text-emerald-400" />
+                      Analyzing {reviewProgress.done}/{reviewProgress.total}...
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCancelQuickAnalysis}
+                      className="inline-flex items-center gap-0.5 text-[11px] text-[#6B7280] hover:text-rose-600 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                      Cancel
+                    </button>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-[#E4E7EC] dark:bg-[#242B35] overflow-hidden">
+                    <div
+                      className="h-full bg-[#2F6F4E] dark:bg-emerald-400 transition-[width] duration-150"
+                      style={{
+                        width: `${
+                          reviewProgress.total > 0
+                            ? Math.round((reviewProgress.done / reviewProgress.total) * 100)
+                            : 0
+                        }%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              ) : hasQuickReview && reviewSummary ? (
+                <ReviewSummaryCard
+                  summary={reviewSummary}
+                  whiteLabel={whiteLabel}
+                  blackLabel={blackLabel}
+                  compact={true}
+                />
+              ) : engineError ? (
+                <p className="text-xs text-rose-600 dark:text-rose-400 bg-rose-500/8 border border-rose-500/20 rounded-xl px-3 py-2">
+                  {engineError}
+                </p>
+              ) : null}
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleStartGame}
+                  className="h-10 rounded-xl bg-[#2F6F4E] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Play Again
+                </button>
+                {history.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleOpenAnalysisTab}
+                    className="h-10 rounded-xl border border-[#D8DCE3] dark:border-[#2D3643] text-[#111827] dark:text-[#F0F3F7] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Analyze
+                  </button>
+                )}
+              </div>
+
+              {history.length > 0 && !isReviewing && (
+                <button
+                  type="button"
+                  onClick={handleQuickAnalysis}
+                  className="w-full h-10 rounded-xl border border-[#E4E7EC] dark:border-[#2A323E] text-xs font-medium text-[#374151] dark:text-[#C9D1D9] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-emerald-400" />
+                  {hasQuickReview ? 'Re-analyze Game' : 'Quick Analysis'}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Right Column: Setup (both viewports) / Active Play & Summary (desktop only) */}
+      <aside
+        className={`w-full max-w-[656px] lg:max-w-none mx-auto bg-white dark:bg-[#161B22] rounded-2xl border border-[#E4E7EC] dark:border-[#242B35] shadow-[0_8px_24px_-14px_rgba(15,23,42,0.12)] dark:shadow-none overflow-hidden ${
+          status !== 'setup' ? 'hidden lg:block' : ''
+        }`}
+      >
+        {/* ==================== SETUP VIEW ==================== */}
+        {status === 'setup' && (
+          <PlaySetupPanel
+            mode={mode}
+            botLevel={botLevel}
+            botProfile={botProfile}
+            colorChoice={colorChoice}
+            timeCategory={timeCategory}
+            selectedTimeControl={selectedTimeControl}
+            isCustomRapid={isCustomRapid}
+            customMinutes={customMinutes}
+            customIncrement={customIncrement}
+            autoFlipLocal={autoFlipLocal}
+            liveAids={liveAids}
+            onSetBotLevel={setBotLevel}
+            onSetColorChoice={setColorChoice}
+            onSetTimeCategory={setTimeCategory}
+            onSetSelectedTimeControl={setSelectedTimeControl}
+            onSetIsCustomRapid={setIsCustomRapid}
+            onSetCustomMinutes={setCustomMinutes}
+            onSetCustomIncrement={setCustomIncrement}
+            onToggleAutoFlip={() => setAutoFlipLocal((v) => !v)}
+            onToggleAid={toggleAid}
+            onStartGame={handleStartGame}
+          />
         )}
 
         {/* ==================== ACTIVE PLAY & SUMMARY VIEWS ==================== */}
@@ -1536,10 +2014,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
                       </span>
                       <button
                         type="button"
-                        onClick={() => {
-                          reviewTokenRef.current++;
-                          setIsReviewing(false);
-                        }}
+                        onClick={handleCancelQuickAnalysis}
                         className="inline-flex items-center gap-0.5 text-[11px] text-[#6B7280] hover:text-rose-600 cursor-pointer"
                       >
                         <X className="w-3 h-3" />
@@ -1562,10 +2037,14 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
                 ) : hasQuickReview && reviewSummary ? (
                   <ReviewSummaryCard
                     summary={reviewSummary}
-                    whiteLabel={mode === 'bot' ? (humanSide === 'w' ? 'You' : `Bot (${botProfile.elo})`) : 'White'}
-                    blackLabel={mode === 'bot' ? (humanSide === 'b' ? 'You' : `Bot (${botProfile.elo})`) : 'Black'}
+                    whiteLabel={whiteLabel}
+                    blackLabel={blackLabel}
                     compact={true}
                   />
+                ) : engineError ? (
+                  <p className="text-xs text-rose-600 dark:text-rose-400">
+                    {engineError}
+                  </p>
                 ) : null}
 
                 <div className="grid grid-cols-2 gap-1.5">
@@ -1613,6 +2092,8 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
                   <span className="text-[11px] font-mono tabular-nums text-[#6B7280] dark:text-[#8B949E]">
                     {engineError
                       ? 'Error'
+                      : endingPending
+                      ? 'Game over'
                       : !engineReady
                       ? 'Loading...'
                       : isBotThinking
@@ -1627,6 +2108,10 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
                   {engineError ? (
                     <p className="text-xs text-rose-600 dark:text-rose-400 py-3 text-center">
                       {engineError}
+                    </p>
+                  ) : endingPending ? (
+                    <p className="text-xs text-[#6B7280] dark:text-[#8B949E] py-4 text-center">
+                      Game finished
                     </p>
                   ) : !engineReady || isBotThinking ? (
                     <div className="flex items-center justify-center gap-1.5 py-4 text-xs text-[#6B7280] dark:text-[#8B949E]">
@@ -1870,12 +2355,17 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={status !== 'playing'}
-                  onClick={handleResign}
-                  className="h-8 px-1.5 rounded-lg text-[11px] font-medium border border-[#E4E7EC] dark:border-[#2A323E] text-rose-600 dark:text-rose-400 inline-flex items-center justify-center gap-1 hover:bg-rose-500/10 disabled:opacity-35 cursor-pointer"
+                  disabled={status !== 'playing' || endingPending}
+                  onClick={resignConfirm.trigger}
+                  onBlur={resignConfirm.disarm}
+                  className={`h-8 px-1.5 rounded-lg text-[11px] font-medium border inline-flex items-center justify-center gap-1 disabled:opacity-35 cursor-pointer transition-colors ${
+                    resignConfirm.armed
+                      ? 'bg-rose-600 border-rose-600 text-white'
+                      : 'border-[#E4E7EC] dark:border-[#2A323E] text-rose-600 dark:text-rose-400 hover:bg-rose-500/10'
+                  }`}
                 >
                   <Flag className="w-3 h-3" />
-                  Resign
+                  {resignConfirm.armed ? 'Confirm?' : 'Resign'}
                 </button>
               </div>
 

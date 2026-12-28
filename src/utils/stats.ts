@@ -4,10 +4,17 @@ import {
   Difficulty,
   DifficultyMode,
   MotifStats,
+  SavedGameRecord,
   SessionStats,
+  StoredPuzzleEntry,
   VolumeSettings,
 } from '../types/chess';
+import { LearnProgressState } from '../types/learn';
 import { DEFAULT_VOLUME_SETTINGS } from './sound';
+import { sanitizeGameArchive } from './gameArchive';
+import { loadHapticsEnabled } from './haptics';
+import { sanitizeLearnProgress } from './learnProgress';
+import { sanitizeStoredPuzzleList } from './puzzleLibrary';
 
 const STATS_KEY = 'tactica_session_stats_v1';
 const THEME_KEY = 'tactica_theme';
@@ -15,6 +22,9 @@ const MUTE_KEY = 'tactica_muted';
 const VOLUME_KEY = 'tactica_volume_mixer_v1';
 const MODE_KEY = 'tactica_mode';
 const BOARD_STYLE_KEY = 'tactica_board_style';
+const CONFIRM_PROMOTION_KEY = 'tactica_confirm_promotion_v1';
+const AUTO_QUEEN_KEY = 'tactica_auto_queen_v1';
+const PREMOVES_KEY = 'tactica_premoves_enabled_v1';
 
 export const STARTING_ELO = 1200;
 const MAX_ELO_HISTORY = 40;
@@ -374,3 +384,332 @@ export function saveBoardStyle(style: BoardStyle): void {
     // Ignore
   }
 }
+
+export function loadConfirmPromotion(): boolean {
+  try {
+    return localStorage.getItem(CONFIRM_PROMOTION_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveConfirmPromotion(enabled: boolean): void {
+  try {
+    localStorage.setItem(CONFIRM_PROMOTION_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadAutoQueen(): boolean {
+  try {
+    return localStorage.getItem(AUTO_QUEEN_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveAutoQueen(enabled: boolean): void {
+  try {
+    localStorage.setItem(AUTO_QUEEN_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadPremovesEnabled(): boolean {
+  try {
+    const raw = localStorage.getItem(PREMOVES_KEY);
+    // Enabled by default on local and bot games
+    return raw === null ? true : raw === 'true';
+  } catch {
+    return true;
+  }
+}
+
+export function savePremovesEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(PREMOVES_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Ignore
+  }
+}
+
+export interface BackupPreferences {
+  theme: 'light' | 'dark';
+  boardStyle: BoardStyle;
+  difficultyMode: DifficultyMode;
+  volumeSettings: VolumeSettings;
+  hapticsEnabled?: boolean;
+  confirmPromotion?: boolean;
+  autoQueen?: boolean;
+  premovesEnabled?: boolean;
+}
+
+export interface BackupPayload {
+  app: 'tactica';
+  version: 1;
+  exportedAt: string;
+  stats: SessionStats;
+  preferences: BackupPreferences;
+  savedGames?: SavedGameRecord[];
+  learnProgress?: LearnProgressState;
+  savedPuzzles?: StoredPuzzleEntry[];
+  missedPuzzles?: StoredPuzzleEntry[];
+}
+
+function sanitizeStatsObject(raw: unknown): SessionStats {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('Backup is missing stats data.');
+  }
+  const parsed = raw as Partial<SessionStats>;
+  const clampInt = (val: unknown, fallback: number, min: number, max: number) =>
+    typeof val === 'number' && Number.isFinite(val)
+      ? Math.max(min, Math.min(max, Math.round(val)))
+      : fallback;
+
+  const elo = clampInt(parsed.elo, STARTING_ELO, 400, 3000);
+  const peakElo = Math.max(elo, clampInt(parsed.peakElo, elo, 400, 3000));
+  const eloHistory =
+    Array.isArray(parsed.eloHistory) && parsed.eloHistory.length > 0
+      ? parsed.eloHistory
+          .filter((n): n is number => typeof n === 'number' && Number.isFinite(n))
+          .map((n) => Math.max(400, Math.min(3000, Math.round(n))))
+          .slice(-MAX_ELO_HISTORY)
+      : [elo];
+
+  const byMotif: Record<string, MotifStats> = {};
+  if (parsed.byMotif && typeof parsed.byMotif === 'object') {
+    for (const [k, v] of Object.entries(parsed.byMotif)) {
+      if (!k || k.length > 80 || !v || typeof v !== 'object') continue;
+      if (typeof v.label !== 'string') continue;
+      const attempted = clampInt(v.attempted, 0, 0, 1_000_000);
+      const solved = Math.min(attempted, clampInt(v.solved, 0, 0, 1_000_000));
+      byMotif[k] = {
+        label: v.label.slice(0, 80),
+        difficulty:
+          v.difficulty === 'easy' || v.difficulty === 'medium' || v.difficulty === 'hard'
+            ? v.difficulty
+            : 'medium',
+        solved,
+        attempted,
+      };
+    }
+  }
+
+  const sanitizeDiff = (d: unknown) => {
+    const obj = d && typeof d === 'object' ? (d as { solved?: unknown; attempted?: unknown }) : {};
+    const attempted = clampInt(obj.attempted, 0, 0, 1_000_000);
+    const solved = Math.min(attempted, clampInt(obj.solved, 0, 0, 1_000_000));
+    return { solved, attempted };
+  };
+
+  const totalAttempted = clampInt(parsed.totalAttempted, 0, 0, 1_000_000);
+  const totalSolved = Math.min(totalAttempted, clampInt(parsed.totalSolved, 0, 0, 1_000_000));
+  const cleanSolves = Math.min(totalSolved, clampInt(parsed.cleanSolves, 0, 0, 1_000_000));
+  const currentStreak = clampInt(parsed.currentStreak, 0, 0, 100_000);
+  const bestStreak = Math.max(currentStreak, clampInt(parsed.bestStreak, currentStreak, 0, 100_000));
+
+  return {
+    elo,
+    peakElo,
+    eloHistory: eloHistory.length > 0 ? eloHistory : [elo],
+    lastEloDelta:
+      typeof parsed.lastEloDelta === 'number' && Number.isFinite(parsed.lastEloDelta)
+        ? Math.max(-500, Math.min(500, Math.round(parsed.lastEloDelta)))
+        : null,
+    currentStreak,
+    bestStreak,
+    totalSolved,
+    totalAttempted,
+    cleanSolves,
+    byDifficulty: {
+      easy: sanitizeDiff(parsed.byDifficulty?.easy),
+      medium: sanitizeDiff(parsed.byDifficulty?.medium),
+      hard: sanitizeDiff(parsed.byDifficulty?.hard),
+    },
+    byMotif,
+    bestScores: {
+      rush3: clampInt(parsed.bestScores?.rush3, 0, 0, 10_000),
+      rush5: clampInt(parsed.bestScores?.rush5, 0, 0, 10_000),
+      survival: clampInt(parsed.bestScores?.survival, 0, 0, 10_000),
+    },
+  };
+}
+
+function sanitizeVolumeSettings(raw: unknown): VolumeSettings {
+  const obj = raw && typeof raw === 'object' ? (raw as Partial<VolumeSettings>) : {};
+  const clamp = (val: unknown, fallback: number) =>
+    typeof val === 'number' && Number.isFinite(val)
+      ? Math.max(0, Math.min(1, val))
+      : fallback;
+  return {
+    muted: typeof obj.muted === 'boolean' ? obj.muted : DEFAULT_VOLUME_SETTINGS.muted,
+    master: clamp(obj.master, DEFAULT_VOLUME_SETTINGS.master),
+    moves: clamp(obj.moves, DEFAULT_VOLUME_SETTINGS.moves),
+    puzzles: clamp(obj.puzzles, DEFAULT_VOLUME_SETTINGS.puzzles),
+    events: clamp(obj.events, DEFAULT_VOLUME_SETTINGS.events),
+  };
+}
+
+export function createBackupPayload(
+  stats: SessionStats,
+  preferences: BackupPreferences,
+  savedGames?: SavedGameRecord[],
+  learnProgress?: LearnProgressState,
+  puzzleLibrary?: { saved: StoredPuzzleEntry[]; missed: StoredPuzzleEntry[] }
+): BackupPayload {
+  return {
+    app: 'tactica',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    stats: sanitizeStatsObject(stats),
+    preferences: {
+      theme: preferences.theme === 'dark' ? 'dark' : 'light',
+      boardStyle:
+        preferences.boardStyle === 'brown' || preferences.boardStyle === 'blue'
+          ? preferences.boardStyle
+          : 'green',
+      difficultyMode:
+        preferences.difficultyMode === 'easy' ||
+        preferences.difficultyMode === 'medium' ||
+        preferences.difficultyMode === 'hard' ||
+        preferences.difficultyMode === 'adaptive'
+          ? preferences.difficultyMode
+          : 'medium',
+      volumeSettings: sanitizeVolumeSettings(preferences.volumeSettings),
+      hapticsEnabled:
+        typeof preferences.hapticsEnabled === 'boolean'
+          ? preferences.hapticsEnabled
+          : loadHapticsEnabled(),
+      confirmPromotion:
+        typeof preferences.confirmPromotion === 'boolean'
+          ? preferences.confirmPromotion
+          : loadConfirmPromotion(),
+      autoQueen:
+        typeof preferences.autoQueen === 'boolean'
+          ? preferences.autoQueen
+          : loadAutoQueen(),
+      premovesEnabled:
+        typeof preferences.premovesEnabled === 'boolean'
+          ? preferences.premovesEnabled
+          : loadPremovesEnabled(),
+    },
+    ...(savedGames ? { savedGames: sanitizeGameArchive(savedGames) } : {}),
+    ...(learnProgress ? { learnProgress: sanitizeLearnProgress(learnProgress) } : {}),
+    ...(puzzleLibrary
+      ? {
+          savedPuzzles: sanitizeStoredPuzzleList(puzzleLibrary.saved),
+          missedPuzzles: sanitizeStoredPuzzleList(puzzleLibrary.missed),
+        }
+      : {}),
+  };
+}
+
+export function exportBackupJson(
+  stats: SessionStats,
+  preferences: BackupPreferences,
+  savedGames?: SavedGameRecord[],
+  learnProgress?: LearnProgressState,
+  puzzleLibrary?: { saved: StoredPuzzleEntry[]; missed: StoredPuzzleEntry[] }
+): string {
+  return JSON.stringify(
+    createBackupPayload(stats, preferences, savedGames, learnProgress, puzzleLibrary),
+    null,
+    2
+  );
+}
+
+export function parseAndSanitizeBackup(rawJson: string): BackupPayload {
+  const trimmed = rawJson.trim();
+  if (!trimmed) {
+    throw new Error('Paste or choose a Tactica backup JSON file.');
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new Error('Invalid JSON syntax. Please check your backup file.');
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Backup file must contain a JSON object.');
+  }
+  const obj = parsed as Partial<BackupPayload>;
+  if (obj.app !== undefined && obj.app !== 'tactica') {
+    throw new Error('This file does not appear to be a Tactica backup.');
+  }
+  if (obj.version !== undefined && obj.version !== 1) {
+    throw new Error(`Unsupported backup version: ${String(obj.version)}.`);
+  }
+
+  const stats = sanitizeStatsObject(obj.stats);
+  const rawPrefs =
+    obj.preferences && typeof obj.preferences === 'object'
+      ? (obj.preferences as Partial<BackupPreferences>)
+      : {};
+
+  const theme: 'light' | 'dark' =
+    rawPrefs.theme === 'dark' || rawPrefs.theme === 'light'
+      ? rawPrefs.theme
+      : loadTheme();
+  const boardStyle: BoardStyle =
+    rawPrefs.boardStyle === 'green' ||
+    rawPrefs.boardStyle === 'brown' ||
+    rawPrefs.boardStyle === 'blue'
+      ? rawPrefs.boardStyle
+      : loadBoardStyle();
+  const difficultyMode: DifficultyMode =
+    rawPrefs.difficultyMode === 'easy' ||
+    rawPrefs.difficultyMode === 'medium' ||
+    rawPrefs.difficultyMode === 'hard' ||
+    rawPrefs.difficultyMode === 'adaptive'
+      ? rawPrefs.difficultyMode
+      : loadDifficultyMode();
+  const volumeSettings =
+    rawPrefs.volumeSettings !== undefined
+      ? sanitizeVolumeSettings(rawPrefs.volumeSettings)
+      : loadVolumeSettings();
+
+  return {
+    app: 'tactica',
+    version: 1,
+    exportedAt:
+      typeof obj.exportedAt === 'string' && obj.exportedAt.length <= 64
+        ? obj.exportedAt
+        : new Date().toISOString(),
+    stats,
+    preferences: {
+      theme,
+      boardStyle,
+      difficultyMode,
+      volumeSettings,
+      hapticsEnabled:
+        typeof rawPrefs.hapticsEnabled === 'boolean'
+          ? rawPrefs.hapticsEnabled
+          : loadHapticsEnabled(),
+      confirmPromotion:
+        typeof rawPrefs.confirmPromotion === 'boolean'
+          ? rawPrefs.confirmPromotion
+          : loadConfirmPromotion(),
+      autoQueen:
+        typeof rawPrefs.autoQueen === 'boolean'
+          ? rawPrefs.autoQueen
+          : loadAutoQueen(),
+      premovesEnabled:
+        typeof rawPrefs.premovesEnabled === 'boolean'
+          ? rawPrefs.premovesEnabled
+          : loadPremovesEnabled(),
+    },
+    ...(obj.savedGames !== undefined ? { savedGames: sanitizeGameArchive(obj.savedGames) } : {}),
+    ...(obj.learnProgress !== undefined
+      ? { learnProgress: sanitizeLearnProgress(obj.learnProgress) }
+      : {}),
+    ...(obj.savedPuzzles !== undefined
+      ? { savedPuzzles: sanitizeStoredPuzzleList(obj.savedPuzzles) }
+      : {}),
+    ...(obj.missedPuzzles !== undefined
+      ? { missedPuzzles: sanitizeStoredPuzzleList(obj.missedPuzzles) }
+      : {}),
+  };
+}
+

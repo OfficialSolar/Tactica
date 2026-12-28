@@ -6,8 +6,8 @@ import {
 } from '../engine/generator';
 import { analyzeWrongMoveRefutation } from '../engine/refuter';
 
-const TARGET_QUEUE_SIZE = 3;
-const MAX_SEEN_HASHES = 1500;
+const TARGET_QUEUE_SIZE = 5;
+const MAX_SEEN_HASHES = 2000;
 const DIFFICULTIES: Difficulty[] = ['easy', 'medium', 'hard'];
 
 const queues: Record<Difficulty, Puzzle[]> = {

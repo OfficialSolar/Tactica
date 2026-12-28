@@ -1,4 +1,4 @@
-import { Difficulty } from '../types/chess';
+import { Difficulty, PuzzleGoal } from '../types/chess';
 
 export interface CandidatePosition {
   fen: string;
@@ -8,6 +8,7 @@ export interface CandidatePosition {
   maxPlayerMoves: number;
   expectedFirstMoveUcis?: string[];
   allowStartingDeficit?: boolean;
+  goal?: PuzzleGoal;
 }
 
 export interface MotifGeneratorDef {
@@ -151,6 +152,7 @@ export function finalizeBuilder(
   opts?: {
     expectedFirstMoveUcis?: string[];
     allowStartingDeficit?: boolean;
+    goal?: PuzzleGoal;
   }
 ): CandidatePosition {
   let mirrored = false;
@@ -176,6 +178,7 @@ export function finalizeBuilder(
     maxPlayerMoves,
     expectedFirstMoveUcis: transformedUcis,
     allowStartingDeficit: opts?.allowStartingDeficit,
+    goal: opts?.goal,
   };
 }
 
@@ -211,11 +214,9 @@ function synthEasyBackRank(): CandidatePosition {
   const nf = (atkFile + randInt(1, 3)) % 5;
   const nBlackR = randInt(3, 4);
   const nWhiteR = randInt(4, 5);
-  if (b.isEmpty(nBlackR, nf)) b.set(nBlackR, nf, 'n');
-  if (b.isEmpty(nWhiteR, (nf + 1) % 5)) b.set(nWhiteR, (nf + 1) % 5, 'N');
-  // Ensure we didn't leave an unbalanced minor piece if one square collided
-  if (!b.get(nBlackR, nf) || b.get(nBlackR, nf) !== 'n' || b.get(nWhiteR, (nf + 1) % 5) !== 'N') {
-    // Only add both if both are empty; otherwise skip extra knights
+  if (b.isEmpty(nBlackR, nf) && b.isEmpty(nWhiteR, (nf + 1) % 5)) {
+    b.set(nBlackR, nf, 'n');
+    b.set(nWhiteR, (nf + 1) % 5, 'N');
   }
 
   const prot: Array<[number, number]> = [[oppMajorRank, oppMajorFile]];
@@ -239,6 +240,7 @@ function synthEasyQueenMate(): CandidatePosition {
     b.set(0, 6, 'k');
     b.set(0, 5, 'r');
     b.set(1, 5, 'p');
+    b.set(1, 6, 'p'); // blocks Q on g5 from checking k on g8 before move 1!
     b.set(1, 7, 'p');
     b.set(4, 3, 'B'); // d4 -> supports g7#
     b.set(3, 6, 'Q'); // g5 -> Qxg7#
@@ -304,18 +306,9 @@ function synthEasyQueenMate(): CandidatePosition {
 }
 
 function synthEasyKnightFork(): CandidatePosition {
-  const b = new BoardBuilder();
-  // Clean Royal Knight Fork: 1. Nc7+! (or Nf7+) forks King and Rook/Queen, then 2. Nxa8 (or Nxd6)
+  // Clean Royal Knight Fork: 1. Ne7+! or 1. Nc7+! forks King and Rook/Queen
   // Balanced material (0cp) + solver king luft so no accidental back-rank threats!
   if (Math.random() < 0.5) {
-    // 1. Nf7+! forks Kh8 and Rd8? No, from f7 (1,5) knight attacks h8 (0,7), d8 (0,3), d6 (2,3), h6 (2,7)
-    b.set(0, 6, 'k'); // g8 -> fork square f6 (2,5) attacks g8 (0,6) & d7 (1,3) & e8 (0,4)!
-    b.set(0, 4, 'r'); // e8 (or q) -> forked!
-    b.set(1, 5, 'p'); // f7
-    b.set(1, 6, 'p'); // g7
-    b.set(2, 7, 'p'); // h6
-    b.set(4, 4, 'N'); // e4 -> 1. Nf6+! forks kg8 & re8 (defended? No, g7 pawn attacks f6! Move g7 pawn to h7!)
-    // Use clean safe fork square e7 (1,4) -> attacks g8 (0,6), c8 (0,2), c6 (2,2), g6 (2,6)
     const b2 = new BoardBuilder();
     b2.set(0, 6, 'k'); // g8
     b2.set(0, 2, Math.random() < 0.65 ? 'q' : 'r'); // c8
@@ -339,6 +332,7 @@ function synthEasyKnightFork(): CandidatePosition {
       expectedFirstMoveUcis: [fromAlg + 'e7'],
     });
   } else {
+    const b = new BoardBuilder();
     // 1. Nc7+! forks Ke8 (0,4) and Ra8 (0,0) (with b7/c6 empty and a8 Rook safe from King)
     b.set(0, 4, 'k'); // e8
     b.set(0, 0, 'r'); // a8
@@ -364,39 +358,32 @@ function synthEasyKnightFork(): CandidatePosition {
 
 function synthEasyQueenFork(): CandidatePosition {
   const b = new BoardBuilder();
-  const kf = randInt(5, 7);
-  b.set(0, kf, 'k');
-  b.set(1, kf, 'p');
-  if (kf - 1 >= 0) b.set(1, kf - 1, 'p');
-
-  const diagDist = randInt(3, 4);
-  const fr = diagDist;
-  const ff = kf - diagDist;
-  if (fr > 6 || ff < 0) return synthEasyKnightFork();
-
-  const victimFile = ff <= 2 ? randInt(ff + 2, 6) : randInt(0, ff - 2);
-  b.set(fr, victimFile, pick(['r', 'b', 'n']));
-
-  const qr = Math.min(7, fr + randInt(1, 2));
-  b.set(qr, ff, 'Q');
-
-  b.set(2, 0, 'q'); // Defended/safe far away so no accidental Qa8#
+  b.set(0, 6, 'k'); // g8
+  b.set(1, 5, 'p'); // f7
+  b.set(1, 6, 'p'); // g7
+  b.set(1, 7, 'p'); // h7
+  b.set(3, 4, 'r'); // e5 (undefended Rook!)
+  b.set(0, 0, 'q'); // a8 (equal passive Black Queen behind a7/b7 pawns)
   b.set(1, 0, 'p');
+  b.set(1, 1, 'p');
+
+  const [qr, qf] = pick<Array<number>>([
+    [6, 4], // e2 -> 1. Qxe5!
+    [6, 1], // b2 -> 1. Qxe5!
+    [6, 7], // h2 -> 1. Qxe5!
+  ]);
+  b.set(qr, qf, 'Q');
   b.set(7, 6, 'K');
   b.set(6, 5, 'P');
   b.set(6, 6, 'P');
-  b.set(6, 7, 'P');
-  // Equalize minor/rook so winning victim via fork puts White clearly up
-  const victim = b.get(fr, victimFile);
-  if (victim === 'r') b.set(7, 0, 'R');
-  else if (victim === 'b') b.set(7, 2, 'B');
-  else b.set(7, 1, 'N');
+  b.set(5, 7, 'P'); // luft
+  b.set(7, 0, 'R'); // equal White Rook (a1)
+  b.set(6, 0, 'P');
 
-  const prot: Array<[number, number]> = [[fr, ff], [fr, victimFile], [qr, ff]];
-  for (let d = 1; d < diagDist; d++) prot.push([d, kf - d]);
-  b.addSurroundingNoise({ protectedSquares: prot, extraPawns: randInt(1, 2), avoidRanks: [0, 1] });
-
-  return finalizeBuilder(b, 'Queen Fork', 'easy_queen_fork', 4, 1);
+  const from = `${String.fromCharCode(97 + qf)}${8 - qr}`;
+  return finalizeBuilder(b, 'Hanging Piece', 'easy_queen_fork', 4, 1, true, {
+    expectedFirstMoveUcis: [`${from}e5`],
+  });
 }
 
 function synthEasyPawnFork(): CandidatePosition {
@@ -487,6 +474,9 @@ function synthEasySimplePin(): CandidatePosition {
   b.set(1, 0, 'b'); // equal Bishops
   b.set(5, 0, 'P');
   b.set(2, 0, 'p');
+  b.set(2, 1, 'p');
+  b.set(2, 2, 'p');
+  b.set(1, 6, 'p');
   return finalizeBuilder(b, 'Pin', 'easy_simple_pin', 4, 2, true, {
     expectedFirstMoveUcis: ['d2c3'],
   });
@@ -575,7 +565,6 @@ function synthMedArabianMate2(): CandidatePosition {
     b.set(7, 2, 'K');
     b.set(6, 1, 'P');
     b.set(6, 2, 'P');
-    b.set(5, 3, 'B');
     b.set(0, 0, 'r');
     b.set(2, 0, 'q');
     b.set(0, 2, 'b'); // balance Bishops strictly!
@@ -603,7 +592,9 @@ function synthMedSkewer(): CandidatePosition {
     b.set(6, 1, 'P');
     b.set(2, 5, 'p');
     b.set(5, 5, 'P');
-    b.set(1, 5, 'p'); // keep king off f7? Optional
+    b.set(1, 5, 'p');
+    b.set(1, 0, 'p');
+    b.set(1, 2, 'p');
     return finalizeBuilder(b, 'Skewer', 'med_skewer', 6, 2, true, {
       expectedFirstMoveUcis: ['a3a7'],
     });
@@ -621,6 +612,8 @@ function synthMedSkewer(): CandidatePosition {
     b.set(1, 6, 'p');
     b.set(5, 6, 'P');
     b.set(6, 4, 'P'); // blocks Qe1 from f4!
+    b.set(1, 7, 'p');
+    b.set(2, 7, 'p');
     return finalizeBuilder(b, 'Skewer', 'med_skewer', 6, 2, true, {
       expectedFirstMoveUcis: ['a7b8'],
     });
@@ -644,7 +637,10 @@ function synthMedPinAndWin(): CandidatePosition {
   b.set(0, 0, 'r'); // a8 (equal Rooks)
   b.set(7, 0, 'R'); // a1
   b.set(1, 0, 'b'); // equal Bishops
-  b.set(2, 0, 'p'); // blocks a8-a1? No, protects nothing
+  b.set(2, 0, 'p');
+  b.set(2, 1, 'p');
+  b.set(2, 2, 'p');
+  b.set(1, 6, 'p');
   b.set(5, 0, 'P');
   return finalizeBuilder(b, 'Pin', 'med_pin_and_win', 6, 2, true, {
     expectedFirstMoveUcis: ['d2c3'],
@@ -652,35 +648,6 @@ function synthMedPinAndWin(): CandidatePosition {
 }
 
 function synthMedDiscoveredAttack(): CandidatePosition {
-  const b = new BoardBuilder();
-  // 2-move Discovered Check winning the Queen:
-  // Black k on e8 (0,4), White R on e2 (6,4), White N on e5 (3,4) -> 1. Nc4+ (or 1. Nd7+) discovering check & attacking Black Queen!
-  const file = randInt(3, 4);
-  b.set(0, file, 'k');
-  b.set(6, file, 'R');
-  b.set(3, file, 'N'); // Knight moves with discovered check!
-  // Knight from (3,file) -> (4, file-2) discovers check from R and attacks Queen on (2, file-3) or (5, file-4)?
-  // Let's make exact coordinates: file = 4 (e-file).
-  // N on e5 (3,4) -> 1. Nc6+! (2,2) discovers check from Re2 AND attacks Black Queen on a5 (3,0)?
-  // Check knight move from c6 (2,2) to a5 (3,0): dr=+1, df=-2 YES!!
-  // Wait: is c6 (2,2) attacked by Black King on e8 (0,4)? NO!
-  // Can Black Queen on a5 (3,0) capture Re2 (6,4) or block on e-file?
-  // From a5 (3,0), rank 5 is blocked by nothing -> Qa5 CAN play Qe5 blocking!
-  // Put Black Queen on b4 (4,1)! From c6 (2,2) to b4 (4,1) is (+2, -1) YES!
-  // Can Qb4 block check along e-file (e7, e6, e5, e4, e3)? YES, Qe4 blocks!
-  // SO put Black Queen on a7 (1,0) -> Knight goes to c6 (2,2) -> (2,2) to (1,0) is (-1, -2) YES!
-  // Can Qa7 block e-file? e7 is on rank 7! YES, Qe7 blocks!
-  // HOW to make a clean 2-move Discovered Check winning the Queen where Queen CANNOT block?
-  // Put Black Queen on **a6 (2,0)** and a **White/Black pawn on c6 or b6**? No, Knight goes to c5 (3,2) -> (3,2) to (2,0) is (-1,-2) YES! And Black's own pawn on d6 (2,3) blocks Qa6 from e6!!
-  // CHECK THAT:
-  // - Black k on e8 (0,4), p on d6 (2,3) (blocks Qa6 from e6!), q on a6 (2,0), p on f7 (1,5).
-  // - White R on e2 (6,4), N on e5 (3,4) -> 1. Nc4+! or wait: from e5 (3,4), knight can go to c6 (2,2), c4 (4,2), d7 (1,3), f7 (1,5), g6 (2,6), g4 (4,6).
-  // - If White N is on e5 (3,4) -> 1. Nc6+! (2,2) attacks **a7 (1,0)** AND **d8/e7**? No, if Black has a pawn on d7 (1,3), Qa7 CANNOT go to e7!!
-  //   Check ALL squares Qa7 (1,0) can reach to block e-file (e7,e6,e5,e4,e3):
-  //   - e7 (1,4): BLOCKED by Black pawn on d7 (1,3)!
-  //   - e3 (5,4): diagonal a7-e3 passes through c5 (3,2) — put Black pawn on b6 (2,1) to block diagonal!
-  //   YES!! With `p` on d7 (1,3) and `p` on b6 (2,1), `Qa7` (1,0) is COMPLETELY cut off from blocking the e-file!!
-  //   So `1. Nc6+!` (discovered check from `Re2`) forces King to move (`Kd7` illegal, `Kf8`), and `2. Nxa7` wins the Queen!
   const b2 = new BoardBuilder();
   // Clean Discovered Check winning the Queen:
   // Black k on e8 (0,4), p on d7 (1,3), p on b6 (2,1), p on f7 (1,5), p on g7 (1,6), q on a7 (1,0).
@@ -839,22 +806,6 @@ function synthMedPromoTactic(): CandidatePosition {
 
 function synthMedDoubleThreat(): CandidatePosition {
   // Quiet double threat: 1. Qd4! threatens BOTH Qxg7# AND Qxa7 (loose Black Rook on a7 diagonal!)
-  const b = new BoardBuilder();
-  b.set(0, 6, 'k'); // g8
-  b.set(0, 5, 'r'); // f8
-  b.set(1, 5, 'p'); // f7
-  b.set(1, 6, 'p'); // g7
-  b.set(1, 7, 'p'); // h7
-  b.set(2, 5, 'B'); // f6 supports g7!
-  b.set(1, 0, 'r'); // a7 (UNDEFENDED Rook on d4-a7 diagonal — cannot capture Qd4!)
-  b.set(5, 4, 'Q'); // e3 -> 1. Qd4! threatens Qxg7# AND Qxa7!
-  b.set(7, 6, 'K');
-  b.set(6, 5, 'P');
-  b.set(6, 6, 'P');
-  b.set(6, 7, 'P');
-  b.set(1, 1, 'q'); // b7 (cannot capture d4, blocked from a7? No, b7 defends a7! Move to e7!)
-  b.set(2, 0, 'p'); // a6
-  // Clear (1,1), put Queen on c6? No, c6 attacks a7? No. Move q to e8 (0,4)!
   const b2 = new BoardBuilder();
   b2.set(0, 6, 'k'); // g8
   b2.set(0, 5, 'r'); // f8
@@ -959,6 +910,7 @@ function synthHardOperaCorridorMate(): CandidatePosition {
     b.set(3, 7, 'R'); // h5 -> 1. Rh8+! Kxh8
     b.set(5, 4, 'Q'); // e3 -> ONLY 2. Qh3+ checks on h-file!
     b.set(4, 5, 'P'); // f4 (blocks Qe3-h6 diagonal!)
+    b.set(2, 4, 'p'); // e6 (blocks Qe3-e6 shortcut!)
     b.set(7, 2, 'K');
     b.set(6, 1, 'P');
     b.set(6, 2, 'P');
@@ -1042,30 +994,17 @@ function synthHardInterference(): CandidatePosition {
  * 1. Qxh7+! Kxh7 2. Rh3+ Kg8 3. Rh8# (White pawn on f5 covers g6!)
  */
 function synthHardArabianSacMate(): CandidatePosition {
-  const b = new BoardBuilder();
-  b.set(0, 6, 'k'); // g8
-  b.set(0, 5, 'r'); // f8
-  b.set(1, 5, 'p'); // f7
-  b.set(1, 6, 'p'); // g7
-  b.set(1, 7, 'p'); // h7
-  b.set(3, 7, 'Q'); // h5 -> 1. Qxh7+! Kxh7
   const rf = randInt(2, 4);
-  b.set(5, rf, 'R'); // swings to h3+ -> 3. Rh8#! (protected by Bf6 or Pawn? Put pawn on g6? No, B on b2 protects h8!)
-  b.set(6, 1, 'B'); // b2 protects h8 along the long diagonal! (g7 is moved? No, g7 pawn blocks b2-h8!)
-  // Clear g7! Put Black p on g6? No, then after 1. Qxh7+ Kxh7 2. Rh3+ Kg8 3. Rh8# is protected by Bb2!!
-  // Wait: if g7 is EMPTY, 1. Qxh7+ Kxh7 2. Rh3+ Kg8 3. Rh8# (King can't escape g7 because f7/h7... oh, Kg8? Wait Kg7 is legal? No, Bb2 covers g7 and protects h8!)
-  // Use a cleaner Arabian-style Queen Sac: 1. Qxh7+ Kxh7 2. Rh3+ Kg8 3. Rh8# with `p` on g7 removed and `B` on b2!
   const b2 = new BoardBuilder();
   b2.set(0, 6, 'k'); // g8
   b2.set(0, 5, 'r'); // f8
   b2.set(1, 5, 'p'); // f7
   b2.set(1, 7, 'p'); // h7
-  b2.set(2, 6, 'p'); // g6 (doesn't block b2-h8? Wait b2-c3-d4-e5-f6-g7-h8 is OPEN!)
+  b2.set(2, 6, 'p'); // g6 (keeps b2-h8 diagonal OPEN!)
   b2.set(3, 7, 'Q'); // h5 -> 1. Qxh7+! Kxh7
   b2.set(5, rf, 'R'); // -> 2. Rh3+! Kg8 3. Rh8#!! (Bb2 protects h8 & covers g7!)
   b2.set(6, 1, 'B'); // b2
   b2.set(7, 2, 'K');
-  b2.set(6, 1, 'B');
   b2.set(6, 2, 'P');
   b2.set(6, 3, 'P');
   b2.set(5, 3, 'P'); // luft

@@ -1,17 +1,41 @@
-import React, { useEffect } from 'react';
-import { Moon, RotateCcw, Sun, Volume2, VolumeX, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Download,
+  Moon,
+  RotateCcw,
+  Sun,
+  Upload,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import { BoardStyle, VolumeSettings } from '../types/chess';
 import { DEFAULT_VOLUME_SETTINGS, SoundCategory, soundEngine } from '../utils/sound';
+import { isHapticsSupported } from '../utils/haptics';
+import { PWAInstallButton } from './PWAInstallButton';
+import { ToggleSwitch } from './ToggleSwitch';
 
 interface SettingsDrawerProps {
   open: boolean;
   theme: 'light' | 'dark';
   boardStyle: BoardStyle;
   volumeSettings: VolumeSettings;
+  hapticsEnabled: boolean;
+  confirmPromotion: boolean;
+  autoQueen: boolean;
+  premovesEnabled: boolean;
   onClose: () => void;
   onThemeChange: (theme: 'light' | 'dark') => void;
   onBoardStyleChange: (style: BoardStyle) => void;
   onVolumeChange: (next: VolumeSettings) => void;
+  onHapticsChange: (enabled: boolean) => void;
+  onConfirmPromotionChange: (enabled: boolean) => void;
+  onAutoQueenChange: (enabled: boolean) => void;
+  onPremovesChange: (enabled: boolean) => void;
+  onExportBackup: () => string;
+  onImportBackup: (rawJson: string) => void;
 }
 
 const BOARD_STYLES: Array<{
@@ -40,11 +64,31 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   theme,
   boardStyle,
   volumeSettings,
+  hapticsEnabled,
+  confirmPromotion,
+  autoQueen,
+  premovesEnabled,
   onClose,
   onThemeChange,
   onBoardStyleChange,
   onVolumeChange,
+  onHapticsChange,
+  onConfirmPromotionChange,
+  onAutoQueenChange,
+  onPremovesChange,
+  onExportBackup,
+  onImportBackup,
 }) => {
+  const hapticsSupported = isHapticsSupported();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [pasteText, setPasteText] = useState<string>('');
+  const [showPasteBox, setShowPasteBox] = useState<boolean>(false);
+  const [copiedBackup, setCopiedBackup] = useState<boolean>(false);
+  const [backupFeedback, setBackupFeedback] = useState<{
+    kind: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -57,6 +101,69 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const updateChannel = (key: keyof VolumeSettings, value: number | boolean) => {
     const next: VolumeSettings = { ...volumeSettings, [key]: value };
     onVolumeChange(next);
+  };
+
+  const handleDownloadBackup = () => {
+    try {
+      const json = onExportBackup();
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `tactica-backup-${dateStr}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setBackupFeedback({ kind: 'success', message: `Downloaded tactica-backup-${dateStr}.json` });
+    } catch (err) {
+      setBackupFeedback({
+        kind: 'error',
+        message: err instanceof Error ? err.message : 'Could not export backup.',
+      });
+    }
+  };
+
+  const handleCopyBackup = async () => {
+    try {
+      const json = onExportBackup();
+      await navigator.clipboard.writeText(json);
+      setCopiedBackup(true);
+      setBackupFeedback({ kind: 'success', message: 'Backup JSON copied to clipboard.' });
+      window.setTimeout(() => setCopiedBackup(false), 1600);
+    } catch {
+      setBackupFeedback({
+        kind: 'error',
+        message: 'Clipboard access blocked. Use Export JSON to download instead.',
+      });
+    }
+  };
+
+  const applyImportJson = (raw: string) => {
+    try {
+      onImportBackup(raw);
+      setPasteText('');
+      setShowPasteBox(false);
+      setBackupFeedback({ kind: 'success', message: 'Backup restored successfully.' });
+    } catch (err) {
+      setBackupFeedback({
+        kind: 'error',
+        message: err instanceof Error ? err.message : 'Invalid backup JSON.',
+      });
+    }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      applyImportJson(text);
+    } catch {
+      setBackupFeedback({ kind: 'error', message: 'Could not read the selected file.' });
+    }
   };
 
   return (
@@ -186,6 +293,47 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   </button>
                 );
               })}
+            </div>
+
+            <div className="pt-2.5 border-t border-[#ECEEEB] dark:border-[#242B35] space-y-2.5">
+              <div>
+                <ToggleSwitch
+                  label="Auto-Queen"
+                  checked={autoQueen}
+                  onChange={() => onAutoQueenChange(!autoQueen)}
+                  compact
+                />
+                <p className="text-[11px] text-[#6B7280] dark:text-[#8B949E] px-1 mt-0.5 leading-snug">
+                  Automatically promote pawns to a queen on all boards without opening the picker.
+                </p>
+              </div>
+
+              <div>
+                <ToggleSwitch
+                  label="Confirm Promotion"
+                  checked={confirmPromotion}
+                  disabled={autoQueen}
+                  onChange={() => onConfirmPromotionChange(!confirmPromotion)}
+                  compact
+                />
+                <p className="text-[11px] text-[#6B7280] dark:text-[#8B949E] px-1 mt-0.5 leading-snug">
+                  {autoQueen
+                    ? 'Disabled while Auto-Queen is on.'
+                    : 'Single tap promotes right away when off. Turn on to tap once to highlight and again to confirm.'}
+                </p>
+              </div>
+
+              <div>
+                <ToggleSwitch
+                  label="Premoves"
+                  checked={premovesEnabled}
+                  onChange={() => onPremovesChange(!premovesEnabled)}
+                  compact
+                />
+                <p className="text-[11px] text-[#6B7280] dark:text-[#8B949E] px-1 mt-0.5 leading-snug">
+                  Queue one or more moves ahead during Bot games while waiting for the bot to move.
+                </p>
+              </div>
             </div>
           </section>
 
@@ -319,6 +467,122 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                 );
               })}
             </div>
+
+            {/* Haptic Feedback Toggle */}
+            <div className="pt-2.5 border-t border-[#ECEEEB] dark:border-[#242B35]">
+              <ToggleSwitch
+                label="Haptic Feedback"
+                checked={hapticsEnabled}
+                onChange={() => onHapticsChange(!hapticsEnabled)}
+                compact
+              />
+              <p className="text-[11px] text-[#6B7280] dark:text-[#8B949E] px-1 mt-0.5 leading-snug">
+                {hapticsSupported
+                  ? 'Subtle vibration on moves, captures, checks, and puzzle results.'
+                  : 'Vibration is unavailable on this device or browser.'}
+              </p>
+            </div>
+          </section>
+
+          <div className="h-px bg-[#E9ECEF] dark:bg-[#262C36]" />
+
+          {/* 4. Data & Backup */}
+          <section className="space-y-3">
+            <div>
+              <h3 className="text-xs font-medium text-[#525866] dark:text-[#8B949E]">
+                Data & Backup
+              </h3>
+              <p className="text-[11px] text-[#6B7280] dark:text-[#8B949E] mt-1 leading-snug">
+                Save or restore your Elo history, motif stats, personal bests, and preferences as JSON.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadBackup}
+                className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#2F6F4E] hover:bg-[#275C41] dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export JSON</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void handleCopyBackup();
+                }}
+                className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-white dark:bg-[#0E1116] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] text-xs font-medium transition-colors cursor-pointer"
+              >
+                {copiedBackup ? (
+                  <Check className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-emerald-400" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                <span>{copiedBackup ? 'Copied' : 'Copy JSON'}</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-white dark:bg-[#0E1116] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] text-xs font-medium transition-colors cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Import File</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPasteBox((v) => !v);
+                  setBackupFeedback(null);
+                }}
+                className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-white dark:bg-[#0E1116] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] text-xs font-medium transition-colors cursor-pointer"
+              >
+                <span>{showPasteBox ? 'Hide Paste' : 'Paste JSON'}</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+            </div>
+
+            {showPasteBox && (
+              <div className="space-y-2 pt-1">
+                <textarea
+                  value={pasteText}
+                  onChange={(e) => setPasteText(e.target.value)}
+                  rows={4}
+                  placeholder='{"app":"tactica","version":1,...}'
+                  className="w-full rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-[#F6F7F5] dark:bg-[#0E1116] px-2.5 py-2 text-[11px] font-mono text-[#111827] dark:text-[#E6EDF3] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-emerald-600/40 resize-y"
+                />
+                <button
+                  type="button"
+                  onClick={() => applyImportJson(pasteText)}
+                  className="w-full py-1.5 px-3 rounded-lg bg-[#111827] hover:bg-[#1F2937] dark:bg-[#21262D] dark:hover:bg-[#30363D] text-white text-xs font-medium transition-colors cursor-pointer"
+                >
+                  Restore from Pasted JSON
+                </button>
+              </div>
+            )}
+
+            {backupFeedback && (
+              <p
+                role="status"
+                className={`text-[11px] leading-snug px-2.5 py-2 rounded-lg border ${
+                  backupFeedback.kind === 'success'
+                    ? 'bg-emerald-500/10 border-emerald-500/25 text-[#1F5137] dark:text-emerald-300'
+                    : 'bg-rose-500/10 border-rose-500/25 text-rose-700 dark:text-rose-300'
+                }`}
+              >
+                {backupFeedback.message}
+              </p>
+            )}
+
+            <PWAInstallButton />
           </section>
         </div>
       </aside>

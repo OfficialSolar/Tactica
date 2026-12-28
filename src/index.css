@@ -7,15 +7,75 @@
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
+  html,
+  body {
+    overscroll-behavior-y: none;
+  }
+
   body {
     margin: 0;
     min-height: 100vh;
+    min-height: 100dvh;
     overflow-x: hidden;
+    padding-top: env(safe-area-inset-top);
+    padding-right: env(safe-area-inset-right);
+    padding-bottom: env(safe-area-inset-bottom);
+    padding-left: env(safe-area-inset-left);
   }
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+}
+
+/* Smooth EvalBar collapse/expand slot so the chessboard stays mathematically
+   centered when hidden and glides smoothly right when the EvalBar appears */
+.eval-bar-slot {
+  width: 0px;
+  margin-right: 0px;
+  opacity: 0;
+  overflow: hidden;
+  flex: 0 0 auto;
+  will-change: width, margin-right, opacity;
+  transition:
+    width 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-right 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.eval-bar-slot--open {
+  width: 20px;
+  margin-right: 6px;
+  opacity: 1;
+}
+
+@media (min-width: 640px) {
+  .eval-bar-slot--open {
+    width: 24px;
+    margin-right: 8px;
+  }
+}
+
+@media (min-width: 768px) {
+  .eval-bar-slot--open {
+    width: 26px;
+    margin-right: 8px;
+  }
+}
+
+@keyframes sheet-up {
+  0% {
+    transform: translate3d(0, 14px, 0) scale(0.97);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-sheet-up {
+  animation: sheet-up 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @keyframes board-shake {
@@ -55,6 +115,123 @@
   animation: subtle-pop 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes promo-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes promo-backdrop-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes piece-glide {
+  0% {
+    transform: translate3d(var(--glide-dx, 0px), var(--glide-dy, 0px), 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes capture-ghost {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  65% {
+    opacity: 0.9;
+    transform: scale(0.98);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+.animate-piece-glide {
+  animation: piece-glide 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  contain: layout style;
+}
+
+.animate-capture-ghost {
+  animation: capture-ghost 180ms ease-out both;
+  will-change: opacity, transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+/* Lock piece images & promotion icons so mobile browsers cannot hold-to-download, highlight, or drag ghost images */
+.chess-piece-static {
+  -webkit-touch-callout: none !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-user-drag: none !important;
+  touch-action: manipulation;
+}
+
+@keyframes promo-unfold {
+  0% {
+    clip-path: inset(0 0 100% 0 round 0.625rem);
+  }
+  100% {
+    clip-path: inset(0 0 0% 0 round 0.625rem);
+  }
+}
+
+@keyframes promo-fold-out {
+  0% {
+    clip-path: inset(0 0 0% 0 round 0.625rem);
+  }
+  100% {
+    clip-path: inset(0 0 100% 0 round 0.625rem);
+  }
+}
+
+@keyframes promo-piece-in {
+  0% {
+    transform: translate3d(0, -4px, 0);
+    opacity: 0.01;
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+.animate-promo-backdrop-in {
+  animation: promo-backdrop-in 150ms ease-out both;
+}
+
+.animate-promo-backdrop-out {
+  animation: promo-backdrop-out 120ms ease-in both;
+}
+
+.animate-promo-unfold {
+  animation: promo-unfold 175ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: clip-path;
+}
+
+.animate-promo-fold-out {
+  animation: promo-fold-out 120ms cubic-bezier(0.4, 0, 1, 1) both;
+  will-change: clip-path;
+}
+
+.animate-promo-piece-in {
+  animation: promo-piece-in 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 /* Scoped smooth theme cross-fade (toggled briefly when switching Light <-> Dark) */
 html.theme-transitioning,
 html.theme-transitioning *,
@@ -74,8 +251,19 @@ html.theme-transitioning *::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .eval-bar-slot {
+    transition-duration: 0ms !important;
+  }
+  .animate-piece-glide,
+  .animate-capture-ghost,
+  .animate-sheet-up,
   .animate-board-shake,
-  .animate-subtle-pop {
+  .animate-subtle-pop,
+  .animate-promo-backdrop-in,
+  .animate-promo-backdrop-out,
+  .animate-promo-unfold,
+  .animate-promo-fold-out,
+  .animate-promo-piece-in {
     animation: none;
   }
   html.theme-transitioning,

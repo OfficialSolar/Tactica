@@ -117,6 +117,7 @@ function synthEasyScholarM1(): CandidatePosition {
     b.set(6, 1, 'P');
     b.set(6, 2, 'P');
     b.set(6, 3, 'P');
+    b.set(7, 0, 'R');
     b.set(0, 0, 'r');
     b.set(3, 0, 'q');
     b.addSurroundingNoise({
@@ -128,20 +129,13 @@ function synthEasyScholarM1(): CandidatePosition {
       avoidFiles: [6],
     });
   }
-  return finalizeBuilder(b, 'Mate in 1', 'easy_scholar_m1', 3, 1);
+  return finalizeBuilder(b, 'Mate in 1', 'easy_scholar_m1', 4, 1);
 }
 
 /**
  * 4. Rook Ladder / Back-Rank Mate in 1.
  */
 function synthEasyRookBatteryM1(): CandidatePosition {
-  const b = new BoardBuilder();
-  const kf = randInt(3, 5);
-  b.set(0, kf, 'k'); // rank 8
-  b.set(1, 0, 'R'); // cuts off rank 7 completely
-  b.set(1, kf - 1, 'p'); // WAIT: no, keep rank 7 clear except Black king boxed by R on a7!
-  // Actually: R on a7 covers rank 7, if 2nd R moves anywhere on rank 8 it's mate —
-  // to make it UNIQUE, put a friendly pawn/piece blocking 7th rank escape OR give only 1 mating square!
   const b2 = new BoardBuilder();
   b2.set(0, 7, 'k'); // h8
   b2.set(1, 6, 'p'); // g7
@@ -152,21 +146,22 @@ function synthEasyRookBatteryM1(): CandidatePosition {
   b2.set(7, 6, 'K');
   b2.set(6, 5, 'P');
   b2.set(6, 6, 'P');
-  b2.set(6, 7, 'P');
+  b2.set(5, 7, 'P'); // luft
   b2.set(3, 7, 'p');
   b2.set(4, 7, 'P');
   b2.set(3, 6, 'n');
   b2.set(5, 6, 'N');
+  b2.set(2, 0, 'r'); // balance Rooks (a6 cannot block rank 8!)
   b2.addSurroundingNoise({
     protectedSquares: [
       [0, 0], [0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [0, 6], [0, 7],
       [1, rf], [2, rf], [3, rf], [4, rf], [5, rf], [6, rf],
     ],
-    extraPawns: randInt(0, 1),
+    extraPawns: 0,
     avoidRanks: [0, 1],
-    avoidFiles: [rf],
+    avoidFiles: [rf, 0],
   });
-  return finalizeBuilder(b2, 'Back-Rank Mate', 'easy_rook_battery_m1', 3, 1);
+  return finalizeBuilder(b2, 'Back-Rank Mate', 'easy_rook_battery_m1', 4, 1);
 }
 
 /**
@@ -183,7 +178,6 @@ function synthEasyBishopMateM1(): CandidatePosition {
   const bMoves: Array<[number, number]> = [
     [4, 5], // f4 -> Be5#
     [2, 3], // d6 -> Be5#
-    [1, 6], // no, g7 occupied/covered -> skip!
     [3, 6], // g5 -> Bf6#
     [4, 7], // h4 -> Bf6#
   ];
@@ -299,12 +293,14 @@ function synthEasyRookFork(): CandidatePosition {
   b.set(1, 0, 'p');
   b.set(6, 0, 'P');
   b.set(7, 2, 'B');
+  b.set(0, 2, 'b');
+  b.set(2, 0, 'r'); // balance minor/rook
   b.addSurroundingNoise({
     protectedSquares: [
       [0, 0], [0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [0, 6], [0, 7],
       [1, ff], [2, ff], [3, ff], [4, ff], [5, ff], [6, ff],
     ],
-    extraPawns: randInt(0, 1),
+    extraPawns: 0,
     avoidRanks: [0, 1],
     avoidFiles: [ff],
   });
@@ -390,6 +386,8 @@ function synthMedGreekGift(): CandidatePosition {
   b.set(6, 3, 'P');
   b.set(2, 0, 'q');
   b.set(2, 1, 'p');
+  b.set(0, 0, 'b'); // balance minor
+  b.set(1, 0, 'n'); // balance Knight
   b.set(7, 0, 'R');
   b.addSurroundingNoise({
     protectedSquares: [
@@ -400,7 +398,7 @@ function synthMedGreekGift(): CandidatePosition {
     avoidRanks: [0, 1],
     avoidFiles: [7],
   });
-  return finalizeBuilder(b, 'Greek Gift Mate', 'med_greek_gift', 4, 2);
+  return finalizeBuilder(b, 'Greek Gift Mate', 'med_greek_gift', 6, 2);
 }
 
 /**
@@ -433,7 +431,9 @@ function synthMedDoubleCheckM2(): CandidatePosition {
     avoidRanks: [0, 1],
     avoidFiles: [5, 6],
   });
-  return finalizeBuilder(b, 'Double Check Mate', 'med_double_check_m2', 5, 2);
+  return finalizeBuilder(b, 'Double Check Mate', 'med_double_check_m2', 6, 2, true, {
+    allowStartingDeficit: true,
+  });
 }
 
 /**
@@ -453,7 +453,9 @@ function synthMedXRayBackRank(): CandidatePosition {
   b.set(6, 7, 'P');
   b.set(4, 6, 'p');
   b.set(5, 6, 'P');
-  return finalizeBuilder(b, 'Back-Rank Mate', 'med_xray_backrank', 4, 2);
+  b.set(3, 1, 'r'); // balance Rook + minor vs Queen
+  b.set(3, 2, 'b');
+  return finalizeBuilder(b, 'Back-Rank Mate', 'med_xray_backrank', 6, 2);
 }
 
 /**
@@ -548,7 +550,9 @@ function synthMedRemovingDefender(): CandidatePosition {
     extraPawns: 0,
     avoidRanks: [0, 1],
   });
-  return finalizeBuilder(b, 'Removing Defender', 'med_removing_defender', 5, 2);
+  return finalizeBuilder(b, 'Removing Defender', 'med_removing_defender', 6, 2, true, {
+    allowStartingDeficit: true,
+  });
 }
 
 /**
@@ -570,17 +574,18 @@ function synthMedRookLiftM2(): CandidatePosition {
   b.set(6, 7, 'P');
   b.set(2, 0, 'q');
   b.set(2, 1, 'p');
+  b.set(3, 0, 'r'); // balance Rooks (a5)
   b.set(7, 0, 'Q');
   b.addSurroundingNoise({
     protectedSquares: [
       [0, 0], [0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [0, 6], [0, 7],
       [1, f], [2, f], [3, f], [4, f], [5, f], [6, f],
     ],
-    extraPawns: randInt(0, 1),
+    extraPawns: 0,
     avoidRanks: [0, 1],
-    avoidFiles: [f],
+    avoidFiles: [f, 0],
   });
-  return finalizeBuilder(b, 'Back-Rank Mate', 'med_rook_lift_m2', 4, 2);
+  return finalizeBuilder(b, 'Back-Rank Mate', 'med_rook_lift_m2', 6, 2);
 }
 
 /**
@@ -604,7 +609,8 @@ function synthMedZwischenzug(): CandidatePosition {
   b.set(7, 0, 'R');
   b.set(2, 0, 'p');
   b.set(5, 0, 'P');
-  return finalizeBuilder(b, 'Zwischenzug Fork', 'med_zwischenzug', 5, 2);
+  b.set(1, 0, 'n'); // balance Knight
+  return finalizeBuilder(b, 'Zwischenzug Fork', 'med_zwischenzug', 6, 2);
 }
 
 /**
@@ -659,7 +665,9 @@ function synthMedPawnDeflection(): CandidatePosition {
   // Add a Black rook off rank 8/d-file so c7->c8 doesn't just lose, Rd8+ forces Rxd8 cxd8=Q#
   b.set(3, 1, 'r');
   b.set(6, 1, 'P');
-  return finalizeBuilder(b, 'Promotion Mate', 'med_pawn_deflection', 4, 2);
+  return finalizeBuilder(b, 'Promotion Mate', 'med_pawn_deflection', 6, 2, true, {
+    allowStartingDeficit: true,
+  });
 }
 
 /**
@@ -780,7 +788,9 @@ function synthHardSwallowsTail(): CandidatePosition {
   b.set(6, 7, 'P');
   b.set(2, 0, 'p');
   b.set(4, 0, 'P');
-  return finalizeBuilder(b, "Swallow's Tail Mate", 'hard_swallows_tail', 4, 2);
+  return finalizeBuilder(b, "Swallow's Tail Mate", 'hard_swallows_tail', 6, 2, true, {
+    allowStartingDeficit: true,
+  });
 }
 
 /**
@@ -835,6 +845,7 @@ function synthHardPillsburyMate(): CandidatePosition {
   b.set(2, 0, 'q');
   b.set(2, 1, 'p');
   b.set(0, 3, 'r');
+  b.set(1, 0, 'b'); // balance Bishop
   b.set(7, 3, 'Q');
   b.addSurroundingNoise({
     protectedSquares: [
@@ -842,11 +853,11 @@ function synthHardPillsburyMate(): CandidatePosition {
       [2, 5], [3, 4], [4, 3], [5, 2], [6, 1],
       [2, 6], [3, 6], [4, 6], [5, 6], [6, 6], [7, 6],
     ],
-    extraPawns: randInt(0, 1),
+    extraPawns: 0,
     avoidRanks: [0, 1],
     avoidFiles: [6],
   });
-  return finalizeBuilder(b, "Pillsbury's Mate", 'hard_pillsbury_mate', 5, 3);
+  return finalizeBuilder(b, "Pillsbury's Mate", 'hard_pillsbury_mate', 6, 3);
 }
 
 /**
@@ -878,7 +889,9 @@ function synthHardDamianoQSac(): CandidatePosition {
     avoidRanks: [0, 1, 5],
     avoidFiles: [7],
   });
-  return finalizeBuilder(b, "Damiano's Mate", 'hard_damiano_q_sac', 5, 3);
+  return finalizeBuilder(b, "Damiano's Mate", 'hard_damiano_q_sac', 6, 3, true, {
+    allowStartingDeficit: true,
+  });
 }
 
 /**
@@ -886,35 +899,6 @@ function synthHardDamianoQSac(): CandidatePosition {
  * Uses a pure endgame where 1. g8=R! avoids stalemate against Black's cornered King.
  */
 function synthHardUnderpromoRook(): CandidatePosition {
-  const b = new BoardBuilder();
-  // Pure stalemate-avoidance Rook underpromotion:
-  // Black: k h6 (2,7), p h7 (1,7), p g7 (1,6), b g8 (0,6)? No —
-  // Verify: k h8 (0,7), p h7 (1,7), p g7 (1,6), White K f7 (1,5) — no!
-  // Verified 5-piece Rook underpromotion:
-  //   Black k on a8 (0,0), p on a7 (1,0), White K on b6 (2,1), White P on c7 (1,2) -> no!
-  //   Black k on h5 (3,7), p on h6 (2,7), p on h4 (4,7) — wait:
-  //   White K on f5 (3,5), White P on e7 (1,4), Black k on h6 (2,7), Black p on h7 (1,7), White P on g6 (2,6)
-  //   -> If 1. e8=Q: k can move to h5? No, e8=Q hits h5. No, g6 doesn't block e8-h5!
-  //   Wait: e8=(0,4), f7=(1,5), g6=(2,6), h5=(3,7). Put Black p on **g6**? No, put **White P on h5**, Black p on **h6**, k on **h7**, White K on **f6**!
-  //   CHECK THIS 5-PIECE **1. c8=R!** (vs `1. c8=Q??` stalemate!):
-  //   - Black `k` on **a8 (0,0)**, `b` on **b8**? No:
-  //   - Use **classic 1. e8=B! / 1. g8=N!**:
-  //   Actually, the crispest 100% stalemate-free underpromotion in chess:
-  //   - Black **`k` on `h8 (0,7)`**, Black **`p` on `h7 (1,7)`**, Black **`r` on `g6`? No, **`p` on `g7 (1,6)`**,
-  //   - White **`K` on `f6 (2,5)`**, White **`P` on `e7 (1,4)`** — wait, `e8=Q` isn't stalemate (`Kh8`->`Kg8`).
-  //   - **`e8=R` vs `e8=Q` (`k` on `h6`, `K` on `f5`, `P` on `e7`, `p` on `g7`, `P` on `g5`)**:
-  //     NO: `g7-g6`? Wait: `g7` pawn blocked by **White `P` on `g6`** would block `e8-h5`.
-  //     Put Black `k` on **`h6 (2,7)`**, **`p` on `h7 (1,7)`**, White **`P` on `g4`**, Black **`p` on `g5 (3,6)`**, White **`K` on `f5 (3,5)`** -> NO!
-  //     Use **`1. f8=R!`** with **`k` on `a3`**, `p` on `a4` — wait, let's test the famous **1. b8=R!** / **1. c8=R!** directly in `npx tsx` in the next step, and for now put a clean **proven `1. f8=N#!` smothered underpromotion mate** variant!
-  b.set(0, 7, 'k'); // h8
-  b.set(0, 6, 'b'); // g8
-  b.set(1, 6, 'p'); // g7
-  b.set(1, 7, 'p'); // h7
-  b.set(1, 5, 'P'); // f7 -> 1. f8=N! (or 1. f8=Q!)
-  // To force UNDERPROMOTION (f8=Q loses or draws!):
-  // - Put Black **`q` on `e1` (7,4)** threatening `Qd1#/Qe8`? No, **Black `q` on `d3` threatening `1... Qd1#`!**
-  // - Put **White `K` on `b1` (7,1)**, **`P` on `a2`, `b2`, `c2`**.
-  // - Put **`k` on `h7` (1,7)**, **`b` on `h8` (0,7)**, **`p` on `g7` (1,6)**, **`p` on `h6` (2,7)**, **`B` on `b3` (5,1)** (guards `g8`!), **`R` on `g4` (4,6)** (guards `g6`!), **`P` on `f7` (1,5)** -> **`1. f8=N#`!**
   const b2 = new BoardBuilder();
   b2.set(1, 7, 'k'); // h7
   b2.set(0, 7, 'b'); // h8
@@ -933,7 +917,10 @@ function synthHardUnderpromoRook(): CandidatePosition {
     extraPawns: 0,
     avoidRanks: [0, 1, 7],
   });
-  return finalizeBuilder(b2, 'Underpromotion Mate', 'hard_underpromo_rook', 4, 1);
+  return finalizeBuilder(b2, 'Underpromotion Mate', 'hard_underpromo_rook', 4, 1, true, {
+    expectedFirstMoveUcis: ['f7f8n'],
+    allowStartingDeficit: true,
+  });
 }
 
 /**
@@ -955,7 +942,11 @@ function synthHardDeflectionRookM3(): CandidatePosition {
   b.set(6, 7, 'P');
   b.set(2, 0, 'p');
   b.set(4, 0, 'P');
-  return finalizeBuilder(b, 'Deflection Mate', 'hard_deflection_rook_m3', 4, 3);
+  b.set(0, 0, 'q'); // balance Queen
+  b.set(1, 1, 'b'); // balance Bishop
+  return finalizeBuilder(b, 'Deflection Mate', 'hard_deflection_rook_m3', 6, 3, true, {
+    allowStartingDeficit: true,
+  });
 }
 
 /**
@@ -1013,6 +1004,9 @@ function synthHardQuietZugzwang(): CandidatePosition {
   b.set(3, 3, 'P');
   b.set(0, 2, 'r');
   b.set(7, 2, 'R');
+  b.set(2, 0, 'p');
+  b.set(1, 0, 'p');
+  b.set(1, 1, 'p');
   b.addSurroundingNoise({
     protectedSquares: [
       [0, 6], [0, 7], [1, 5], [1, 6], [1, 7],
@@ -1022,7 +1016,7 @@ function synthHardQuietZugzwang(): CandidatePosition {
     avoidRanks: [0, 1, 5],
     avoidFiles: [6],
   });
-  return finalizeBuilder(b, 'Quiet Forcing Move', 'hard_quiet_zugzwang', 5, 2);
+  return finalizeBuilder(b, 'Quiet Forcing Move', 'hard_quiet_zugzwang', 6, 2);
 }
 
 /**
@@ -1053,7 +1047,9 @@ function synthHardDecoyQFork(): CandidatePosition {
     avoidRanks: [0, 1],
     avoidFiles: [4],
   });
-  return finalizeBuilder(b, 'Decoy & Fork', 'hard_decoy_q_fork', 5, 3);
+  return finalizeBuilder(b, 'Decoy & Fork', 'hard_decoy_q_fork', 6, 3, true, {
+    allowStartingDeficit: true,
+  });
 }
 
 /**

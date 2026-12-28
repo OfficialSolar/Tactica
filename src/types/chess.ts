@@ -2,7 +2,7 @@ export type Difficulty = 'easy' | 'medium' | 'hard';
 
 export type DifficultyMode = Difficulty | 'adaptive';
 
-export type AppMode = 'practice' | 'rush' | 'survival' | 'analysis' | 'local' | 'bot';
+export type AppMode = 'practice' | 'rush' | 'survival' | 'analysis' | 'local' | 'bot' | 'learn';
 
 export type RushDuration = 180 | 300;
 
@@ -104,6 +104,8 @@ export type PromotionPiece = 'q' | 'r' | 'b' | 'n';
 
 export type PuzzleSource = 'synthesizer' | 'self-play';
 
+export type PuzzleGoal = 'win' | 'draw-save';
+
 export interface PuzzleMove {
   uci: string; // e.g. "e2e4" or "e7e8q"
   from: string;
@@ -116,6 +118,7 @@ export interface PuzzleMetrics {
   playerMovesCount: number;
   isMate: boolean;
   mateIn: number | null;
+  isDrawSave?: boolean;
   bestScore: number;
   secondBestScore: number;
   scoreGap: number;
@@ -149,10 +152,38 @@ export interface Puzzle {
   elo: number; // Always rounded to nearest 100 (e.g. 800, 1400, 2100)
   motif: string; // Human-friendly tactical theme label (e.g. "Knight Fork", "Boden's Mate")
   motifKey: string; // Internal motif family key for anti-repetition cooldown
-  depthLabel: string; // e.g. "1 move to win", "Mate in 2", "3 moves to win"
+  depthLabel: string; // e.g. "1 move to win", "Mate in 2", "2 moves to draw"
+  goal?: PuzzleGoal; // 'win' (default) or 'draw-save' for defensive/stalemate/perpetual puzzles
   source: PuzzleSource;
   fenHash: string;
   metrics: PuzzleMetrics;
+}
+
+export interface PremoveItem {
+  from: string;
+  to: string;
+  promotion?: PromotionPiece;
+}
+
+export type PuzzleDeckFilter = 'all' | 'saved' | 'missed';
+
+export interface StoredPuzzleEntry {
+  puzzle: Puzzle;
+  addedAt: string;
+  missCount?: number;
+}
+
+export interface SavedGameRecord {
+  id: string;
+  playedAt: string; // ISO string
+  mode: 'local' | 'bot';
+  botElo?: number;
+  humanSide?: Side;
+  result: '1-0' | '0-1' | '1/2-1/2';
+  resultText: string;
+  openingName?: string;
+  moveCount: number; // full moves or plies — stored as plies count
+  pgn: string;
 }
 
 export interface DifficultyStats {
@@ -196,6 +227,10 @@ export interface RefutationResult {
   evalScore: number; // From solver's perspective after wrong move (centipawns or mate)
   evalLabel: string; // e.g. "Mate in 2", "-4.5", "0.0"
   summary: string; // Crisp 1-line explanation of why the move fails
+  headline?: string; // Short verdict title (e.g. "Allows forced checkmate in 2")
+  details?: string[]; // Plain-English tactical breakdown of what went wrong
+  plyExplanations?: string[]; // 1:1 captions aligned with [wrongMove, ...replyLine]
+  comparisonTip?: string; // Brief non-spoiling contrast with the tactical goal
 }
 
 export type WorkerRequest =

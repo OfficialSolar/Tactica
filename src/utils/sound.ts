@@ -1,41 +1,49 @@
 import { VolumeSettings } from '../types/chess';
+import { triggerHaptic } from './haptics';
 
 export type SoundCategory = 'moves' | 'puzzles' | 'events';
 
+const BASE_URL = import.meta.env?.BASE_URL ?? '/';
+
+function assetUrl(relativePath: string): string {
+  const base = BASE_URL.endsWith('/') ? BASE_URL : `${BASE_URL}/`;
+  return `${base}${relativePath.replace(/^\/+/, '')}`;
+}
+
 const SOUND_FILES = {
-  moveSelf: '/assets/aistudio/move-self_935c69a3.mp3',
-  moveOpponent: '/assets/aistudio/move-opponent_2efcd08c.mp3',
-  capture: '/assets/aistudio/capture_a643e9f6.mp3',
-  check: '/assets/aistudio/move-check_0feead08.mp3',
-  castle: '/assets/aistudio/castle_c98d6290.mp3',
-  promote: '/assets/aistudio/promote_1e064806.mp3',
-  premove: '/assets/aistudio/premove_1edc8968.mp3',
-  illegal: '/assets/aistudio/illegal_d344fd3a.mp3',
-  correct: '/assets/aistudio/correct_22c6f9f9.mp3',
-  puzzleCorrect: '/assets/aistudio/puzzle-correct_70a61eae.mp3',
-  puzzleCorrect2: '/assets/aistudio/puzzle-correct-2_d00122c0.mp3',
-  puzzleWrong: '/assets/aistudio/puzzle-wrong_3fe88bd4.mp3',
-  incorrect: '/assets/aistudio/incorrect_667cea0d.mp3',
-  lessonPass: '/assets/aistudio/lesson-pass_886ba1bf.mp3',
-  lessonFail: '/assets/aistudio/lesson-fail_c214f01c.mp3',
-  achievement: '/assets/aistudio/achievement_823458df.mp3',
-  gameStart: '/assets/aistudio/game-start_d2ee0cdf.mp3',
-  gameEnd: '/assets/aistudio/game-end_46aab75c.mp3',
-  gameWin: '/assets/aistudio/game-win_ff1a429c.mp3',
-  gameWinLong: '/assets/aistudio/game-win-long_8263fd48.mp3',
-  gameLose: '/assets/aistudio/game-lose_902596c1.mp3',
-  gameLoseLong: '/assets/aistudio/game-lose-long_6d6e8bd7.mp3',
-  gameDraw: '/assets/aistudio/game-draw_5b315c14.mp3',
-  eventStart: '/assets/aistudio/event-start_9c7d2eb4.mp3',
-  eventEnd: '/assets/aistudio/event-end_bd789fff.mp3',
-  eventWarning: '/assets/aistudio/event-warning_e046c733.mp3',
-  tenSeconds: '/assets/aistudio/tenseconds_59aae875.mp3',
-  notify: '/assets/aistudio/notify_2e512d5d.mp3',
-  notification: '/assets/aistudio/notification_e915ed58.mp3',
-  decline: '/assets/aistudio/decline_e52c41c2.mp3',
-  drawOffer: '/assets/aistudio/drawoffer_86fe44a2.mp3',
-  scatter: '/assets/aistudio/scatter_70d52255.mp3',
-  shoutout: '/assets/aistudio/shoutout_bdffdf24.mp3',
+  moveSelf: assetUrl('assets/aistudio/move-self_935c69a3.mp3'),
+  moveOpponent: assetUrl('assets/aistudio/move-opponent_2efcd08c.mp3'),
+  capture: assetUrl('assets/aistudio/capture_a643e9f6.mp3'),
+  check: assetUrl('assets/aistudio/move-check_0feead08.mp3'),
+  castle: assetUrl('assets/aistudio/castle_c98d6290.mp3'),
+  promote: assetUrl('assets/aistudio/promote_1e064806.mp3'),
+  premove: assetUrl('assets/aistudio/premove_1edc8968.mp3'),
+  illegal: assetUrl('assets/aistudio/illegal_d344fd3a.mp3'),
+  correct: assetUrl('assets/aistudio/correct_22c6f9f9.mp3'),
+  puzzleCorrect: assetUrl('assets/aistudio/puzzle-correct_70a61eae.mp3'),
+  puzzleCorrect2: assetUrl('assets/aistudio/puzzle-correct-2_d00122c0.mp3'),
+  puzzleWrong: assetUrl('assets/aistudio/puzzle-wrong_3fe88bd4.mp3'),
+  incorrect: assetUrl('assets/aistudio/incorrect_667cea0d.mp3'),
+  lessonPass: assetUrl('assets/aistudio/lesson-pass_886ba1bf.mp3'),
+  lessonFail: assetUrl('assets/aistudio/lesson-fail_c214f01c.mp3'),
+  achievement: assetUrl('assets/aistudio/achievement_823458df.mp3'),
+  gameStart: assetUrl('assets/aistudio/game-start_d2ee0cdf.mp3'),
+  gameEnd: assetUrl('assets/aistudio/game-end_46aab75c.mp3'),
+  gameWin: assetUrl('assets/aistudio/game-win_ff1a429c.mp3'),
+  gameWinLong: assetUrl('assets/aistudio/game-win-long_8263fd48.mp3'),
+  gameLose: assetUrl('assets/aistudio/game-lose_902596c1.mp3'),
+  gameLoseLong: assetUrl('assets/aistudio/game-lose-long_6d6e8bd7.mp3'),
+  gameDraw: assetUrl('assets/aistudio/game-draw_5b315c14.mp3'),
+  eventStart: assetUrl('assets/aistudio/event-start_9c7d2eb4.mp3'),
+  eventEnd: assetUrl('assets/aistudio/event-end_bd789fff.mp3'),
+  eventWarning: assetUrl('assets/aistudio/event-warning_e046c733.mp3'),
+  tenSeconds: assetUrl('assets/aistudio/tenseconds_59aae875.mp3'),
+  notify: assetUrl('assets/aistudio/notify_2e512d5d.mp3'),
+  notification: assetUrl('assets/aistudio/notification_e915ed58.mp3'),
+  decline: assetUrl('assets/aistudio/decline_e52c41c2.mp3'),
+  drawOffer: assetUrl('assets/aistudio/drawoffer_86fe44a2.mp3'),
+  scatter: assetUrl('assets/aistudio/scatter_70d52255.mp3'),
+  shoutout: assetUrl('assets/aistudio/shoutout_bdffdf24.mp3'),
 } as const;
 
 type SoundKey = keyof typeof SOUND_FILES;
@@ -48,20 +56,186 @@ export const DEFAULT_VOLUME_SETTINGS: VolumeSettings = {
   events: 0.8,
 };
 
+const PRIORITY_KEYS: SoundKey[] = [
+  'moveSelf',
+  'moveOpponent',
+  'capture',
+  'check',
+  'castle',
+  'promote',
+  'correct',
+  'puzzleCorrect',
+  'puzzleCorrect2',
+  'puzzleWrong',
+];
+
 function clamp01(v: number): number {
   if (!Number.isFinite(v)) return 0;
   return Math.max(0, Math.min(1, v));
 }
 
+function decodeAudioBuffer(ctx: AudioContext, data: ArrayBuffer): Promise<AudioBuffer> {
+  return new Promise((resolve, reject) => {
+    try {
+      const copy = data.slice(0);
+      const maybePromise = ctx.decodeAudioData(
+        copy,
+        (decoded) => resolve(decoded),
+        (err) => reject(err ?? new Error('decodeAudioData failed'))
+      );
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        maybePromise.then(resolve, reject);
+      }
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
 /**
- * Sample-based audio engine backed by the user's attached MP3 sound pack.
- * Supports independent per-category volume mixing and overlapping playback.
+ * Low-latency Web Audio API sound engine routed through three category GainNodes
+ * (moves, puzzles, events) into a master GainNode, with automatic iOS gesture
+ * unlocking and HTMLAudioElement fallback if Web Audio decode or context resume fails.
  */
 class SoundEngine {
   private settings: VolumeSettings = { ...DEFAULT_VOLUME_SETTINGS };
-  private cache = new Map<SoundKey, HTMLAudioElement>();
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private categoryGains: Record<SoundCategory, GainNode> | null = null;
+  private bufferCache = new Map<SoundKey, AudioBuffer>();
+  private loadingPromises = new Map<SoundKey, Promise<AudioBuffer | null>>();
+  private htmlAudioPool = new Map<SoundKey, HTMLAudioElement>();
   private preloaded = false;
   private solveToggle = false;
+  private unlockListenersBound = false;
+  private hasUserGesture = false;
+
+  constructor() {
+    this.bindGestureUnlock();
+  }
+
+  private configureAudioSession(): void {
+    try {
+      const nav = navigator as unknown as { audioSession?: { type: string } };
+      if (nav?.audioSession && nav.audioSession.type !== 'playback') {
+        nav.audioSession.type = 'playback';
+      }
+    } catch {
+      // Ignore if AudioSession API is unsupported
+    }
+  }
+
+  private unlockContextNow(): AudioContext | null {
+    this.configureAudioSession();
+    const ctx = this.ensureContext();
+    if (!ctx) return null;
+
+    if (ctx.state !== 'running') {
+      ctx.resume().catch(() => {
+        // Ignore resume errors
+      });
+    }
+
+    // Play a 1-sample silent buffer inside the gesture to unlock iOS WebKit audio output
+    try {
+      const silent = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = silent;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {
+      // Ignore silent unlock failure
+    }
+
+    return ctx;
+  }
+
+  private bindGestureUnlock(): void {
+    if (typeof window === 'undefined' || this.unlockListenersBound) return;
+    this.unlockListenersBound = true;
+
+    const unlock = () => {
+      this.hasUserGesture = true;
+      if (!this.ctx || this.ctx.state !== 'running') {
+        this.unlockContextNow();
+      }
+      if (!this.preloaded) {
+        this.preload();
+      }
+    };
+
+    window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
+    window.addEventListener('pointerup', unlock, { capture: true, passive: true });
+    window.addEventListener('click', unlock, { capture: true, passive: true });
+    window.addEventListener('touchstart', unlock, { capture: true, passive: true });
+    window.addEventListener('touchend', unlock, { capture: true, passive: true });
+    window.addEventListener('keydown', unlock, { capture: true, passive: true });
+
+    // Re-resume after returning from lock screen / background tab (especially iOS PWA)
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && this.ctx && this.ctx.state !== 'running') {
+        this.ctx.resume().catch(() => {
+          // Will resume on next pointer/key gesture
+        });
+      }
+    });
+  }
+
+  private ensureContext(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    if (this.ctx) return this.ctx;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
+
+    try {
+      const ctx = new AudioCtx();
+      const master = ctx.createGain();
+      const moves = ctx.createGain();
+      const puzzles = ctx.createGain();
+      const events = ctx.createGain();
+
+      const masterVal = this.settings.muted ? 0 : this.settings.master;
+      master.gain.value = masterVal;
+      moves.gain.value = this.settings.moves;
+      puzzles.gain.value = this.settings.puzzles;
+      events.gain.value = this.settings.events;
+
+      moves.connect(master);
+      puzzles.connect(master);
+      events.connect(master);
+      master.connect(ctx.destination);
+
+      this.ctx = ctx;
+      this.masterGain = master;
+      this.categoryGains = { moves, puzzles, events };
+      return ctx;
+    } catch {
+      return null;
+    }
+  }
+
+  private applyGains(): void {
+    if (!this.ctx || !this.masterGain || !this.categoryGains) return;
+    const masterVal = this.settings.muted ? 0 : this.settings.master;
+    if (this.ctx.state !== 'running') {
+      this.masterGain.gain.value = masterVal;
+      this.categoryGains.moves.gain.value = this.settings.moves;
+      this.categoryGains.puzzles.gain.value = this.settings.puzzles;
+      this.categoryGains.events.gain.value = this.settings.events;
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const apply = (param: AudioParam, val: number) => {
+      param.cancelScheduledValues(now);
+      param.setValueAtTime(val, now);
+    };
+    apply(this.masterGain.gain, masterVal);
+    apply(this.categoryGains.moves.gain, this.settings.moves);
+    apply(this.categoryGains.puzzles.gain, this.settings.puzzles);
+    apply(this.categoryGains.events.gain, this.settings.events);
+  }
 
   setVolumeSettings(next: VolumeSettings): void {
     this.settings = {
@@ -71,6 +245,7 @@ class SoundEngine {
       puzzles: clamp01(next.puzzles),
       events: clamp01(next.events),
     };
+    this.applyGains();
   }
 
   getVolumeSettings(): VolumeSettings {
@@ -79,89 +254,194 @@ class SoundEngine {
 
   setMuted(muted: boolean): void {
     this.settings.muted = muted;
+    this.applyGains();
   }
 
-  /** Lazily preload commonly used sounds into browser cache for instant move feedback */
+  /** Lazily preload & decode core move and puzzle audio buffers */
   preload(): void {
-    if (this.preloaded || typeof Audio === 'undefined') return;
+    if (this.preloaded || typeof window === 'undefined') return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
     this.preloaded = true;
-    const priorityKeys: SoundKey[] = [
-      'moveSelf',
-      'moveOpponent',
-      'capture',
-      'check',
-      'castle',
-      'promote',
-      'correct',
-      'puzzleCorrect',
-      'puzzleCorrect2',
-      'puzzleWrong',
-    ];
-    for (const key of priorityKeys) {
-      this.getAudio(key);
+    for (const key of PRIORITY_KEYS) {
+      void this.loadBuffer(key);
     }
   }
 
-  private getAudio(key: SoundKey): HTMLAudioElement | null {
-    if (typeof Audio === 'undefined') return null;
-    let base = this.cache.get(key);
-    if (!base) {
-      try {
+  private loadBuffer(key: SoundKey): Promise<AudioBuffer | null> {
+    const cached = this.bufferCache.get(key);
+    if (cached) return Promise.resolve(cached);
+
+    const pending = this.loadingPromises.get(key);
+    if (pending) return pending;
+
+    const ctx = this.ensureContext();
+    if (!ctx || typeof fetch === 'undefined') return Promise.resolve(null);
+
+    const promise = fetch(SOUND_FILES[key], { credentials: 'same-origin' })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.arrayBuffer();
+      })
+      .then((arr) => decodeAudioBuffer(ctx, arr))
+      .then((decoded) => {
+        this.bufferCache.set(key, decoded);
+        this.loadingPromises.delete(key);
+        return decoded;
+      })
+      .catch(() => {
+        this.loadingPromises.delete(key);
+        return null;
+      });
+
+    this.loadingPromises.set(key, promise);
+    return promise;
+  }
+
+  private playHtmlAudioFallback(key: SoundKey, category: SoundCategory, gainTrim = 1): void {
+    if (typeof window === 'undefined' || typeof Audio === 'undefined' || this.settings.muted) {
+      return;
+    }
+    const vol = clamp01(this.settings.master * this.settings[category] * gainTrim);
+    if (vol <= 0.005) return;
+
+    try {
+      let base = this.htmlAudioPool.get(key);
+      if (!base) {
         base = new Audio(SOUND_FILES[key]);
         base.preload = 'auto';
-        this.cache.set(key, base);
-      } catch {
-        return null;
+        this.htmlAudioPool.set(key, base);
       }
+      const instance = base.cloneNode(true) as HTMLAudioElement;
+      instance.volume = vol;
+      instance.play().catch(() => {
+        // Ignore browser autoplay rejection before user gesture
+      });
+    } catch {
+      // Ignore HTMLAudioElement errors
     }
-    return base;
+  }
+
+  private startBufferNode(
+    ctx: AudioContext,
+    buffer: AudioBuffer,
+    category: SoundCategory,
+    gainTrim: number
+  ): boolean {
+    if (!this.categoryGains || this.settings.muted) return false;
+    try {
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      if (Math.abs(gainTrim - 1) > 0.005) {
+        const trimNode = ctx.createGain();
+        trimNode.gain.value = clamp01(gainTrim);
+        source.connect(trimNode);
+        trimNode.connect(this.categoryGains[category]);
+      } else {
+        source.connect(this.categoryGains[category]);
+      }
+      source.start(0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private playBuffer(
+    key: SoundKey,
+    buffer: AudioBuffer,
+    category: SoundCategory,
+    gainTrim = 1
+  ): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.categoryGains || this.settings.muted) return;
+
+    if (ctx.state === 'running') {
+      if (!this.startBufferNode(ctx, buffer, category, gainTrim)) {
+        this.playHtmlAudioFallback(key, category, gainTrim);
+      }
+      return;
+    }
+
+    // Context is suspended or interrupted: resume first, then start buffer (or fallback)
+    ctx
+      .resume()
+      .then(() => {
+        if (ctx.state === 'running') {
+          this.applyGains();
+          if (!this.startBufferNode(ctx, buffer, category, gainTrim)) {
+            this.playHtmlAudioFallback(key, category, gainTrim);
+          }
+        } else {
+          this.playHtmlAudioFallback(key, category, gainTrim);
+        }
+      })
+      .catch(() => {
+        this.playHtmlAudioFallback(key, category, gainTrim);
+      });
   }
 
   private play(key: SoundKey, category: SoundCategory, gainTrim = 1): void {
     if (typeof window === 'undefined' || this.settings.muted) return;
-    const volume = clamp01(this.settings.master * this.settings[category] * gainTrim);
-    if (volume <= 0.005) return;
+    if (this.settings.master <= 0.005 || this.settings[category] <= 0.005) return;
+
+    // Avoid creating a permanently suspended AudioContext before the user has interacted
+    if (!this.hasUserGesture && !this.ctx) {
+      return;
+    }
+
+    this.configureAudioSession();
+    const ctx = this.ensureContext();
+    if (!ctx) {
+      this.playHtmlAudioFallback(key, category, gainTrim);
+      return;
+    }
 
     this.preload();
-    const base = this.getAudio(key);
-    if (!base) return;
 
-    try {
-      const node = base.cloneNode(true) as HTMLAudioElement;
-      node.volume = volume;
-      const playPromise = node.play();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch(() => {
-          // Ignore autoplay restriction errors before user gesture
-        });
-      }
-    } catch {
-      // Fail silently if playback is blocked
+    const cached = this.bufferCache.get(key);
+    if (cached) {
+      this.playBuffer(key, cached, category, gainTrim);
+      return;
     }
+
+    void this.loadBuffer(key).then((decoded) => {
+      if (decoded) {
+        this.playBuffer(key, decoded, category, gainTrim);
+      } else {
+        this.playHtmlAudioFallback(key, category, gainTrim);
+      }
+    });
   }
 
   // ---- Move category ----
   playMove(): void {
+    triggerHaptic('move');
     this.play('moveSelf', 'moves');
   }
 
   playMoveOpponent(): void {
+    triggerHaptic('move');
     this.play('moveOpponent', 'moves');
   }
 
   playCapture(): void {
+    triggerHaptic('capture');
     this.play('capture', 'moves');
   }
 
   playCheck(): void {
+    triggerHaptic('check');
     this.play('check', 'moves');
   }
 
   playCastle(): void {
+    triggerHaptic('move');
     this.play('castle', 'moves');
   }
 
   playPromote(): void {
+    triggerHaptic('capture');
     this.play('promote', 'moves');
   }
 
@@ -170,24 +450,29 @@ class SoundEngine {
   }
 
   playIllegal(): void {
+    triggerHaptic('wrong');
     this.play('illegal', 'moves');
   }
 
   // ---- Puzzle category ----
   playCorrect(): void {
+    triggerHaptic('move');
     this.play('correct', 'puzzles');
   }
 
   playSuccess(): void {
+    triggerHaptic('success');
     this.solveToggle = !this.solveToggle;
     this.play(this.solveToggle ? 'puzzleCorrect' : 'puzzleCorrect2', 'puzzles');
   }
 
   playWrong(): void {
+    triggerHaptic('wrong');
     this.play('puzzleWrong', 'puzzles');
   }
 
   playIncorrect(): void {
+    triggerHaptic('wrong');
     this.play('incorrect', 'puzzles');
   }
 
@@ -209,18 +494,22 @@ class SoundEngine {
   }
 
   playGameEnd(): void {
+    triggerHaptic('end');
     this.play('gameEnd', 'events');
   }
 
   playGameWin(): void {
+    triggerHaptic('success');
     this.play('gameWin', 'events');
   }
 
   playGameLose(): void {
+    triggerHaptic('wrong');
     this.play('gameLose', 'events');
   }
 
   playGameDraw(): void {
+    triggerHaptic('end');
     this.play('gameDraw', 'events');
   }
 
@@ -266,6 +555,8 @@ class SoundEngine {
 
   /** Play a representative sample sound for a given mixer category */
   previewCategory(category: SoundCategory): void {
+    this.hasUserGesture = true;
+    this.unlockContextNow();
     if (category === 'moves') this.play('moveSelf', 'moves');
     else if (category === 'puzzles') this.play('puzzleCorrect', 'puzzles');
     else this.play('achievement', 'events');

@@ -32,9 +32,16 @@ export interface ThreatMoveResult {
   san: string;
 }
 
+const BASE_URL = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
+
+function assetUrl(relativePath: string): string {
+  const base = BASE_URL.endsWith('/') ? BASE_URL : `${BASE_URL}/`;
+  return `${base}${relativePath.replace(/^\/+/, '')}`;
+}
+
 const WORKER_URLS: Record<StockfishVariant, string> = {
-  lite: '/stockfish/stockfish-19-lite-single.js',
-  full: '/stockfish/stockfish-19-single.js',
+  lite: assetUrl('stockfish/stockfish-19-lite-single.js'),
+  full: assetUrl('stockfish/stockfish-19-single.js'),
 };
 
 function flipFenTurn(fen: string): string | null {

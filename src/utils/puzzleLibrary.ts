@@ -1,0 +1,147 @@
+import { Puzzle, PuzzleDeckFilter, StoredPuzzleEntry } from '../types/chess';
+
+const SAVED_PUZZLES_KEY = 'tactica_saved_puzzles_v1';
+const MISSED_PUZZLES_KEY = 'tactica_missed_puzzles_v1';
+const MAX_DECK_SIZE = 150;
+
+export interface PuzzleLibraryState {
+  saved: StoredPuzzleEntry[];
+  missed: StoredPuzzleEntry[];
+}
+
+function isValidPuzzle(raw: unknown): raw is Puzzle {
+  if (!raw || typeof raw !== 'object') return false;
+  const p = raw as Partial<Puzzle>;
+  return (
+    typeof p.id === 'string' &&
+    typeof p.fen === 'string' &&
+    (p.turn === 'w' || p.turn === 'b') &&
+    Array.isArray(p.solution) &&
+    p.solution.length > 0 &&
+    typeof p.fenHash === 'string' &&
+    (p.difficulty === 'easy' || p.difficulty === 'medium' || p.difficulty === 'hard') &&
+    typeof p.motif === 'string' &&
+    typeof p.motifKey === 'string'
+  );
+}
+
+export function sanitizeStoredPuzzleList(raw: unknown): StoredPuzzleEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: StoredPuzzleEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const entry = item as Partial<StoredPuzzleEntry>;
+    if (!isValidPuzzle(entry.puzzle)) continue;
+    const hash = entry.puzzle.fenHash;
+    if (seen.has(hash)) continue;
+    seen.add(hash);
+    out.push({
+      puzzle: entry.puzzle,
+      addedAt:
+        typeof entry.addedAt === 'string' && entry.addedAt.length <= 64
+          ? entry.addedAt
+          : new Date().toISOString(),
+      missCount:
+        typeof entry.missCount === 'number' && Number.isFinite(entry.missCount)
+          ? Math.max(0, Math.min(999, Math.round(entry.missCount)))
+          : undefined,
+    });
+    if (out.length >= MAX_DECK_SIZE) break;
+  }
+  return out;
+}
+
+function readList(key: string): StoredPuzzleEntry[] {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    return sanitizeStoredPuzzleList(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+function writeList(key: string, items: StoredPuzzleEntry[]): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(items.slice(0, MAX_DECK_SIZE)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadPuzzleLibrary(): PuzzleLibraryState {
+  return {
+    saved: readList(SAVED_PUZZLES_KEY),
+    missed: readList(MISSED_PUZZLES_KEY),
+  };
+}
+
+export function savePuzzleLibrary(lib: PuzzleLibraryState): void {
+  writeList(SAVED_PUZZLES_KEY, lib.saved);
+  writeList(MISSED_PUZZLES_KEY, lib.missed);
+}
+
+export function toggleSavedPuzzle(
+  current: StoredPuzzleEntry[],
+  puzzle: Puzzle
+): { list: StoredPuzzleEntry[]; isSaved: boolean } {
+  const existingIdx = current.findIndex((e) => e.puzzle.fenHash === puzzle.fenHash);
+  if (existingIdx !== -1) {
+    const next = current.filter((_, i) => i !== existingIdx);
+    writeList(SAVED_PUZZLES_KEY, next);
+    return { list: next, isSaved: false };
+  }
+  const next: StoredPuzzleEntry[] = [
+    { puzzle, addedAt: new Date().toISOString() },
+    ...current,
+  ].slice(0, MAX_DECK_SIZE);
+  writeList(SAVED_PUZZLES_KEY, next);
+  return { list: next, isSaved: true };
+}
+
+export function recordMissedPuzzle(
+  current: StoredPuzzleEntry[],
+  puzzle: Puzzle
+): StoredPuzzleEntry[] {
+  const existingIdx = current.findIndex((e) => e.puzzle.fenHash === puzzle.fenHash);
+  const now = new Date().toISOString();
+  let next: StoredPuzzleEntry[];
+  if (existingIdx !== -1) {
+    const existing = current[existingIdx];
+    const updated: StoredPuzzleEntry = {
+      puzzle,
+      addedAt: now,
+      missCount: (existing.missCount ?? 1) + 1,
+    };
+    next = [updated, ...current.filter((_, i) => i !== existingIdx)];
+  } else {
+    next = [{ puzzle, addedAt: now, missCount: 1 }, ...current];
+  }
+  next = next.slice(0, MAX_DECK_SIZE);
+  writeList(MISSED_PUZZLES_KEY, next);
+  return next;
+}
+
+export function removeMissedPuzzle(
+  current: StoredPuzzleEntry[],
+  fenHash: string
+): StoredPuzzleEntry[] {
+  const next = current.filter((e) => e.puzzle.fenHash !== fenHash);
+  if (next.length === current.length) return current;
+  writeList(MISSED_PUZZLES_KEY, next);
+  return next;
+}
+
+export function pickNextDeckPuzzle(
+  filter: Exclude<PuzzleDeckFilter, 'all'>,
+  library: PuzzleLibraryState,
+  currentHash?: string | null
+): Puzzle | null {
+  const list = filter === 'saved' ? library.saved : library.missed;
+  if (list.length === 0) return null;
+  if (!currentHash) return list[0].puzzle;
+  const idx = list.findIndex((e) => e.puzzle.fenHash === currentHash);
+  if (idx === -1) return list[0].puzzle;
+  return list[(idx + 1) % list.length].puzzle;
+}

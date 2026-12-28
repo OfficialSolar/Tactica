@@ -4,9 +4,12 @@ import { FastBoard } from './fastBoard';
 import { createMotifScheduler, generatePuzzleForDifficulty } from './generator';
 import { hasMateInOne, analyzeRootMoves, MATE_THRESHOLD } from './search';
 import {
+  DRAW_SAVE_MIN_BEST_CP,
   MAX_STARTING_MATERIAL_ADV_CP,
   MAX_STARTING_MATERIAL_DEF_CP,
   MIN_TERMINATION_GAIN_CP,
+  normalizeFenHash,
+  opponentAllRepliesForceDraw,
 } from './validator';
 
 export interface PuzzleAuditIssue {
@@ -16,15 +19,32 @@ export interface PuzzleAuditIssue {
   reason: string;
 }
 
+export interface TierVerifyStats {
+  generated: number;
+  passed: number;
+  failed: number;
+  mates: number;
+  nonMates: number;
+  drawSaves: number;
+  selfPlay: number;
+  withSetupMove: number;
+}
+
 export interface DebugVerifySummary {
   total: number;
   passed: number;
   failed: number;
-  byDifficulty: Record<Difficulty, { generated: number; passed: number; failed: number }>;
+  mates: number;
+  nonMates: number;
+  drawSaves: number;
+  selfPlay: number;
+  withSetupMove: number;
+  byDifficulty: Record<Difficulty, TierVerifyStats>;
   issues: PuzzleAuditIssue[];
 }
 
 function isSacrificeOrDeficitMotif(puzzle: Puzzle): boolean {
+  if (puzzle.goal === 'draw-save' || puzzle.metrics.isDrawSave) return true;
   if (puzzle.metrics.firstMoveIsSacrifice) return true;
   if (puzzle.metrics.isMate) return true;
   if (puzzle.metrics.hasUnderpromotion) return true;
@@ -45,22 +65,28 @@ function isSacrificeOrDeficitMotif(puzzle: Puzzle): boolean {
     k.includes('quiet') ||
     k.includes('interference') ||
     k.includes('double_threat') ||
+    k.includes('stalemate') ||
+    k.includes('perpetual') ||
     h.includes('mate') ||
     h.includes('promotion') ||
     h.includes('sacrifice') ||
-    h.includes('underpromotion')
+    h.includes('underpromotion') ||
+    h.includes('stalemate') ||
+    h.includes('perpetual')
   );
 }
 
 /**
  * Validates all strict invariants on a single generated puzzle:
- * 1. Never ends on a non-mate check
- * 2. Every move in solution is strictly legal and produces checkmate OR a winning gain >= +300cp vs best defense
+ * 1. Never ends on a non-mate check (unless draw-save forced stalemate / perpetual repetition)
+ * 2. Every move in solution is strictly legal and produces checkmate, a winning gain >= +300cp,
+ *    or (for draw-save) a forced draw / perpetual / defensive survival
  * 3. No immediate opponent checkmate (mate-in-1) after the solution ends
  * 4. Starting material imbalance is within tolerance before move 1
  */
 export function auditPuzzleInvariants(puzzle: Puzzle): string[] {
   const errors: string[] = [];
+  const isDrawSave = puzzle.goal === 'draw-save';
 
   // 4. Starting material balance
   const startFast = new FastBoard(puzzle.fen);
@@ -70,6 +96,23 @@ export function auditPuzzleInvariants(puzzle: Puzzle): string[] {
   }
   if (!isSacrificeOrDeficitMotif(puzzle) && startMat < MAX_STARTING_MATERIAL_DEF_CP) {
     errors.push(`Starting material too low for non-sacrifice motif: ${startMat}cp`);
+  }
+
+  // Validate preSetupFen -> setupMove -> fen if present
+  if (puzzle.preSetupFen && puzzle.setupMove) {
+    try {
+      const preChess = new Chess(puzzle.preSetupFen);
+      const appliedSetup = preChess.move({
+        from: puzzle.setupMove.from,
+        to: puzzle.setupMove.to,
+        promotion: puzzle.setupMove.promotion,
+      });
+      if (!appliedSetup || normalizeFenHash(preChess.fen()) !== normalizeFenHash(puzzle.fen)) {
+        errors.push(`Invalid setup move transition from preSetupFen to fen`);
+      }
+    } catch {
+      errors.push(`Invalid preSetupFen or setupMove`);
+    }
   }
 
   // 2. Replay every move strictly
@@ -84,6 +127,10 @@ export function auditPuzzleInvariants(puzzle: Puzzle): string[] {
     errors.push(`Invalid solution length: ${puzzle.solution.length} (must be odd and > 0)`);
   }
 
+  const seenPositions = new Map<string, number>();
+  const startBoardKey = chess.fen().split(' ').slice(0, 3).join(' ');
+  seenPositions.set(startBoardKey, 1);
+
   for (let i = 0; i < puzzle.solution.length; i++) {
     const mv = puzzle.solution[i];
     try {
@@ -96,6 +143,8 @@ export function auditPuzzleInvariants(puzzle: Puzzle): string[] {
         errors.push(`Illegal move at ply ${i + 1}: ${mv.uci}`);
         return errors;
       }
+      const key = chess.fen().split(' ').slice(0, 3).join(' ');
+      seenPositions.set(key, (seenPositions.get(key) ?? 0) + 1);
     } catch {
       errors.push(`Illegal move exception at ply ${i + 1}: ${mv.uci}`);
       return errors;
@@ -104,8 +153,34 @@ export function auditPuzzleInvariants(puzzle: Puzzle): string[] {
 
   const isMate = chess.isCheckmate();
   const inCheck = chess.inCheck();
+  const endKey = chess.fen().split(' ').slice(0, 3).join(' ');
+  const isPerpetualRep = (seenPositions.get(endKey) ?? 0) >= 2;
+  const forcesStalemate = isDrawSave && opponentAllRepliesForceDraw(chess.fen());
 
-  // 1. Never end on a non-mate check
+  if (isDrawSave) {
+    if (chess.isStalemate() || chess.isDraw() || forcesStalemate || isPerpetualRep) {
+      return errors;
+    }
+    if (inCheck) {
+      errors.push(`Draw-save puzzle ends in unresolved non-perpetual check`);
+      return errors;
+    }
+    if (hasMateInOne(chess.fen())) {
+      errors.push(`Opponent has immediate mate-in-1 after draw-save solution ends`);
+      return errors;
+    }
+    const oppAnalysis = analyzeRootMoves(chess.fen(), 4, 400000);
+    if (!oppAnalysis || oppAnalysis.aborted) {
+      errors.push(`Could not verify opponent reply at draw-save end position`);
+    } else if (oppAnalysis.bestMove.score >= MATE_THRESHOLD) {
+      errors.push(`Opponent has forced mate after draw-save solution ends`);
+    } else if (-oppAnalysis.bestMove.score < DRAW_SAVE_MIN_BEST_CP) {
+      errors.push(`Draw-save final eval too low: ${-oppAnalysis.bestMove.score}cp`);
+    }
+    return errors;
+  }
+
+  // 1. Never end on a non-mate check (winning puzzles)
   if (!isMate && inCheck) {
     errors.push(`Puzzle ends on a non-mate check (${puzzle.solution[puzzle.solution.length - 1]?.san})`);
   }
@@ -145,17 +220,30 @@ export function auditPuzzleInvariants(puzzle: Puzzle): string[] {
   return errors;
 }
 
+function emptyTierStats(): TierVerifyStats {
+  return {
+    generated: 0,
+    passed: 0,
+    failed: 0,
+    mates: 0,
+    nonMates: 0,
+    drawSaves: 0,
+    selfPlay: 0,
+    withSetupMove: 0,
+  };
+}
+
 /**
- * Generates 30 puzzles (10 Easy, 10 Medium, 10 Hard) and asserts all invariants.
+ * Generates N puzzles per difficulty tier and asserts all invariants plus mix metrics.
  */
 export function runDebugPuzzleValidation(perTier = 10): DebugVerifySummary {
   const seen = new Set<string>();
   const scheduler = createMotifScheduler();
   const issues: PuzzleAuditIssue[] = [];
-  const byDifficulty: Record<Difficulty, { generated: number; passed: number; failed: number }> = {
-    easy: { generated: 0, passed: 0, failed: 0 },
-    medium: { generated: 0, passed: 0, failed: 0 },
-    hard: { generated: 0, passed: 0, failed: 0 },
+  const byDifficulty: Record<Difficulty, TierVerifyStats> = {
+    easy: emptyTierStats(),
+    medium: emptyTierStats(),
+    hard: emptyTierStats(),
   };
 
   const tiers: Difficulty[] = ['easy', 'medium', 'hard'];
@@ -173,12 +261,19 @@ export function runDebugPuzzleValidation(perTier = 10): DebugVerifySummary {
         });
         continue;
       }
-      byDifficulty[tier].generated++;
+      const stat = byDifficulty[tier];
+      stat.generated++;
+      if (p.metrics.isMate) stat.mates++;
+      else stat.nonMates++;
+      if (p.goal === 'draw-save') stat.drawSaves++;
+      if (p.source === 'self-play') stat.selfPlay++;
+      if (p.preSetupFen && p.setupMove) stat.withSetupMove++;
+
       const errs = auditPuzzleInvariants(p);
       if (errs.length === 0) {
-        byDifficulty[tier].passed++;
+        stat.passed++;
       } else {
-        byDifficulty[tier].failed++;
+        stat.failed++;
         for (const reason of errs) {
           issues.push({
             puzzleId: p.id,
@@ -194,6 +289,25 @@ export function runDebugPuzzleValidation(perTier = 10): DebugVerifySummary {
   const total = perTier * tiers.length;
   const passed = byDifficulty.easy.passed + byDifficulty.medium.passed + byDifficulty.hard.passed;
   const failed = total - passed;
+  const mates = byDifficulty.easy.mates + byDifficulty.medium.mates + byDifficulty.hard.mates;
+  const nonMates = byDifficulty.easy.nonMates + byDifficulty.medium.nonMates + byDifficulty.hard.nonMates;
+  const drawSaves = byDifficulty.easy.drawSaves + byDifficulty.medium.drawSaves + byDifficulty.hard.drawSaves;
+  const selfPlay = byDifficulty.easy.selfPlay + byDifficulty.medium.selfPlay + byDifficulty.hard.selfPlay;
+  const withSetupMove =
+    byDifficulty.easy.withSetupMove +
+    byDifficulty.medium.withSetupMove +
+    byDifficulty.hard.withSetupMove;
 
-  return { total, passed, failed, byDifficulty, issues };
+  return {
+    total,
+    passed,
+    failed,
+    mates,
+    nonMates,
+    drawSaves,
+    selfPlay,
+    withSetupMove,
+    byDifficulty,
+    issues,
+  };
 }

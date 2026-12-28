@@ -1,24 +1,36 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, X } from 'lucide-react';
-import { Difficulty, SessionStats } from '../types/chess';
+import { ArrowRight, ExternalLink, Trash2, X } from 'lucide-react';
+import { Difficulty, SavedGameRecord, SessionStats } from '../types/chess';
+import { formatRelativeDate } from '../utils/gameArchive';
 import { getWeakestMotifs } from '../utils/stats';
+import { useConfirmAction } from '../utils/useConfirmAction';
 
 interface StatsDrawerProps {
   open: boolean;
   stats: SessionStats;
+  savedGames: SavedGameRecord[];
   activeDrillMotifKey: string | null;
   onClose: () => void;
   onStartWeaknessDrill: (motifKey: string, label: string, difficulty: Difficulty) => void;
+  onOpenSavedGameInAnalysis: (pgn: string) => void;
+  onDeleteSavedGame: (id: string) => void;
+  onClearSavedGames: () => void;
 }
 
 export const StatsDrawer: React.FC<StatsDrawerProps> = ({
   open,
   stats,
+  savedGames,
   activeDrillMotifKey,
   onClose,
   onStartWeaknessDrill,
+  onOpenSavedGameInAnalysis,
+  onDeleteSavedGame,
+  onClearSavedGames,
 }) => {
+  const [activeTab, setActiveTab] = useState<'stats' | 'history'>('stats');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const clearConfirm = useConfirmAction(onClearSavedGames, 3000);
 
   useEffect(() => {
     if (!open) return;
@@ -104,7 +116,7 @@ export const StatsDrawer: React.FC<StatsDrawerProps> = ({
         {/* Drawer Header */}
         <div className="px-6 h-14 flex items-center justify-between border-b border-[#E4E7EC] dark:border-[#262C36] shrink-0">
           <h2 className="text-sm font-semibold tracking-tight text-[#111827] dark:text-[#F0F3F7]">
-            Progress &amp; Stats
+            {activeTab === 'stats' ? 'Progress & Stats' : 'Game History'}
           </h2>
           <button
             type="button"
@@ -116,8 +128,46 @@ export const StatsDrawer: React.FC<StatsDrawerProps> = ({
           </button>
         </div>
 
+        {/* Segmented Switcher: Stats | History */}
+        <div className="px-6 pt-3 pb-2 shrink-0 border-b border-[#ECEEEB] dark:border-[#242B35]">
+          <div
+            role="tablist"
+            aria-label="Progress and history views"
+            className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#F1F3F2] dark:bg-[#0E1116]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'stats'}
+              onClick={() => setActiveTab('stats')}
+              className={`py-1.5 px-3 text-xs font-medium rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'stats'
+                  ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
+                  : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
+              }`}
+            >
+              Stats
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'history'}
+              onClick={() => setActiveTab('history')}
+              className={`py-1.5 px-3 text-xs font-medium rounded-lg transition-all whitespace-nowrap cursor-pointer tabular-nums ${
+                activeTab === 'history'
+                  ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
+                  : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
+              }`}
+            >
+              History{savedGames.length > 0 ? ` (${savedGames.length})` : ''}
+            </button>
+          </div>
+        </div>
+
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+          {activeTab === 'stats' ? (
+            <>
           {/* 1. Personal Puzzle Elo + Sparkline */}
           <section>
             <div className="flex items-baseline justify-between gap-2">
@@ -365,6 +415,115 @@ export const StatsDrawer: React.FC<StatsDrawerProps> = ({
               </div>
             )}
           </section>
+            </>
+          ) : (
+            <section className="space-y-4">
+              {savedGames.length === 0 ? (
+                <div className="py-10 text-center space-y-1.5">
+                  <p className="text-sm font-medium text-[#111827] dark:text-[#F0F3F7]">
+                    No saved games yet
+                  </p>
+                  <p className="text-xs text-[#6B7280] dark:text-[#8B949E] leading-relaxed">
+                    Completed Local and Bot games are automatically archived here for offline replay and analysis.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-[#6B7280] dark:text-[#8B949E] tabular-nums">
+                      {savedGames.length} saved {savedGames.length === 1 ? 'game' : 'games'} (up to 50)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={clearConfirm.trigger}
+                      onBlur={clearConfirm.disarm}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
+                        clearConfirm.armed
+                          ? 'border-rose-500/50 bg-rose-500/12 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20'
+                          : 'border-[#E4E7EC] dark:border-[#30363D] text-[#525866] dark:text-[#8B949E] hover:text-rose-700 dark:hover:text-rose-300 hover:border-rose-500/35'
+                      }`}
+                    >
+                      {clearConfirm.armed ? 'Confirm?' : 'Clear All'}
+                    </button>
+                  </div>
+
+                  <div className="divide-y divide-[#ECEEEB] dark:divide-[#242B35]">
+                    {savedGames.map((game) => {
+                      const opponentLabel =
+                        game.mode === 'bot'
+                          ? `Bot${game.botElo ? ` (${game.botElo})` : ''}`
+                          : 'Local game';
+                      const fullMoves = Math.max(1, Math.ceil(game.moveCount / 2));
+                      const relDate = formatRelativeDate(game.playedAt);
+                      const outcomeClass =
+                        game.result === '1/2-1/2'
+                          ? 'text-[#525866] dark:text-[#8B949E]'
+                          : game.mode === 'bot' && game.humanSide
+                          ? (game.result === '1-0' && game.humanSide === 'w') ||
+                            (game.result === '0-1' && game.humanSide === 'b')
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-rose-700 dark:text-rose-400'
+                          : 'text-[#111827] dark:text-[#F0F3F7]';
+
+                      const metaParts = [
+                        opponentLabel,
+                        `${fullMoves} ${fullMoves === 1 ? 'move' : 'moves'}`,
+                        relDate,
+                      ].filter(Boolean);
+
+                      return (
+                        <div key={game.id} className="py-3 first:pt-1 space-y-1.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-baseline gap-2 flex-wrap">
+                                <span className={`text-xs font-semibold font-mono tabular-nums ${outcomeClass}`}>
+                                  {game.result}
+                                </span>
+                                <span className="text-xs font-medium text-[#111827] dark:text-[#F0F3F7] truncate">
+                                  {game.resultText}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-[#6B7280] dark:text-[#8B949E] leading-snug">
+                                {metaParts.join(' · ')}
+                              </div>
+                              {game.openingName && (
+                                <div className="mt-0.5 text-[11px] text-[#525866] dark:text-[#9CA3AF] truncate">
+                                  {game.openingName}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onOpenSavedGameInAnalysis(game.pgn);
+                                  onClose();
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[#E4E7EC] dark:border-[#30363D] text-[11px] font-medium text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                <span>Analyze</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteSavedGame(game.id)}
+                                aria-label={`Delete game against ${opponentLabel}`}
+                                title="Delete game"
+                                className="w-7 h-7 inline-flex items-center justify-center rounded-md text-[#6B7280] dark:text-[#8B949E] hover:text-rose-700 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </section>
+          )}
         </div>
       </aside>
     </div>

@@ -17,7 +17,15 @@ export function gradePuzzle(metrics: PuzzleMetrics): GradeResult {
   let rawElo = 700;
 
   // 1. Move depth is the primary driver of calculation difficulty
-  if (metrics.isMate && metrics.mateIn !== null) {
+  if (metrics.isDrawSave) {
+    if (metrics.playerMovesCount === 1) {
+      rawElo = 1180;
+    } else if (metrics.playerMovesCount === 2) {
+      rawElo = 1580;
+    } else {
+      rawElo = 2020 + Math.min(240, (metrics.playerMovesCount - 3) * 140);
+    }
+  } else if (metrics.isMate && metrics.mateIn !== null) {
     if (metrics.mateIn === 1) {
       rawElo = 700;
     } else if (metrics.mateIn === 2) {
@@ -67,7 +75,7 @@ export function gradePuzzle(metrics: PuzzleMetrics): GradeResult {
     rawElo -= 50;
   }
 
-  // 5. Tightness of winning margin (for non-mate tactics)
+  // 5. Tightness of winning/saving margin (for non-mate tactics)
   if (!metrics.isMate) {
     if (metrics.scoreGap < 400) {
       rawElo += 90;
@@ -95,6 +103,11 @@ export function gradePuzzle(metrics: PuzzleMetrics): GradeResult {
 }
 
 export function formatDepthLabel(metrics: PuzzleMetrics): string {
+  if (metrics.isDrawSave) {
+    return metrics.playerMovesCount === 1
+      ? '1 move to save'
+      : `${metrics.playerMovesCount} moves to draw`;
+  }
   if (metrics.isMate && metrics.mateIn !== null) {
     return `Mate in ${metrics.mateIn}`;
   }

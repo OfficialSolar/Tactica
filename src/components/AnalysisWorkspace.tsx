@@ -9,9 +9,6 @@ import {
   ChevronRight,
   Copy,
   Cpu,
-  Eraser,
-  FileUp,
-  Hand,
   Loader2,
   Power,
   RefreshCw,
@@ -30,7 +27,8 @@ import {
   Side,
   StockfishVariant,
 } from '../types/chess';
-import { EngineStatus, StockfishClient } from '../engine/stockfishClient';
+import { EngineStatus } from '../engine/stockfishClient';
+import { stockfishService } from '../engine/stockfishService';
 import {
   AnalysisTree,
   START_FEN,
@@ -63,62 +61,45 @@ import {
   squareToGridCoords,
   validateEditorPosition,
 } from '../utils/boardEditor';
+import { BoardStage, EvalBarTransitionHint } from './BoardStage';
 import { BoardArrowOverlay, ChessBoard } from './ChessBoard';
 import { EvalBar } from './EvalBar';
-import { ChessPiece } from './ChessPieces';
 import { GameReviewGraph } from './GameReviewGraph';
 import { MoveBadgeGlyph, ReviewSummaryCard } from './ReviewSummaryCard';
+import { AnalysisEditorPanel, EditorTool } from './analysis/AnalysisEditorPanel';
+import { AnalysisPgnPanel } from './analysis/AnalysisPgnPanel';
+import { formatPvWithNumbers, getMoveLabelMeta } from './analysis/analysisHelpers';
 import { soundEngine } from '../utils/sound';
+import { useConfirmAction } from '../utils/useConfirmAction';
 
 type PanelTab = 'analyze' | 'editor' | 'pgn';
 
-type EditorTool =
-  | { kind: 'place'; piece: EditorPiece }
-  | { kind: 'move' }
-  | { kind: 'erase' };
-
 interface AnalysisWorkspaceProps {
   boardStyle: BoardStyle;
+  confirmPromotion?: boolean;
+  autoQueen?: boolean;
+  isActive?: boolean;
+  evalBarTransitionHint?: EvalBarTransitionHint;
+  evalBarTransitionSeq?: number;
+  onEvalBarStateChange?: (visible: boolean) => void;
   initialPgn?: string | null;
   onInitialPgnConsumed?: () => void;
 }
+
+const SF_OWNER_ID = 'analysis';
 
 const DEFAULT_DEPTH = 18;
 const MAX_DEPTH = 30;
 const REVIEW_DEPTH = 11;
 
-const PIECE_ORDER: PieceType[] = ['k', 'q', 'r', 'b', 'n', 'p'];
-
-function formatPvWithNumbers(fen: string, pvSan: string[], maxMoves = 8): string {
-  const parts = fen.split(' ');
-  let turn: Side = parts[1] === 'b' ? 'b' : 'w';
-  let moveNum = Math.max(1, parseInt(parts[5] || '1', 10) || 1);
-  const out: string[] = [];
-
-  for (let i = 0; i < Math.min(pvSan.length, maxMoves); i++) {
-    const san = pvSan[i];
-    if (turn === 'w') {
-      out.push(`${moveNum}. ${san}`);
-      turn = 'b';
-    } else {
-      if (i === 0) out.push(`${moveNum}... ${san}`);
-      else out.push(san);
-      turn = 'w';
-      moveNum++;
-    }
-  }
-  return out.join(' ');
-}
-
-function getMoveLabelMeta(fenBefore: string): { moveNum: number; isWhite: boolean } {
-  const parts = fenBefore.split(' ');
-  const isWhite = parts[1] !== 'b';
-  const moveNum = Math.max(1, parseInt(parts[5] || '1', 10) || 1);
-  return { moveNum, isWhite };
-}
-
 export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
   boardStyle,
+  confirmPromotion = false,
+  autoQueen = false,
+  isActive = true,
+  evalBarTransitionHint = 'none',
+  evalBarTransitionSeq = 0,
+  onEvalBarStateChange,
   initialPgn,
   onInitialPgnConsumed,
 }) => {
@@ -169,10 +150,9 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
   const [pgnNotice, setPgnNotice] = useState<string | null>(null);
   const [copiedFlag, setCopiedFlag] = useState<'fen' | 'pgn' | null>(null);
 
-  const clientRef = useRef<StockfishClient | null>(null);
+  const [sfReady, setSfReady] = useState<boolean>(false);
   const reviewTokenRef = useRef<number>(0);
   const isReviewingRef = useRef<boolean>(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const activeMoveBtnRef = useRef<HTMLButtonElement | null>(null);
   const movesScrollRef = useRef<HTMLDivElement | null>(null);
   const lastEvalRef = useRef<{ scoreCp: number; mateIn: number | null }>({
@@ -205,22 +185,54 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
     return findOpeningForLine(lineage);
   }, [tree, currentNode]);
 
-  // Derived board status (turn / checkmate / stalemate)
+  // Derived board status (turn / checkmate / stalemate / draw)
   const positionMeta = useMemo(() => {
+    const nonTerminal = (turn: Side, status: string) => ({
+      turn,
+      status,
+      isTerminal: false,
+      terminalResult: null as string | null,
+      terminalBadge: null as string | null,
+      terminalWinner: null as Side | null,
+      terminalScoreCp: 0,
+      terminalMateIn: null as number | null,
+    });
+
+    const drawTerminal = (turn: Side, status: string) => ({
+      turn,
+      status,
+      isTerminal: true,
+      terminalResult: '1/2-1/2',
+      terminalBadge: '½-½',
+      terminalWinner: null as Side | null,
+      terminalScoreCp: 0,
+      terminalMateIn: null as number | null,
+    });
+
     try {
       const c = new Chess(currentFen);
       const turn = c.turn() as Side;
       if (c.isCheckmate()) {
-        return { turn, status: turn === 'w' ? 'Checkmate · Black wins' : 'Checkmate · White wins' };
+        const whiteWon = turn === 'b';
+        return {
+          turn,
+          status: whiteWon ? 'Checkmate · White wins' : 'Checkmate · Black wins',
+          isTerminal: true,
+          terminalResult: whiteWon ? '1-0' : '0-1',
+          terminalBadge: whiteWon ? '1-0' : '0-1',
+          terminalWinner: (whiteWon ? 'w' : 'b') as Side | null,
+          terminalScoreCp: whiteWon ? 100000 : -100000,
+          terminalMateIn: whiteWon ? 0 : -0,
+        };
       }
-      if (c.isStalemate()) return { turn, status: 'Draw · Stalemate' };
-      if (c.isInsufficientMaterial()) return { turn, status: 'Draw · Insufficient material' };
-      if (c.isThreefoldRepetition()) return { turn, status: 'Draw · Repetition' };
-      if (c.isDraw()) return { turn, status: 'Draw' };
-      if (c.inCheck()) return { turn, status: `${turn === 'w' ? 'White' : 'Black'} to move · Check` };
-      return { turn, status: `${turn === 'w' ? 'White' : 'Black'} to move` };
+      if (c.isStalemate()) return drawTerminal(turn, 'Draw · Stalemate');
+      if (c.isInsufficientMaterial()) return drawTerminal(turn, 'Draw · Insufficient material');
+      if (c.isThreefoldRepetition()) return drawTerminal(turn, 'Draw · Repetition');
+      if (c.isDraw()) return drawTerminal(turn, 'Draw');
+      if (c.inCheck()) return nonTerminal(turn, `${turn === 'w' ? 'White' : 'Black'} to move · Check`);
+      return nonTerminal(turn, `${turn === 'w' ? 'White' : 'Black'} to move`);
     } catch {
-      return { turn: 'w' as Side, status: 'White to move' };
+      return nonTerminal('w', 'White to move');
     }
   }, [currentFen]);
 
@@ -245,47 +257,63 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
     return Boolean(parent && parent.children[0] !== currentNode.id);
   }, [currentNode, tree]);
 
-  // Initialize / switch Stockfish 19 worker cleanly
+  // Acquire / switch shared Stockfish 19 worker only while Analysis tab is active
   useEffect(() => {
+    if (!isActive) {
+      reviewTokenRef.current++;
+      setIsReviewing(false);
+      setSfReady(false);
+      stockfishService.release(SF_OWNER_ID);
+      return;
+    }
+
     let cancelled = false;
     // Abort any running Game Review when switching Stockfish builds
     reviewTokenRef.current++;
     setIsReviewing(false);
-
-    const client = new StockfishClient(
-      (status, message) => {
-        if (cancelled) return;
-        setEngineStatus(status);
-        if (message) setEngineStatusMessage(message);
-        else if (status === 'ready') setEngineStatusMessage('Ready');
-        else if (status === 'searching') setEngineStatusMessage('Analyzing...');
-      },
-      (payload) => {
-        if (cancelled || isReviewingRef.current) return;
-        setEngineLines(payload.lines);
-        setCurrentDepth(payload.depth);
-        setSearchFinished(payload.finished);
-      }
-    );
-
-    clientRef.current = client;
     setEngineLines([]);
     setCurrentDepth(0);
     setSearchFinished(false);
+    setSfReady(false);
 
-    client.init(variant).catch(() => {
-      // Error surfaced cleanly via onStatusCb
-    });
+    stockfishService
+      .acquire(
+        SF_OWNER_ID,
+        {
+          onStatus: (status, message) => {
+            if (cancelled) return;
+            setEngineStatus(status);
+            if (status === 'ready' || status === 'searching') {
+              setSfReady(true);
+            } else if (status === 'error' || status === 'loading') {
+              setSfReady(false);
+            }
+            if (message) setEngineStatusMessage(message);
+            else if (status === 'ready') setEngineStatusMessage('Ready');
+            else if (status === 'searching') setEngineStatusMessage('Analyzing...');
+          },
+          onUpdate: (payload) => {
+            if (cancelled || isReviewingRef.current) return;
+            setEngineLines(payload.lines);
+            setCurrentDepth(payload.depth);
+            setSearchFinished(payload.finished);
+          },
+        },
+        variant
+      )
+      .then(() => {
+        if (!cancelled) setSfReady(true);
+      })
+      .catch(() => {
+        if (!cancelled) setSfReady(false);
+      });
 
     return () => {
       cancelled = true;
       reviewTokenRef.current++;
-      client.dispose();
-      if (clientRef.current === client) {
-        clientRef.current = null;
-      }
+      stockfishService.release(SF_OWNER_ID);
     };
-  }, [variant]);
+  }, [isActive, variant]);
 
   // Reset target depth back to DEFAULT_DEPTH whenever position changes
   useEffect(() => {
@@ -295,12 +323,21 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
 
   // Drive live Stockfish analysis whenever position, engine toggle, depth, or tab changes
   useEffect(() => {
-    const client = clientRef.current;
-    if (!client) return;
+    if (positionMeta.isTerminal) {
+      if (isActive && sfReady && !isReviewing) {
+        stockfishService.stop(SF_OWNER_ID);
+      }
+      setEngineLines([]);
+      setCurrentDepth(0);
+      setSearchFinished(true);
+      return;
+    }
+
+    if (!isActive || !sfReady) return;
 
     if (!engineEnabled || panelTab === 'editor' || isReviewing) {
       if (!isReviewing) {
-        client.stop();
+        stockfishService.stop(SF_OWNER_ID);
       }
       return;
     }
@@ -308,8 +345,18 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
     setEngineLines([]);
     setCurrentDepth(0);
     setSearchFinished(false);
-    client.analyzePosition(currentFen, targetDepth, 3);
-  }, [currentFen, engineEnabled, panelTab, targetDepth, variant, isReviewing]);
+    stockfishService.analyzePosition(SF_OWNER_ID, currentFen, targetDepth, 3);
+  }, [
+    isActive,
+    sfReady,
+    currentFen,
+    positionMeta.isTerminal,
+    engineEnabled,
+    panelTab,
+    targetDepth,
+    variant,
+    isReviewing,
+  ]);
 
   // Keep active move visible strictly inside the Moves container (never scroll the page viewport)
   useEffect(() => {
@@ -461,6 +508,8 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
     setPgnNotice(null);
   }, []);
 
+  const resetConfirm = useConfirmAction(handleResetToStart, 3000);
+
   // Go Deeper (+6 depth up to MAX_DEPTH)
   const handleGoDeeper = useCallback(() => {
     if (!engineEnabled) setEngineEnabled(true);
@@ -469,8 +518,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
 
   // Optional one-click Game Review pass over the main line
   const handleStartGameReview = useCallback(async () => {
-    const client = clientRef.current;
-    if (!client || isReviewing) return;
+    if (!isActive || !sfReady || isReviewing) return;
 
     const lineIds = getMainLineNodeIds(tree);
     if (lineIds.length < 2) return;
@@ -503,7 +551,12 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
       const node = workingTree.nodes[nodeId];
       if (!node) break;
 
-      const res = await client.evaluateSinglePosition(node.fen, REVIEW_DEPTH, 2);
+      const res = await stockfishService.evaluateSinglePosition(
+        SF_OWNER_ID,
+        node.fen,
+        REVIEW_DEPTH,
+        2
+      );
       if (reviewTokenRef.current !== token || !res) {
         setIsReviewing(false);
         return;
@@ -571,12 +624,12 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
       setIsReviewing(false);
       setHasCompletedReview(true);
     }
-  }, [tree, isReviewing]);
+  }, [isActive, sfReady, tree, isReviewing]);
 
   const handleCancelGameReview = useCallback(() => {
     reviewTokenRef.current++;
     setIsReviewing(false);
-    clientRef.current?.stop();
+    stockfishService.stop(SF_OWNER_ID);
   }, []);
 
   // Board Editor interactions
@@ -733,6 +786,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
 
   // Keyboard navigation inside Analysis tab (ArrowLeft/Right, Home/End, F to flip)
   useEffect(() => {
+    if (!isActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -757,32 +811,64 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [goPrev, goNext, goStart, goEnd]);
+  }, [isActive, goPrev, goNext, goStart, goEnd]);
 
-  // Compute EvalBar values (live line #1 -> cached node review -> smooth previous eval fallback)
+  // Compute EvalBar values (terminal result -> live line #1 -> cached node review -> smooth previous eval fallback)
   const evalBarValues = useMemo(() => {
     if (panelTab === 'editor') {
-      return { scoreCp: 0, mateIn: null as number | null, disabled: true };
+      return {
+        scoreCp: 0,
+        mateIn: null as number | null,
+        disabled: true,
+        labelOverride: undefined as string | undefined,
+      };
+    }
+    if (positionMeta.isTerminal) {
+      const next = {
+        scoreCp: positionMeta.terminalScoreCp,
+        mateIn: positionMeta.terminalMateIn,
+      };
+      lastEvalRef.current = next;
+      return {
+        ...next,
+        disabled: false,
+        labelOverride: positionMeta.terminalBadge ?? undefined,
+      };
     }
     if (engineEnabled && engineLines.length > 0) {
       const next = { scoreCp: engineLines[0].scoreCp, mateIn: engineLines[0].mateIn };
       lastEvalRef.current = next;
-      return { ...next, disabled: false };
+      return { ...next, disabled: false, labelOverride: undefined as string | undefined };
     }
     if (currentNode.review) {
       const next = { scoreCp: currentNode.review.scoreCp, mateIn: currentNode.review.mateIn };
       lastEvalRef.current = next;
-      return { ...next, disabled: false };
+      return { ...next, disabled: false, labelOverride: undefined as string | undefined };
     }
     if (!engineEnabled) {
-      return { scoreCp: 0, mateIn: null as number | null, disabled: true };
+      return {
+        scoreCp: 0,
+        mateIn: null as number | null,
+        disabled: true,
+        labelOverride: undefined as string | undefined,
+      };
     }
     return {
       scoreCp: lastEvalRef.current.scoreCp,
       mateIn: lastEvalRef.current.mateIn,
       disabled: false,
+      labelOverride: undefined as string | undefined,
     };
-  }, [panelTab, engineEnabled, engineLines, currentNode.review]);
+  }, [
+    panelTab,
+    positionMeta.isTerminal,
+    positionMeta.terminalScoreCp,
+    positionMeta.terminalMateIn,
+    positionMeta.terminalBadge,
+    engineEnabled,
+    engineLines,
+    currentNode.review,
+  ]);
 
   // Compute Stockfish best-move arrows for ChessBoard
   const engineArrows = useMemo<BoardArrowOverlay[]>(() => {
@@ -915,6 +1001,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
 
   const canGoDeeper =
     panelTab === 'analyze' &&
+    !positionMeta.isTerminal &&
     !isReviewing &&
     engineStatus !== 'loading' &&
     engineStatus !== 'error' &&
@@ -922,69 +1009,120 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
     (searchFinished || !engineEnabled);
 
   const hasPgnHeaders = Boolean(tree.headers.White || tree.headers.Black);
+  const showEvalBar = panelTab !== 'editor';
+
+  useEffect(() => {
+    onEvalBarStateChange?.(showEvalBar);
+  }, [showEvalBar, onEvalBarStateChange]);
+
+  const topLine = engineLines[0] ?? null;
+  const topScoreStr = positionMeta.isTerminal
+    ? positionMeta.terminalResult ?? '—'
+    : topLine
+    ? formatEvalScore(topLine.scoreCp, topLine.mateIn)
+    : '—';
+  const topWhiteLead = positionMeta.isTerminal
+    ? positionMeta.terminalWinner !== 'b'
+    : topLine
+    ? topLine.mateIn !== null
+      ? topLine.mateIn >= 0 && topLine.scoreCp >= 0
+      : topLine.scoreCp >= 0
+    : true;
+  const topPvText = positionMeta.isTerminal
+    ? positionMeta.status
+    : topLine && topLine.pvSan.length > 0
+    ? formatPvWithNumbers(currentFen, topLine.pvSan, 5)
+    : !engineEnabled
+    ? 'Engine paused'
+    : engineStatus === 'loading'
+    ? 'Loading engine...'
+    : engineStatus === 'error'
+    ? 'Engine error'
+    : 'Calculating...';
 
   return (
     <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,656px)_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
-      {/* Left Column: Chess.com-Style Eval Bar + Interactive Board / Board Editor */}
-      <div
-        className={`w-full max-w-[656px] mx-auto grid grid-cols-[20px_minmax(0,1fr)] sm:grid-cols-[24px_minmax(0,1fr)] md:grid-cols-[26px_minmax(0,1fr)] gap-1.5 sm:gap-2 items-stretch ${
-          hasPgnHeaders ? 'mb-6 lg:mb-0' : ''
-        }`}
-      >
-        <EvalBar
-          scoreCp={evalBarValues.scoreCp}
-          mateIn={evalBarValues.mateIn}
-          orientation={orientation}
-          disabled={evalBarValues.disabled}
-        />
+      {/* Left Column: Mobile top engine line + Centered animated BoardStage + Mobile 1-row controls */}
+      <div className="w-full min-w-0 flex flex-col items-center">
+        {/* Mobile slim single-line top engine bar */}
+        {panelTab === 'analyze' && (
+          <button
+            type="button"
+            disabled={positionMeta.isTerminal || !topLine || topLine.pvUci.length === 0}
+            onClick={() => !positionMeta.isTerminal && topLine && handlePlayEngineLine(topLine)}
+            className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px))] mx-auto mb-1.5 h-9 px-2.5 rounded-xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#242B35] flex items-center gap-2 text-left disabled:cursor-default cursor-pointer"
+          >
+            <span
+              className={`min-w-[44px] px-1.5 text-center py-0.5 rounded text-[11px] font-mono font-semibold tabular-nums shrink-0 ${
+                positionMeta.isTerminal && positionMeta.terminalWinner === null
+                  ? 'bg-[#ECEEEB] text-[#374151] dark:bg-[#242B35] dark:text-[#C9D1D9]'
+                  : topWhiteLead
+                  ? 'bg-[#ECEEEB] text-[#111827] dark:bg-[#E6EDF3] dark:text-[#0E1116]'
+                  : 'bg-[#2A2D32] text-[#F3F4F1] dark:bg-[#0D1117] dark:text-[#E6EDF3]'
+              }`}
+            >
+              {topScoreStr}
+            </span>
+            <span className="flex-1 min-w-0 text-[11px] font-mono text-[#374151] dark:text-[#C9D1D9] truncate">
+              {topPvText}
+            </span>
+            {!positionMeta.isTerminal && currentDepth > 0 && engineEnabled && (
+              <span className="text-[10px] font-mono tabular-nums text-[#6B7280] dark:text-[#8B949E] shrink-0">
+                d{currentDepth}
+              </span>
+            )}
+          </button>
+        )}
 
-        <div className="relative min-w-0">
-          {(tree.headers.White || tree.headers.Black) && (() => {
-            const topSide: Side = orientation === 'w' ? 'b' : 'w';
-            const bottomSide: Side = orientation;
-            const nameFor = (side: Side) =>
-              side === 'w' ? tree.headers.White || 'White' : tree.headers.Black || 'Black';
-            const swatch = (side: Side) => (
-              <span
-                aria-hidden="true"
-                className={`w-3 h-3 rounded-[2px] border shrink-0 ${
-                  side === 'w'
-                    ? 'bg-white border-slate-400'
-                    : 'bg-[#1E242B] border-slate-600'
-                }`}
-              />
-            );
-            const resultBadge =
-              tree.headers.Result && tree.headers.Result !== '*' ? tree.headers.Result : null;
+        {/* Desktop top PGN header name bar (kept clean above board) */}
+        {hasPgnHeaders && (() => {
+          const topSide: Side = orientation === 'w' ? 'b' : 'w';
+          const nameFor = (side: Side) =>
+            side === 'w' ? tree.headers.White || 'White' : tree.headers.Black || 'Black';
+          const resultBadge =
+            tree.headers.Result && tree.headers.Result !== '*' ? tree.headers.Result : null;
+          return (
+            <div className="w-full max-w-[min(100%,calc(100dvh-210px))] lg:max-w-[656px] mx-auto mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-[#111827] dark:text-[#F0F3F7] px-0.5 select-none">
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  aria-hidden="true"
+                  className={`w-3 h-3 rounded-[2px] border shrink-0 ${
+                    topSide === 'w' ? 'bg-white border-slate-400' : 'bg-[#1E242B] border-slate-600'
+                  }`}
+                />
+                <span className="truncate">{nameFor(topSide)}</span>
+              </div>
+              {resultBadge && (
+                <span className="font-mono text-[11px] tabular-nums text-[#6B7280] dark:text-[#8B949E] shrink-0">
+                  {resultBadge}
+                </span>
+              )}
+            </div>
+          );
+        })()}
 
-            return (
-              <>
-                <div className="absolute bottom-full left-0 right-0 mb-2 flex items-center justify-between gap-2 text-xs font-medium text-[#111827] dark:text-[#F0F3F7] pointer-events-none select-none">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {swatch(topSide)}
-                    <span className="truncate">{nameFor(topSide)}</span>
-                  </div>
-                  {resultBadge && (
-                    <span className="font-mono text-[11px] tabular-nums text-[#6B7280] dark:text-[#8B949E] shrink-0">
-                      {resultBadge}
-                    </span>
-                  )}
-                </div>
-                <div className="absolute top-full left-0 right-0 mt-2 flex items-center justify-between gap-2 text-xs font-medium text-[#111827] dark:text-[#F0F3F7] pointer-events-none select-none">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {swatch(bottomSide)}
-                    <span className="truncate">{nameFor(bottomSide)}</span>
-                  </div>
-                </div>
-              </>
-            );
-          })()}
-
+        <BoardStage
+          showEvalBar={showEvalBar}
+          isActive={isActive}
+          transitionHint={evalBarTransitionHint}
+          transitionSeq={evalBarTransitionSeq}
+          evalBar={
+            <EvalBar
+              scoreCp={evalBarValues.scoreCp}
+              mateIn={evalBarValues.mateIn}
+              orientation={orientation}
+              disabled={evalBarValues.disabled}
+              labelOverride={evalBarValues.labelOverride}
+            />
+          }
+        >
           <ChessBoard
             fen={currentFen}
             puzzleKey={`analysis-${currentNodeId}-${panelTab}`}
             orientation={orientation}
             boardStyle={boardStyle}
+            confirmPromotion={confirmPromotion}
+            autoQueen={autoQueen}
             interactive={panelTab !== 'editor'}
             freePlay={true}
             playerSide={positionMeta.turn}
@@ -1012,6 +1150,94 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
             onEditorPieceMove={handleEditorPieceMove}
             onEditorSquareErase={handleEditorSquareErase}
           />
+        </BoardStage>
+
+        {/* Bottom PGN header player name bar */}
+        {hasPgnHeaders && (() => {
+          const bottomSide: Side = orientation;
+          const nameFor = (side: Side) =>
+            side === 'w' ? tree.headers.White || 'White' : tree.headers.Black || 'Black';
+          return (
+            <div className="w-full max-w-[min(100%,calc(100dvh-210px))] lg:max-w-[656px] mx-auto mt-1.5 flex items-center gap-2 text-xs font-medium text-[#111827] dark:text-[#F0F3F7] px-0.5 select-none">
+              <span
+                aria-hidden="true"
+                className={`w-3 h-3 rounded-[2px] border shrink-0 ${
+                  bottomSide === 'w' ? 'bg-white border-slate-400' : 'bg-[#1E242B] border-slate-600'
+                }`}
+              />
+              <span className="truncate">{nameFor(bottomSide)}</span>
+            </div>
+          );
+        })()}
+
+        {/* Mobile compact 1-row control bar directly beneath the board */}
+        <div className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px))] mx-auto mt-2 grid grid-cols-7 gap-1">
+          <button
+            type="button"
+            onClick={goStart}
+            disabled={!currentNode.parentId}
+            aria-label="Start"
+            className="h-10 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] flex items-center justify-center text-[#374151] dark:text-[#C9D1D9] disabled:opacity-35 cursor-pointer"
+          >
+            <ChevronFirst className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={goPrev}
+            disabled={!currentNode.parentId}
+            aria-label="Previous"
+            className="h-10 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] flex items-center justify-center text-[#374151] dark:text-[#C9D1D9] disabled:opacity-35 cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={goNext}
+            disabled={currentNode.children.length === 0}
+            aria-label="Next"
+            className="h-10 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] flex items-center justify-center text-[#374151] dark:text-[#C9D1D9] disabled:opacity-35 cursor-pointer"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={goEnd}
+            disabled={currentNode.children.length === 0}
+            aria-label="End"
+            className="h-10 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] flex items-center justify-center text-[#374151] dark:text-[#C9D1D9] disabled:opacity-35 cursor-pointer"
+          >
+            <ChevronLast className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleTakeback}
+            disabled={!currentNode.parentId}
+            aria-label="Undo"
+            className="h-10 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] flex items-center justify-center text-[#374151] dark:text-[#C9D1D9] disabled:opacity-35 cursor-pointer"
+          >
+            <Undo2 className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
+            aria-label="Flip board"
+            className="h-10 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] flex items-center justify-center text-[#374151] dark:text-[#C9D1D9] cursor-pointer"
+          >
+            <RefreshCw className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setEngineEnabled((v) => !v)}
+            aria-label={engineEnabled ? 'Turn engine off' : 'Turn engine on'}
+            aria-pressed={engineEnabled}
+            className={`h-10 rounded-xl border flex items-center justify-center cursor-pointer ${
+              engineEnabled
+                ? 'bg-[#2F6F4E] border-[#2F6F4E] text-white'
+                : 'border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[#525866] dark:text-[#8B949E]'
+            }`}
+          >
+            <Power className="w-4 h-4" />
+          </button>
         </div>
       </div>
 
@@ -1131,7 +1357,9 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
                       <span className="whitespace-nowrap">Stockfish 19</span>
                     </div>
                     <p className="text-[11px] text-[#6B7280] dark:text-[#8B949E] tabular-nums truncate">
-                      {!engineEnabled
+                      {positionMeta.isTerminal
+                        ? `${positionMeta.terminalResult} · ${positionMeta.status}`
+                        : !engineEnabled
                         ? 'Paused'
                         : engineStatus === 'loading'
                         ? engineStatusMessage
@@ -1196,7 +1424,24 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
 
               {/* Top 3 MultiPV Lines (fixed height prevents layout shift while stepping moves) */}
               <div className="space-y-1 min-h-[88px]">
-                {!engineEnabled ? (
+                {positionMeta.isTerminal ? (
+                  <div className="flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg bg-[#F6F7F5] dark:bg-[#0E1116] border border-[#ECEEEB] dark:border-[#242B35]">
+                    <span
+                      className={`min-w-[48px] px-1.5 text-center py-0.5 rounded text-[11px] font-mono font-semibold tabular-nums shrink-0 ${
+                        positionMeta.terminalWinner === null
+                          ? 'bg-[#E4E7EC] text-[#374151] dark:bg-[#242B35] dark:text-[#C9D1D9]'
+                          : positionMeta.terminalWinner === 'w'
+                          ? 'bg-[#ECEEEB] text-[#111827] dark:bg-[#E6EDF3] dark:text-[#0E1116]'
+                          : 'bg-[#2A2D32] text-[#F3F4F1] dark:bg-[#0D1117] dark:text-[#E6EDF3] ring-1 ring-white/10'
+                      }`}
+                    >
+                      {positionMeta.terminalResult}
+                    </span>
+                    <span className="text-xs font-medium text-[#111827] dark:text-[#F0F3F7] truncate">
+                      {positionMeta.status}
+                    </span>
+                  </div>
+                ) : !engineEnabled ? (
                   <p className="text-xs text-[#6B7280] dark:text-[#8B949E] py-6 text-center">
                     Engine paused. Toggle power to evaluate.
                   </p>
@@ -1446,11 +1691,17 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={handleResetToStart}
-                  className="h-8 px-2 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1 border border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  onClick={resetConfirm.trigger}
+                  onBlur={resetConfirm.disarm}
+                  aria-label={resetConfirm.armed ? 'Confirm reset board' : 'Reset board to starting position'}
+                  className={`h-8 px-2 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1 border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    resetConfirm.armed
+                      ? 'border-rose-500/50 bg-rose-500/12 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20'
+                      : 'border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630]'
+                  }`}
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset</span>
+                  <span>{resetConfirm.armed ? 'Confirm?' : 'Reset'}</span>
                 </button>
                 <button
                   type="button"
@@ -1473,314 +1724,42 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = ({
 
         {/* ==================== EDIT BOARD SUB-TAB ==================== */}
         {panelTab === 'editor' && (
-          <div className="p-4 space-y-4">
-            {/* Quick Presets */}
-            <div className="grid grid-cols-3 gap-1.5">
-              <button
-                type="button"
-                onClick={handleEditorEmptyBoard}
-                className="h-8 px-2 rounded-lg text-xs font-medium border border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Empty Board
-              </button>
-              <button
-                type="button"
-                onClick={handleEditorStartPosition}
-                className="h-8 px-2 rounded-lg text-xs font-medium border border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Start Pos
-              </button>
-              <button
-                type="button"
-                onClick={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
-                className="h-8 px-2 rounded-lg text-xs font-medium border border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Flip Board
-              </button>
-            </div>
-
-            {/* Tool Selector (Move / Erase) + 12-Piece Palette */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">
-                  Place Pieces
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setEditorTool({ kind: 'move' })}
-                    className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 border transition-colors cursor-pointer ${
-                      editorTool.kind === 'move'
-                        ? 'bg-[#2F6F4E] border-[#2F6F4E] text-white'
-                        : 'border-[#E4E7EC] dark:border-[#2A323E] text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
-                    }`}
-                  >
-                    <Hand className="w-3 h-3" />
-                    Move
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditorTool({ kind: 'erase' })}
-                    className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 border transition-colors cursor-pointer ${
-                      editorTool.kind === 'erase'
-                        ? 'bg-rose-600 border-rose-600 text-white'
-                        : 'border-[#E4E7EC] dark:border-[#2A323E] text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
-                    }`}
-                  >
-                    <Eraser className="w-3 h-3" />
-                    Erase
-                  </button>
-                </div>
-              </div>
-
-              {/* White Pieces Row */}
-              <div className="grid grid-cols-6 gap-1.5">
-                {PIECE_ORDER.map((type) => {
-                  const selected =
-                    editorTool.kind === 'place' &&
-                    editorTool.piece.color === 'w' &&
-                    editorTool.piece.type === type;
-                  return (
-                    <button
-                      key={`w-${type}`}
-                      type="button"
-                      aria-label={`Place White ${type.toUpperCase()}`}
-                      onClick={() =>
-                        setEditorTool({ kind: 'place', piece: { color: 'w', type } })
-                      }
-                      className={`aspect-square rounded-lg flex items-center justify-center border transition-all cursor-pointer ${
-                        selected
-                          ? 'bg-[#2F6F4E]/15 border-[#2F6F4E] ring-1 ring-[#2F6F4E]'
-                          : 'bg-[#F6F7F5] dark:bg-[#0E1116] border-[#E4E7EC] dark:border-[#242B35] hover:border-[#9CA3AF]'
-                      }`}
-                    >
-                      <ChessPiece color="w" type={type} className="w-[80%] h-[80%]" />
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Black Pieces Row */}
-              <div className="grid grid-cols-6 gap-1.5">
-                {PIECE_ORDER.map((type) => {
-                  const selected =
-                    editorTool.kind === 'place' &&
-                    editorTool.piece.color === 'b' &&
-                    editorTool.piece.type === type;
-                  return (
-                    <button
-                      key={`b-${type}`}
-                      type="button"
-                      aria-label={`Place Black ${type.toUpperCase()}`}
-                      onClick={() =>
-                        setEditorTool({ kind: 'place', piece: { color: 'b', type } })
-                      }
-                      className={`aspect-square rounded-lg flex items-center justify-center border transition-all cursor-pointer ${
-                        selected
-                          ? 'bg-[#2F6F4E]/15 border-[#2F6F4E] ring-1 ring-[#2F6F4E]'
-                          : 'bg-[#F6F7F5] dark:bg-[#0E1116] border-[#E4E7EC] dark:border-[#242B35] hover:border-[#9CA3AF]'
-                      }`}
-                    >
-                      <ChessPiece color="b" type={type} className="w-[80%] h-[80%]" />
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="text-[11px] text-[#6B7280] dark:text-[#8B949E]">
-                Click squares to place or toggle pieces. Right-click any square to erase.
-              </p>
-            </div>
-
-            {/* Side to Move + Castling Rights */}
-            <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#ECEEEB] dark:border-[#242B35]">
-              <div className="space-y-1.5">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">
-                  Side to Move
-                </span>
-                <div className="grid grid-cols-2 p-0.5 rounded-lg bg-[#F2F4F1] dark:bg-[#0E1116]">
-                  {(
-                    [
-                      { value: 'w', label: 'White' },
-                      { value: 'b', label: 'Black' },
-                    ] as const
-                  ).map((side) => (
-                    <button
-                      key={side.value}
-                      type="button"
-                      onClick={() => setEditorTurn(side.value)}
-                      className={`py-1 text-xs font-medium rounded-md transition-all cursor-pointer ${
-                        editorTurn === side.value
-                          ? 'bg-white dark:bg-[#1F2630] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
-                          : 'text-[#525866] dark:text-[#8B949E]'
-                      }`}
-                    >
-                      {side.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">
-                  Castling
-                </span>
-                <div className="grid grid-cols-4 gap-1">
-                  {(['K', 'Q', 'k', 'q'] as const).map((flag) => {
-                    const available = editorAvailableCastling[flag];
-                    const active = available && editorCastling[flag];
-                    return (
-                      <button
-                        key={flag}
-                        type="button"
-                        disabled={!available}
-                        onClick={() =>
-                          setEditorCastling((prev) => ({ ...prev, [flag]: !prev[flag] }))
-                        }
-                        title={
-                          flag === 'K'
-                            ? 'White kingside (O-O)'
-                            : flag === 'Q'
-                            ? 'White queenside (O-O-O)'
-                            : flag === 'k'
-                            ? 'Black kingside (O-O)'
-                            : 'Black queenside (O-O-O)'
-                        }
-                        className={`h-[30px] rounded-md text-xs font-mono font-semibold border transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed ${
-                          active
-                            ? 'bg-[#2F6F4E] border-[#2F6F4E] text-white'
-                            : 'border-[#E4E7EC] dark:border-[#2A323E] text-[#525866] dark:text-[#8B949E]'
-                        }`}
-                      >
-                        {flag}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            {/* FEN Input + Load / Copy */}
-            <div className="space-y-1.5 pt-2 border-t border-[#ECEEEB] dark:border-[#242B35]">
-              <label
-                htmlFor="editor-fen-input"
-                className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]"
-              >
-                FEN Position
-              </label>
-              <div className="flex items-center gap-1.5">
-                <input
-                  id="editor-fen-input"
-                  type="text"
-                  value={editorFenInput}
-                  onChange={(e) => setEditorFenInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleEditorLoadFen();
-                  }}
-                  spellCheck={false}
-                  className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-[#F6F7F5] dark:bg-[#0E1116] border border-[#E4E7EC] dark:border-[#2A323E] text-[11px] font-mono text-[#111827] dark:text-[#E6EDF3] focus:outline-none focus:border-[#2F6F4E]"
-                />
-                <button
-                  type="button"
-                  onClick={handleEditorLoadFen}
-                  className="h-8 px-2.5 rounded-lg text-xs font-medium border border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  Load
-                </button>
-              </div>
-              {editorFenError && (
-                <p className="text-[11px] text-rose-600 dark:text-rose-400">{editorFenError}</p>
-              )}
-            </div>
-
-            {/* Validation + Analyze Position CTA */}
-            <div className="space-y-2 pt-1">
-              {!editorValidation.valid && (
-                <p className="text-xs text-rose-600 dark:text-rose-400 leading-snug">
-                  {editorValidation.error}
-                </p>
-              )}
-              <button
-                type="button"
-                disabled={!editorValidation.valid}
-                onClick={handleAnalyzeCustomPosition}
-                className="w-full h-10 rounded-xl bg-[#2F6F4E] hover:bg-[#275D41] disabled:opacity-45 disabled:cursor-not-allowed text-white text-sm font-medium transition-colors cursor-pointer"
-              >
-                Analyze Position
-              </button>
-            </div>
-          </div>
+          <AnalysisEditorPanel
+            editorTool={editorTool}
+            editorTurn={editorTurn}
+            editorCastling={editorCastling}
+            editorAvailableCastling={editorAvailableCastling}
+            editorFenInput={editorFenInput}
+            editorFenError={editorFenError}
+            editorValidation={editorValidation}
+            onSetEditorTool={setEditorTool}
+            onSetEditorTurn={setEditorTurn}
+            onToggleCastling={(flag) =>
+              setEditorCastling((prev) => ({ ...prev, [flag]: !prev[flag] }))
+            }
+            onSetFenInput={setEditorFenInput}
+            onEmptyBoard={handleEditorEmptyBoard}
+            onStartPosition={handleEditorStartPosition}
+            onFlipBoard={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
+            onLoadFen={handleEditorLoadFen}
+            onAnalyzeCustomPosition={handleAnalyzeCustomPosition}
+          />
         )}
 
         {/* ==================== PGN SUB-TAB ==================== */}
         {panelTab === 'pgn' && (
-          <div className="p-4 space-y-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">
-                Import or Export Game
-              </span>
-              <div className="flex items-center gap-1.5">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".pgn,.txt"
-                  onChange={handlePgnFileChange}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <FileUp className="w-3.5 h-3.5" />
-                  Upload .pgn
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleCopyText(exportMainLinePgn(tree), 'pgn')}
-                  className="h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {copiedFlag === 'pgn' ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                  {copiedFlag === 'pgn' ? 'Copied' : 'Copy PGN'}
-                </button>
-              </div>
-            </div>
-
-            <textarea
-              value={pgnText}
-              onChange={(e) => {
-                setPgnText(e.target.value);
-                if (pgnError) setPgnError(null);
-              }}
-              rows={9}
-              placeholder={'[Event "Friendly Game"]\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 ...'}
-              spellCheck={false}
-              className="w-full p-3 rounded-xl bg-[#F6F7F5] dark:bg-[#0E1116] border border-[#E4E7EC] dark:border-[#2A323E] text-xs font-mono text-[#111827] dark:text-[#E6EDF3] placeholder:text-[#9CA3AF] dark:placeholder:text-[#6E7681] focus:outline-none focus:border-[#2F6F4E] resize-y"
-            />
-
-            {pgnError && (
-              <p className="text-xs text-rose-600 dark:text-rose-400 leading-snug">{pgnError}</p>
-            )}
-
-            <button
-              type="button"
-              onClick={() => loadPgnString(pgnText)}
-              className="w-full h-10 rounded-xl bg-[#2F6F4E] hover:bg-[#275D41] text-white text-sm font-medium transition-colors cursor-pointer"
-            >
-              Load PGN into Analysis
-            </button>
-
-            <p className="text-[11px] text-[#6B7280] dark:text-[#8B949E] leading-relaxed">
-              Once loaded, step through every ply with live Stockfish 19 lines or click{' '}
-              <strong className="font-medium text-[#374151] dark:text-[#C9D1D9]">
-                Review Game
-              </strong>{' '}
-              for an evaluation graph and blunder summary.
-            </p>
-          </div>
+          <AnalysisPgnPanel
+            pgnText={pgnText}
+            pgnError={pgnError}
+            copiedFlag={copiedFlag}
+            onChangePgn={(value) => {
+              setPgnText(value);
+              if (pgnError) setPgnError(null);
+            }}
+            onUploadFile={handlePgnFileChange}
+            onCopyPgn={() => handleCopyText(exportMainLinePgn(tree), 'pgn')}
+            onLoadPgn={() => loadPgnString(pgnText)}
+          />
         )}
       </aside>
     </div>

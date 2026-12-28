@@ -3,6 +3,7 @@ import {
   Difficulty,
   PromotionPiece,
   Puzzle,
+  PuzzleGoal,
   PuzzleMetrics,
   PuzzleMove,
   PuzzleSource,
@@ -21,6 +22,9 @@ export const MIN_UNIQUENESS_GAP_CP = 250;
 export const MIN_TERMINATION_GAIN_CP = 300;
 export const MAX_STARTING_MATERIAL_ADV_CP = 200;
 export const MAX_STARTING_MATERIAL_DEF_CP = -200;
+export const DRAW_SAVE_MIN_BEST_CP = -140;
+export const DRAW_SAVE_MAX_BEST_CP = 240;
+export const DRAW_SAVE_MIN_GAP_CP = 260;
 
 export function normalizeFenHash(fen: string): string {
   const parts = fen.trim().split(/\s+/);
@@ -154,6 +158,254 @@ function isMoveUniquelyWinning(
   };
 }
 
+/**
+ * Checks uniqueness for defensive / draw-saving puzzles:
+ * - Best move must save the game (not getting mated, eval >= -140cp, not already crushing mate)
+ * - Second-best move must lose decisively (<= -260cp or gets mated) with >= 260cp gap
+ */
+function isMoveUniquelySaving(
+  bestScore: number,
+  secondScore: number
+): { ok: boolean; gap: number } {
+  if (bestScore >= MATE_THRESHOLD) {
+    return { ok: false, gap: 0 };
+  }
+  const gap = bestScore - secondScore;
+  const holdsGame = bestScore >= DRAW_SAVE_MIN_BEST_CP && bestScore <= DRAW_SAVE_MAX_BEST_CP;
+  const secondLoses = secondScore <= -260;
+  return {
+    ok: holdsGame && secondLoses && gap >= DRAW_SAVE_MIN_GAP_CP,
+    gap,
+  };
+}
+
+/**
+ * Checks whether every legal opponent reply from `fen` immediately leads to stalemate,
+ * insufficient material, or draw (e.g., desperado Queen/Rook sacrifice forcing stalemate).
+ */
+export function opponentAllRepliesForceDraw(fen: string): boolean {
+  let sim: Chess;
+  try {
+    sim = new Chess(fen);
+  } catch {
+    return false;
+  }
+  if (sim.isStalemate() || sim.isInsufficientMaterial() || sim.isDraw()) {
+    return true;
+  }
+  const replies = sim.moves({ verbose: true });
+  if (replies.length === 0 || replies.length > 6) return false;
+  for (const r of replies) {
+    const copy = new Chess(fen);
+    copy.move({ from: r.from, to: r.to, promotion: r.promotion as PromotionPiece | undefined });
+    if (!copy.isStalemate() && !copy.isInsufficientMaterial() && !copy.isDraw()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Synthesizes a realistic, strictly legal preceding opponent move (`preSetupFen` + `setupMove`)
+ * for crafted puzzles so the board animates the opponent's last move like a real game.
+ */
+export function synthesizeOpponentSetupMove(
+  fen: string,
+  solutionFirstTo?: string
+): { preSetupFen: string; setupMove: PuzzleMove } | null {
+  const parts = fen.trim().split(/\s+/);
+  if (parts.length < 2) return null;
+  // Don't synthesize a reverse move when castling rights or en-passant are active
+  if (parts[2] && parts[2] !== '-') return null;
+  if (parts[3] && parts[3] !== '-') return null;
+
+  const solverTurn = parts[1] as Side;
+  const oppTurn: Side = solverTurn === 'w' ? 'b' : 'w';
+  const rows = parts[0].split('/');
+  if (rows.length !== 8) return null;
+
+  const grid: (string | null)[][] = Array.from({ length: 8 }, () => Array(8).fill(null));
+  for (let r = 0; r < 8; r++) {
+    let f = 0;
+    for (const ch of rows[r]) {
+      if (ch >= '1' && ch <= '8') {
+        f += Number(ch);
+      } else {
+        if (f < 8) grid[r][f] = ch;
+        f++;
+      }
+    }
+  }
+
+  const isOppPiece = (ch: string | null): ch is string => {
+    if (!ch) return false;
+    return oppTurn === 'w' ? ch >= 'A' && ch <= 'Z' : ch >= 'a' && ch <= 'z';
+  };
+
+  const toAlg = (r: number, f: number) => String.fromCharCode(97 + f) + String(8 - r);
+  const gridToFen = (turn: Side): string => {
+    const outRows: string[] = [];
+    for (let r = 0; r < 8; r++) {
+      let s = '';
+      let empty = 0;
+      for (let f = 0; f < 8; f++) {
+        const cell = grid[r][f];
+        if (!cell) {
+          empty++;
+        } else {
+          if (empty > 0) {
+            s += String(empty);
+            empty = 0;
+          }
+          s += cell;
+        }
+      }
+      if (empty > 0) s += String(empty);
+      outRows.push(s);
+    }
+    return `${outRows.join('/')} ${turn} - - 0 1`;
+  };
+
+  const targetHash = normalizeFenHash(fen);
+  const candidates: Array<{
+    score: number;
+    preSetupFen: string;
+    setupMove: PuzzleMove;
+  }> = [];
+
+  const tryCandidate = (
+    fromR: number,
+    fromF: number,
+    toR: number,
+    toF: number,
+    piece: string,
+    dist: number
+  ) => {
+    if (fromR < 0 || fromR > 7 || fromF < 0 || fromF > 7) return;
+    if (grid[fromR][fromF] !== null) return;
+    const lower = piece.toLowerCase();
+    if (lower === 'p' && (fromR === 0 || fromR === 7)) return;
+
+    // Move piece backwards temporarily
+    grid[toR][toF] = null;
+    grid[fromR][fromF] = piece;
+    const preFen = gridToFen(oppTurn);
+    // Restore grid immediately
+    grid[fromR][fromF] = null;
+    grid[toR][toF] = piece;
+
+    const fastPre = new FastBoard();
+    if (!fastPre.loadFen(preFen)) return;
+    // Side NOT to move in preFen (solverTurn) must NOT be in check!
+    const solverColorNum = solverTurn === 'w' ? 1 : -1;
+    if (fastPre.inCheck(solverColorNum)) return;
+
+    let preChess: Chess;
+    try {
+      preChess = new Chess(preFen);
+    } catch {
+      return;
+    }
+    if (preChess.isGameOver()) return;
+
+    const fromSq = toAlg(fromR, fromF);
+    const toSq = toAlg(toR, toF);
+    let applied: Move | null = null;
+    try {
+      applied = preChess.move({ from: fromSq, to: toSq });
+    } catch {
+      return;
+    }
+    if (!applied) return;
+    if (normalizeFenHash(preChess.fen()) !== targetHash) return;
+
+    // Score realism of the opponent's last move
+    let score = Math.random() * 18;
+    const oppColorNum = oppTurn === 'w' ? 1 : -1;
+    if (!fastPre.inCheck(oppColorNum)) score += 40; // Prefer natural non-forced move
+    if (lower === 'q' || lower === 'r' || lower === 'b' || lower === 'n') {
+      score += 36;
+    } else if (lower === 'p') {
+      score += 18;
+    } else {
+      score += 6;
+    }
+    if (solutionFirstTo && toSq === solutionFirstTo) {
+      score += 32; // Opponent just placed a piece onto the tactical target square
+    }
+    if (dist >= 1 && dist <= 3) {
+      score += 18;
+    }
+
+    candidates.push({
+      score,
+      preSetupFen: preFen,
+      setupMove: toPuzzleMove(applied),
+    });
+  };
+
+  const KNIGHT_D: Array<[number, number]> = [
+    [-2, -1], [-2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2], [2, -1], [2, 1],
+  ];
+  const KING_D: Array<[number, number]> = [
+    [-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1],
+  ];
+  const BISHOP_D: Array<[number, number]> = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+  const ROOK_D: Array<[number, number]> = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+
+  for (let r = 0; r < 8; r++) {
+    for (let f = 0; f < 8; f++) {
+      const piece = grid[r][f];
+      if (!isOppPiece(piece)) continue;
+      const lower = piece.toLowerCase();
+
+      if (lower === 'p') {
+        const stepBack = oppTurn === 'w' ? 1 : -1;
+        const prev1 = r + stepBack;
+        if (prev1 >= 1 && prev1 <= 6 && grid[prev1][f] === null) {
+          tryCandidate(prev1, f, r, f, piece, 1);
+          const doubleRank = oppTurn === 'w' ? 4 : 3;
+          const prev2 = r + stepBack * 2;
+          if (r === doubleRank && prev2 >= 1 && prev2 <= 6 && grid[prev2][f] === null) {
+            tryCandidate(prev2, f, r, f, piece, 2);
+          }
+        }
+      } else if (lower === 'n') {
+        for (const [dr, df] of KNIGHT_D) {
+          tryCandidate(r + dr, f + df, r, f, piece, 2);
+        }
+      } else if (lower === 'k') {
+        for (const [dr, df] of KING_D) {
+          tryCandidate(r + dr, f + df, r, f, piece, 1);
+        }
+      } else {
+        const dirs =
+          lower === 'b'
+            ? BISHOP_D
+            : lower === 'r'
+              ? ROOK_D
+              : [...BISHOP_D, ...ROOK_D];
+        for (const [dr, df] of dirs) {
+          for (let dist = 1; dist <= 5; dist++) {
+            const nr = r + dr * dist;
+            const nf = f + df * dist;
+            if (nr < 0 || nr > 7 || nf < 0 || nf > 7) break;
+            if (grid[nr][nf] !== null) break;
+            tryCandidate(nr, nf, r, f, piece, dist);
+          }
+        }
+      }
+    }
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => b.score - a.score);
+  return {
+    preSetupFen: candidates[0].preSetupFen,
+    setupMove: candidates[0].setupMove,
+  };
+}
+
 export interface ValidateCandidateOptions {
   fen: string;
   preSetupFen?: string;
@@ -168,19 +420,23 @@ export interface ValidateCandidateOptions {
   expectedFirstMoveUcis?: string[];
   /** Allow starting material deficit deeper than -200cp for explicit sacrifice/endgame-promo motifs */
   allowStartingDeficit?: boolean;
+  /** 'win' (default) or 'draw-save' for defensive/stalemate/perpetual puzzles */
+  goal?: PuzzleGoal;
 }
 
 /**
  * Mandatory validation & extraction gate for EVERY generated puzzle.
  * Verifies:
  * 1. Strict chess.js legality
- * 2. Starting material balance within [-200, +200] cp (never up > 200cp!)
+ * 2. Starting material balance within [-200, +200] cp (never up > 200cp; deficit allowed for sacrifices & draw-saves)
  * 3. Deep alpha-beta + 4-ply quiescence verification (Easy >=4, Medium >=6, Hard >=6-8)
- * 4. #1 move matches intended motif (when specified) and beats #2 by >= 250cp (or faster mate)
- * 5. EVERY solver move along the PV beats #2 by >= 250cp (or faster mate)
+ * 4. #1 move matches intended motif (when specified) and is uniquely best
+ *    - Win mode: >= +250cp gap over #2 (or faster forced mate)
+ *    - Draw-Save mode: holds draw/stalemate/perpetual while #2 loses by >= 260cp (or gets mated)
+ * 5. EVERY solver move along the PV maintains uniqueness
  * 6. EVERY opponent reply is the engine's objectively strongest defensive reply
- * 7. NEVER ends on a non-mate check; NEVER allows repetition/draw or opponent mate-in-1 threat
- * 8. Non-mate terminations finish on a quiet winning position (+300cp gain over start after best reply)
+ * 7. Win mode NEVER ends on a non-mate check or draw/stalemate; NEVER allows opponent mate-in-1
+ * 8. Automatically synthesizes a legal opponent setup blunder move when none is supplied
  */
 export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle | null {
   const legality = isStrictlyLegalPosition(opts.fen);
@@ -188,22 +444,23 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
 
   const startChess = legality.chess;
   const solverTurn = startChess.turn() as Side;
+  const goal: PuzzleGoal = opts.goal ?? 'win';
+  const isDrawSave = goal === 'draw-save';
 
   const fastStart = new FastBoard(opts.fen);
   const pieceCount = fastStart.countPieces();
   const initialMaterial = fastStart.materialBalance();
 
   // Sanitize starting material imbalance:
-  // Never start with solver already up more than +200cp!
-  if (initialMaterial > MAX_STARTING_MATERIAL_ADV_CP) {
+  // Never start with solver already up more than +200cp (and <= +150cp for draw-save)!
+  if (initialMaterial > (isDrawSave ? 150 : MAX_STARTING_MATERIAL_ADV_CP)) {
     return null;
   }
-  if (!opts.allowStartingDeficit && initialMaterial < MAX_STARTING_MATERIAL_DEF_CP) {
+  if (!isDrawSave && !opts.allowStartingDeficit && initialMaterial < MAX_STARTING_MATERIAL_DEF_CP) {
     return null;
   }
 
   // Reject positions where the solver's king is already exposed to a trivial illegal state
-  // (and check after the first move & final move for accidental opponent mate threats)
   const verifyDepth = resolveVerificationDepth(
     opts.preferredDifficulty,
     opts.searchDepth,
@@ -244,15 +501,26 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
     }
   }
 
-  // Enforce strict uniqueness on move 1 (>= +250cp gap or strictly faster forced mate)
-  const rootUnique = isMoveUniquelyWinning(best.score, second.score);
-  if (!rootUnique.ok) {
-    return null;
-  }
+  let bestIsMate = false;
+  let rootGap = 0;
 
-  const bestIsMate = rootUnique.bestIsMate;
-  if (!bestIsMate && best.score < Math.max(300, initialMaterial + MIN_TERMINATION_GAIN_CP)) {
-    return null;
+  if (isDrawSave) {
+    const saveUnique = isMoveUniquelySaving(best.score, second.score);
+    if (!saveUnique.ok) {
+      return null;
+    }
+    rootGap = saveUnique.gap;
+  } else {
+    // Enforce strict uniqueness on move 1 (>= +250cp gap or strictly faster forced mate)
+    const rootUnique = isMoveUniquelyWinning(best.score, second.score);
+    if (!rootUnique.ok) {
+      return null;
+    }
+    bestIsMate = rootUnique.bestIsMate;
+    rootGap = rootUnique.gap;
+    if (!bestIsMate && best.score < Math.max(300, initialMaterial + MIN_TERMINATION_GAIN_CP)) {
+      return null;
+    }
   }
 
   const firstMoveFromSq = moveFrom(best.move);
@@ -298,14 +566,24 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
     }
   }
 
-  // Reject if immediate move walks into stalemate / draw
-  if (simChess.isDraw() || simChess.isStalemate()) {
-    return null;
+  // Reject if immediate move walks into stalemate / draw (unless this IS a draw-save puzzle!)
+  let drawSaveTerminated = false;
+  let perpetualRepeated = false;
+  if (simChess.isDraw() || simChess.isStalemate() || simChess.isInsufficientMaterial()) {
+    if (isDrawSave) {
+      drawSaveTerminated = true;
+    } else {
+      return null;
+    }
   }
 
   // Reject if move #1 allows opponent an immediate mate-in-1 (e.g. accidental Re8#)
-  if (!simChess.isCheckmate() && hasMateInOne(simChess.fen())) {
+  if (!simChess.isCheckmate() && !drawSaveTerminated && hasMateInOne(simChess.fen())) {
     return null;
+  }
+
+  if (isDrawSave && !drawSaveTerminated && opponentAllRepliesForceDraw(simChess.fen())) {
+    drawSaveTerminated = true;
   }
 
   seenLineFens.add(normalizeFenHash(simChess.fen()));
@@ -353,12 +631,44 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
     return false;
   };
 
+  // Helper to check if a draw-save puzzle has cleanly achieved its saving objective
+  const canTerminateDrawSave = (fenAfterSolverMove: string): boolean => {
+    const checkChess = new Chess(fenAfterSolverMove);
+    if (
+      checkChess.isStalemate() ||
+      checkChess.isInsufficientMaterial() ||
+      checkChess.isDraw()
+    ) {
+      return true;
+    }
+    if (opponentAllRepliesForceDraw(fenAfterSolverMove)) {
+      return true;
+    }
+    if (hasMateInOne(fenAfterSolverMove)) return false;
+    if (checkChess.inCheck()) {
+      return perpetualRepeated;
+    }
+
+    const replyDepth = Math.max(4, Math.min(5, verifyDepth - 1));
+    const oppCheck = analyzeRootMoves(fenAfterSolverMove, replyDepth, 700000);
+    if (!oppCheck || oppCheck.aborted) return false;
+    const oppScore = oppCheck.bestMove.score;
+    if (oppScore >= MATE_THRESHOLD) return false;
+
+    const solverScoreAfterBestReply = -oppScore;
+    return solverScoreAfterBestReply >= DRAW_SAVE_MIN_BEST_CP;
+  };
+
   // Walk forward verifying EVERY opponent reply (strongest defense) and EVERY solver move (unique #1)
-  while (!simChess.isGameOver()) {
+  while (!simChess.isGameOver() && !drawSaveTerminated) {
     const curFen = simChess.fen();
 
-    // Check if we can validly terminate right now (non-mate quiet winning position)
-    if (!bestIsMate && !simChess.inCheck()) {
+    if (isDrawSave) {
+      if (playerMovesCount >= (opts.maxPlayerMoves ?? 1) && canTerminateDrawSave(curFen)) {
+        drawSaveTerminated = true;
+        break;
+      }
+    } else if (!bestIsMate && !simChess.inCheck()) {
       // Allow immediate termination on 1-move clean tactics if requested maxPlayerMoves === 1
       if (playerMovesCount >= (opts.maxPlayerMoves ?? 1)) {
         if (canTerminateNonMate(curFen, playerMovesCount)) {
@@ -385,8 +695,14 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
 
     const fenAfterOpp = simChess.fen();
     const hashAfterOpp = normalizeFenHash(fenAfterOpp);
-    if (seenLineFens.has(hashAfterOpp) || simChess.isDraw() || simChess.isThreefoldRepetition()) {
+    if (!isDrawSave && (seenLineFens.has(hashAfterOpp) || simChess.isDraw() || simChess.isThreefoldRepetition())) {
       return null;
+    }
+    if (isDrawSave && (simChess.isStalemate() || simChess.isInsufficientMaterial() || simChess.isDraw())) {
+      // Opponent's objectively best reply walked into stalemate/draw -> undo so solution ends on solver's move
+      simChess.undo();
+      drawSaveTerminated = true;
+      break;
     }
     seenLineFens.add(hashAfterOpp);
 
@@ -396,7 +712,7 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
     }
     if (simChess.isStalemate()) return null;
 
-    // Solver turn: verify #1 best move AND strict uniqueness (>= +250cp or faster mate)
+    // Solver turn: verify #1 best move AND strict uniqueness
     const followDepth = Math.max(4, currentDepth - 1);
     const playerAnalysis = analyzeRootMoves(fenAfterOpp, followDepth, 900000);
     if (!playerAnalysis || playerAnalysis.aborted) return null;
@@ -404,27 +720,43 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
     const pBest = playerAnalysis.bestMove;
     const pSecond = playerAnalysis.secondBestMove;
 
-    if (pSecond) {
-      const pUnique = isMoveUniquelyWinning(pBest.score, pSecond.score);
-      if (!pUnique.ok) {
-        if (bestIsMate) return null;
-        // For non-mate tactics, if previous position was already a clean quiet winning termination, stop there!
-        if (!simChess.inCheck() && canTerminateNonMate(curFen, playerMovesCount)) {
-          simChess.undo();
-          break;
+    if (isDrawSave) {
+      if (pSecond) {
+        const pSave = isMoveUniquelySaving(pBest.score, pSecond.score);
+        if (!pSave.ok) {
+          if (canTerminateDrawSave(curFen)) {
+            simChess.undo();
+            drawSaveTerminated = true;
+            break;
+          }
+          return null;
         }
+      } else if (pBest.score < DRAW_SAVE_MIN_BEST_CP) {
         return null;
       }
-    } else if (bestIsMate && pBest.score < MATE_THRESHOLD) {
-      return null;
-    }
+    } else {
+      if (pSecond) {
+        const pUnique = isMoveUniquelyWinning(pBest.score, pSecond.score);
+        if (!pUnique.ok) {
+          if (bestIsMate) return null;
+          // For non-mate tactics, if previous position was already a clean quiet winning termination, stop there!
+          if (!simChess.inCheck() && canTerminateNonMate(curFen, playerMovesCount)) {
+            simChess.undo();
+            break;
+          }
+          return null;
+        }
+      } else if (bestIsMate && pBest.score < MATE_THRESHOLD) {
+        return null;
+      }
 
-    if (bestIsMate && pBest.score < MATE_THRESHOLD) {
-      return null;
-    }
+      if (bestIsMate && pBest.score < MATE_THRESHOLD) {
+        return null;
+      }
 
-    if (!bestIsMate && pBest.score < MIN_TERMINATION_GAIN_CP) {
-      return null;
+      if (!bestIsMate && pBest.score < MIN_TERMINATION_GAIN_CP) {
+        return null;
+      }
     }
 
     const playerFollow = uciToChessJsMove(simChess, pBest.uci);
@@ -432,7 +764,34 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
 
     const fenAfterPlayer = simChess.fen();
     const hashAfterPlayer = normalizeFenHash(fenAfterPlayer);
-    if (seenLineFens.has(hashAfterPlayer) || simChess.isDraw() || simChess.isThreefoldRepetition()) {
+    const repeatedNow = seenLineFens.has(hashAfterPlayer);
+
+    if (isDrawSave) {
+      if (!simChess.isCheckmate() && !simChess.isStalemate() && hasMateInOne(fenAfterPlayer)) {
+        return null;
+      }
+      solution.push(toPuzzleMove(oppMove));
+      solution.push(toPuzzleMove(playerFollow));
+      playerMovesCount++;
+      lastVerifiedSolverScore = pBest.score;
+
+      if (
+        repeatedNow ||
+        simChess.isStalemate() ||
+        simChess.isDraw() ||
+        simChess.isInsufficientMaterial() ||
+        opponentAllRepliesForceDraw(fenAfterPlayer)
+      ) {
+        if (repeatedNow) perpetualRepeated = true;
+        drawSaveTerminated = true;
+        break;
+      }
+      seenLineFens.add(hashAfterPlayer);
+      currentDepth = Math.max(4, currentDepth - 1);
+      continue;
+    }
+
+    if (repeatedNow || simChess.isDraw() || simChess.isThreefoldRepetition()) {
       return null;
     }
     seenLineFens.add(hashAfterPlayer);
@@ -468,30 +827,47 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
 
   const isMate = simChess.isCheckmate();
 
-  // Rule 3A: Never emit a truncated forced-mate line
-  if (bestIsMate && !isMate) {
-    return null;
-  }
-
-  // Rule 3B: NEVER end a puzzle on a non-mate check!
-  if (!isMate && simChess.inCheck()) {
-    return null;
-  }
-
-  // Rule 3C: Never end on a draw / stalemate
-  if (!isMate && simChess.isGameOver()) {
-    return null;
-  }
-
-  // Rule 3D: Final safety check — NO immediate opponent checkmate after solution ends!
-  if (!isMate && hasMateInOne(simChess.fen())) {
-    return null;
-  }
-
-  // Rule 3E: Non-mate puzzles MUST terminate cleanly winning by >= +300cp over starting eval
-  if (!isMate) {
-    if (!canTerminateNonMate(simChess.fen(), playerMovesCount)) {
+  if (isDrawSave) {
+    // Draw-save puzzles must cleanly achieve stalemate, perpetual check, or quiet survival
+    if (isMate) return null;
+    if (!canTerminateDrawSave(simChess.fen())) {
       return null;
+    }
+  } else {
+    // Rule 3A: Never emit a truncated forced-mate line
+    if (bestIsMate && !isMate) {
+      return null;
+    }
+
+    // Rule 3B: NEVER end a puzzle on a non-mate check!
+    if (!isMate && simChess.inCheck()) {
+      return null;
+    }
+
+    // Rule 3C: Never end on a draw / stalemate
+    if (!isMate && simChess.isGameOver()) {
+      return null;
+    }
+
+    // Rule 3D: Final safety check — NO immediate opponent checkmate after solution ends!
+    if (!isMate && hasMateInOne(simChess.fen())) {
+      return null;
+    }
+
+    // Rule 3E: Non-mate puzzles MUST terminate cleanly winning by >= +300cp over starting eval
+    if (!isMate) {
+      if (!canTerminateNonMate(simChess.fen(), playerMovesCount)) {
+        return null;
+      }
+    }
+  }
+
+  // Synthesize a realistic opponent setup blunder move if none was provided
+  if (!preSetupFen || !setupMove) {
+    const synthSetup = synthesizeOpponentSetupMove(opts.fen, solution[0]?.to);
+    if (synthSetup) {
+      preSetupFen = synthSetup.preSetupFen;
+      setupMove = synthSetup.setupMove;
     }
   }
 
@@ -516,9 +892,10 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
     playerMovesCount,
     isMate,
     mateIn: isMate ? playerMovesCount : null,
+    isDrawSave,
     bestScore: lastVerifiedSolverScore,
     secondBestScore: second.score,
-    scoreGap: isMate ? 9999 : rootUnique.gap,
+    scoreGap: isMate ? 9999 : rootGap,
     firstMoveIsCheck,
     firstMoveIsCapture,
     firstMoveIsQuiet,
@@ -545,6 +922,7 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
     motif,
     motifKey,
     depthLabel,
+    goal,
     source: opts.source,
     fenHash,
     metrics,
@@ -553,6 +931,13 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
 
 function refineMotifLabel(hint: string, metrics: PuzzleMetrics, solution: PuzzleMove[]): string {
   const lower = hint.toLowerCase();
+  if (metrics.isDrawSave) {
+    if (lower.includes('stalemate')) return 'Stalemate Swindle';
+    if (lower.includes('perpetual')) return 'Perpetual Check';
+    if (lower.includes('fortress')) return 'Fortress Defense';
+    if (lower.includes('opposition') || lower.includes('endgame')) return 'Endgame Defense';
+    return 'Defensive Save';
+  }
   if (metrics.hasUnderpromotion) {
     return metrics.isMate ? 'Underpromotion Mate' : 'Underpromotion';
   }
@@ -571,6 +956,12 @@ function refineMotifLabel(hint: string, metrics: PuzzleMetrics, solution: Puzzle
   if (lower.includes('trapped')) return 'Trapped Piece';
   if (lower.includes('decoy')) return 'Decoy & Fork';
   if (lower.includes('deflection')) return 'Deflection';
+  if (lower.includes('overloaded')) return 'Overloaded Defender';
+  if (lower.includes('removing')) return 'Removing Defender';
+  if (lower.includes('discovered')) return 'Discovered Attack';
+  if (lower.includes('skewer')) return hint;
+  if (lower.includes('pin')) return 'Pin';
+  if (lower.includes('double threat')) return 'Double Threat';
   if (lower.includes('quiet') && metrics.firstMoveIsQuiet) return 'Quiet Forcing Move';
 
   if (metrics.isMate && metrics.mateIn !== null) {

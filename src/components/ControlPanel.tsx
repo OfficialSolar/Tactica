@@ -2,6 +2,7 @@ import React from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Bookmark,
   CheckCircle2,
   ChevronFirst,
   ChevronLast,
@@ -17,6 +18,7 @@ import {
 import {
   DifficultyMode,
   Puzzle,
+  PuzzleDeckFilter,
   RefutationResult,
   SessionStats,
 } from '../types/chess';
@@ -36,6 +38,13 @@ export type PlayPhase =
 interface ControlPanelProps {
   mode: DifficultyMode;
   onModeChange: (mode: DifficultyMode) => void;
+  deckFilter: PuzzleDeckFilter;
+  savedCount: number;
+  missedCount: number;
+  isBookmarked: boolean;
+  deckEmpty: boolean;
+  onDeckFilterChange: (filter: PuzzleDeckFilter) => void;
+  onToggleBookmark: () => void;
   activeDrill: { motifKey: string; label: string } | null;
   onExitDrill: () => void;
   puzzle: Puzzle | null;
@@ -72,6 +81,13 @@ const MODES: Array<{ value: DifficultyMode; label: string }> = [
 export const ControlPanel: React.FC<ControlPanelProps> = ({
   mode,
   onModeChange,
+  deckFilter,
+  savedCount,
+  missedCount,
+  isBookmarked,
+  deckEmpty,
+  onDeckFilterChange,
+  onToggleBookmark,
   activeDrill,
   onExitDrill,
   puzzle,
@@ -189,6 +205,44 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               );
             })}
           </div>
+
+          <div
+            role="tablist"
+            aria-label="Puzzle deck filter"
+            className="mt-2.5 grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#F1F3F2] dark:bg-[#0E1116]"
+          >
+            {([
+              { value: 'all', label: 'All', count: null },
+              { value: 'saved', label: 'Saved', count: savedCount },
+              { value: 'missed', label: 'Missed', count: missedCount },
+            ] as const).map((item) => {
+              const active = deckFilter === item.value;
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onDeckFilterChange(item.value);
+                  }}
+                  className={`py-1.5 px-2 text-xs font-medium rounded-md transition-all duration-150 whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50 ${
+                    active
+                      ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
+                      : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {item.count !== null && (
+                    <span className="text-[11px] font-mono tabular-nums opacity-75">
+                      {item.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -215,9 +269,22 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               <p className="text-xs text-[#525866] dark:text-[#8B949E] mt-1">
                 {phase === 'solved' || phase === 'solution-shown'
                   ? `${puzzle.motif} · ${puzzle.depthLabel}`
-                  : 'Find the winning line'}
+                  : puzzle.goal === 'draw-save'
+                    ? 'Find the saving move'
+                    : 'Find the winning line'}
               </p>
             </>
+          ) : deckEmpty && deckFilter !== 'all' ? (
+            <div className="space-y-1">
+              <h2 className="text-base font-semibold tracking-tight text-[#111827] dark:text-[#F0F3F7]">
+                {deckFilter === 'saved' ? 'No saved puzzles' : 'No missed puzzles'}
+              </h2>
+              <p className="text-xs text-[#525866] dark:text-[#8B949E] leading-relaxed">
+                {deckFilter === 'saved'
+                  ? 'Tap the bookmark icon on any puzzle to save it for later replay.'
+                  : 'Wrong first attempts and revealed solutions are collected here automatically.'}
+              </p>
+            </div>
           ) : (
             <div className="space-y-1.5">
               <div className="h-5 w-32 rounded bg-slate-200 dark:bg-slate-800 animate-pulse" />
@@ -227,11 +294,30 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         </div>
 
         {puzzle && (
-          <DifficultyBadge
-            difficulty={puzzle.difficulty}
-            elo={puzzle.elo}
-            depthLabel={puzzle.depthLabel}
-          />
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleBookmark();
+              }}
+              aria-pressed={isBookmarked}
+              aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark puzzle'}
+              title={isBookmarked ? 'Remove from Saved' : 'Save puzzle'}
+              className={`w-8 h-8 inline-flex items-center justify-center rounded-lg border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50 ${
+                isBookmarked
+                  ? 'border-amber-400/60 bg-amber-500/12 text-amber-600 dark:text-amber-400'
+                  : 'border-[#E4E7EC] dark:border-[#30363D] text-[#6B7280] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D]'
+              }`}
+            >
+              <Bookmark className={`w-3.5 h-3.5 ${isBookmarked ? 'fill-current' : ''}`} />
+            </button>
+            <DifficultyBadge
+              difficulty={puzzle.difficulty}
+              elo={puzzle.elo}
+              depthLabel={puzzle.depthLabel}
+            />
+          </div>
         )}
       </div>
 
@@ -246,9 +332,28 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
               {activeRefutation.evalLabel}
             </span>
           </div>
-          <p className="mt-1 text-rose-900/90 dark:text-rose-200/90 leading-snug">
-            {activeRefutation.summary}
+          {activeRefutation.headline && (
+            <p className="mt-1 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+              {activeRefutation.headline}
+            </p>
+          )}
+          <p className="mt-1 text-rose-900/95 dark:text-rose-100/95 leading-relaxed">
+            {refutationPly >= 1
+              ? activeRefutation.plyExplanations?.[refutationPly - 1] ?? activeRefutation.summary
+              : activeRefutation.summary}
           </p>
+          {activeRefutation.details && activeRefutation.details.length > 0 && refutationPly <= 1 && (
+            <ul className="mt-1.5 space-y-0.5 pl-3.5 list-disc text-[11px] text-rose-900/80 dark:text-rose-200/80 leading-relaxed">
+              {activeRefutation.details.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
+          )}
+          {activeRefutation.comparisonTip && (
+            <p className="mt-1.5 text-[11px] italic text-rose-800/75 dark:text-rose-200/75 leading-snug">
+              Tip: {activeRefutation.comparisonTip}
+            </p>
+          )}
 
           {/* Refutation Ply Scrubber */}
           <div className="mt-2.5 flex items-center justify-between gap-2 pt-2 border-t border-rose-500/15">
@@ -482,27 +587,47 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 
       {/* 3. Action Controls */}
       <div className="mt-4 flex flex-col gap-2.5">
-        <button
-          type="button"
-          onClick={(e) => {
-            e.currentTarget.blur();
-            onNextPuzzle();
-          }}
-          disabled={phase === 'loading'}
-          className={`w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/60 disabled:opacity-50 disabled:cursor-not-allowed ${
-            spaceMeansNext
-              ? 'bg-[#2F6F4E] hover:bg-[#275D41] text-white dark:bg-emerald-600 dark:hover:bg-emerald-500'
-              : 'bg-[#111827] hover:bg-[#1F2937] text-white dark:bg-[#F0F3F7] dark:hover:bg-white dark:text-[#0E1116]'
-          }`}
-        >
-          <span>Next Puzzle</span>
-          {spaceMeansNext && (
-            <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono font-medium rounded bg-white/18 text-white">
-              Space
-            </kbd>
-          )}
-          <ArrowRight className="w-4 h-4" />
-        </button>
+        {deckEmpty && deckFilter !== 'all' ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onDeckFilterChange('all');
+            }}
+            className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap bg-[#2F6F4E] hover:bg-[#275D41] text-white dark:bg-emerald-600 dark:hover:bg-emerald-500"
+          >
+            <span>Back to All Puzzles</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onNextPuzzle();
+            }}
+            disabled={phase === 'loading'}
+            className={`w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/60 disabled:opacity-50 disabled:cursor-not-allowed ${
+              spaceMeansNext
+                ? 'bg-[#2F6F4E] hover:bg-[#275D41] text-white dark:bg-emerald-600 dark:hover:bg-emerald-500'
+                : 'bg-[#111827] hover:bg-[#1F2937] text-white dark:bg-[#F0F3F7] dark:hover:bg-white dark:text-[#0E1116]'
+            }`}
+          >
+            <span>
+              {deckFilter === 'saved'
+                ? 'Next Saved Puzzle'
+                : deckFilter === 'missed'
+                ? 'Next Missed Puzzle'
+                : 'Next Puzzle'}
+            </span>
+            {spaceMeansNext && (
+              <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono font-medium rounded bg-white/18 text-white">
+                Space
+              </kbd>
+            )}
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        )}
 
         <div className="grid grid-cols-3 gap-2">
           <button

@@ -7,6 +7,7 @@ interface EvalBarProps {
   mateIn: number | null;
   orientation: Side;
   disabled?: boolean;
+  labelOverride?: string;
 }
 
 /**
@@ -19,9 +20,10 @@ export const EvalBar: React.FC<EvalBarProps> = ({
   mateIn,
   orientation,
   disabled = false,
+  labelOverride,
 }) => {
   const whitePct = disabled ? 50 : evalToWhiteBarPercent(scoreCp, mateIn);
-  const label = disabled ? '—' : formatEvalScore(scoreCp, mateIn);
+  const label = disabled ? '—' : labelOverride ?? formatEvalScore(scoreCp, mateIn);
 
   // Equal (0.0) or White leading -> label sits on the White section in warm grey (#5C5A57)
   const whiteAhead = disabled ? true : mateIn !== null ? mateIn >= 0 && scoreCp >= 0 : scoreCp >= 0;
@@ -38,7 +40,7 @@ export const EvalBar: React.FC<EvalBarProps> = ({
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(whitePct)}
-      className="relative self-stretch w-full min-w-[20px] sm:min-w-[22px] rounded-[3px] overflow-hidden ring-1 ring-black/12 dark:ring-white/15 bg-[#403D39] select-none"
+      className="relative self-stretch w-full h-full rounded-[3px] overflow-hidden ring-1 ring-black/12 dark:ring-white/15 bg-[#403D39] select-none"
     >
       {/* White fill */}
       <div

@@ -200,3 +200,11 @@ export function findOpeningForLine(positions: Array<{ fen: string; ply: number }
   }
   return null;
 }
+
+/**
+ * Curated opening SAN sequences (>= 4 plies) exported for organic self-play puzzle mining.
+ */
+export const OPENING_LINE_SEQUENCES: readonly (readonly string[])[] = OPENING_LINES
+  .filter((entry) => entry.moves.length >= 4)
+  .map((entry) => entry.moves);
+

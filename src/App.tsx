@@ -1,6 +1,5 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { lazy, Suspense, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Chess } from 'chess.js';
-import { BarChart3, Check, ChevronDown, Settings } from 'lucide-react';
 import {
   AppMode,
   BoardStyle,
@@ -8,36 +7,94 @@ import {
   DifficultyMode,
   PromotionPiece,
   Puzzle,
+  PuzzleDeckFilter,
   PuzzleMove,
   RefutationResult,
   RushDuration,
+  SavedGameRecord,
   SessionStats,
   VolumeSettings,
   WorkerRequest,
   WorkerResponse,
 } from './types/chess';
+import { AppHeader } from './components/AppHeader';
+import { BoardStage, EvalBarTransitionHint } from './components/BoardStage';
 import { ChessBoard } from './components/ChessBoard';
 import { ControlPanel, PlayPhase } from './components/ControlPanel';
 import { ChallengePanel, ChallengePhase, RunHistoryItem } from './components/ChallengePanel';
-import { AnalysisWorkspace } from './components/AnalysisWorkspace';
-import { PlayWorkspace } from './components/PlayWorkspace';
+import {
+  MobilePuzzleDock,
+  MobilePuzzlePopups,
+  MobilePuzzleTopStrip,
+} from './components/MobilePuzzleOverlays';
+import {
+  MobileChallengePopups,
+  MobileChallengeTopStrip,
+} from './components/MobileChallengeOverlays';
 import { StatsDrawer } from './components/StatsDrawer';
 import { SettingsDrawer } from './components/SettingsDrawer';
+import { PWAUpdateBanner } from './components/PWAUpdateBanner';
+import { usePuzzleLibraryState } from './hooks/usePuzzleLibraryState';
+import { pickNextDeckPuzzle } from './utils/puzzleLibrary';
 import { soundEngine } from './utils/sound';
+import { loadHapticsEnabled, saveHapticsEnabled, syncHapticsState } from './utils/haptics';
+import {
+  appendSavedGame,
+  clearSavedGames,
+  deleteSavedGame,
+  loadSavedGames,
+  saveGamesArchive,
+} from './utils/gameArchive';
 import {
   eloToAdaptiveDifficulty,
+  exportBackupJson,
+  loadAutoQueen,
   loadBoardStyle,
+  loadConfirmPromotion,
   loadDifficultyMode,
+  loadPremovesEnabled,
   loadStats,
   loadTheme,
   loadVolumeSettings,
+  parseAndSanitizeBackup,
   recordChallengeBestScore,
   recordPuzzleOutcome,
+  saveAutoQueen,
   saveBoardStyle,
+  saveConfirmPromotion,
   saveDifficultyMode,
+  savePremovesEnabled,
+  saveStats,
   saveTheme,
   saveVolumeSettings,
 } from './utils/stats';
+
+import {
+  loadLearnProgress,
+  saveLearnProgress,
+} from './utils/learnProgress';
+import { LearnProgressState } from './types/learn';
+
+const AnalysisWorkspace = lazy(() =>
+  import('./components/AnalysisWorkspace').then((m) => ({ default: m.AnalysisWorkspace }))
+);
+const PlayWorkspace = lazy(() =>
+  import('./components/PlayWorkspace').then((m) => ({ default: m.PlayWorkspace }))
+);
+const LearnWorkspace = lazy(() =>
+  import('./components/LearnWorkspace').then((m) => ({ default: m.LearnWorkspace }))
+);
+
+function WorkspaceSkeleton() {
+  return (
+    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,656px)_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center animate-pulse">
+      <div className="w-full max-w-[min(100%,calc(100dvh-210px))] lg:max-w-[656px] mx-auto">
+        <div className="aspect-square w-full rounded-xl bg-[#E4E7EC]/75 dark:bg-[#1C2128]" />
+      </div>
+      <div className="hidden lg:block w-full h-[420px] rounded-xl bg-[#E4E7EC]/60 dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#21262D]" />
+    </div>
+  );
+}
 
 interface PlyFrame {
   fen: string;
@@ -80,6 +137,23 @@ function challengeDifficultyForScore(score: number): Difficulty {
 export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => loadTheme());
   const [volumeSettings, setVolumeSettings] = useState<VolumeSettings>(() => loadVolumeSettings());
+  const [hapticsEnabled, setHapticsEnabled] = useState<boolean>(() => loadHapticsEnabled());
+  const [confirmPromotion, setConfirmPromotion] = useState<boolean>(() => loadConfirmPromotion());
+  const [autoQueen, setAutoQueen] = useState<boolean>(() => loadAutoQueen());
+  const [premovesEnabled, setPremovesEnabled] = useState<boolean>(() => loadPremovesEnabled());
+  const [deckFilter, setDeckFilter] = useState<PuzzleDeckFilter>('all');
+  const {
+    library: puzzleLibrary,
+    libraryRef: puzzleLibraryRef,
+    savedCount,
+    missedCount,
+    isSaved: isPuzzleSaved,
+    toggleBookmark,
+    recordMiss,
+    clearMissOnCleanSolve,
+    replaceLibrary,
+  } = usePuzzleLibraryState();
+  const [savedGames, setSavedGames] = useState<SavedGameRecord[]>(() => loadSavedGames());
   const [appMode, setAppMode] = useState<AppMode>('practice');
   const [mode, setMode] = useState<DifficultyMode>(() => loadDifficultyMode());
   const [boardStyle, setBoardStyle] = useState<BoardStyle>(() => loadBoardStyle());
@@ -87,6 +161,168 @@ export default function App() {
   const [statsDrawerOpen, setStatsDrawerOpen] = useState<boolean>(false);
   const [settingsDrawerOpen, setSettingsDrawerOpen] = useState<boolean>(false);
   const [pendingAnalysisPgn, setPendingAnalysisPgn] = useState<string | null>(null);
+  const [learnProgress, setLearnProgress] = useState<LearnProgressState>(() => loadLearnProgress());
+
+  useEffect(() => {
+    syncHapticsState(hapticsEnabled, volumeSettings.muted);
+  }, [hapticsEnabled, volumeSettings.muted]);
+
+  const handleHapticsChange = useCallback((enabled: boolean) => {
+    setHapticsEnabled(enabled);
+    saveHapticsEnabled(enabled);
+  }, []);
+
+  const handleConfirmPromotionChange = useCallback((enabled: boolean) => {
+    setConfirmPromotion(enabled);
+    saveConfirmPromotion(enabled);
+  }, []);
+
+  const handleAutoQueenChange = useCallback((enabled: boolean) => {
+    setAutoQueen(enabled);
+    saveAutoQueen(enabled);
+  }, []);
+
+  const handlePremovesChange = useCallback((enabled: boolean) => {
+    setPremovesEnabled(enabled);
+    savePremovesEnabled(enabled);
+  }, []);
+
+  const handleGameFinished = useCallback(
+    (record: Omit<SavedGameRecord, 'id' | 'playedAt'>) => {
+      setSavedGames(appendSavedGame(record));
+    },
+    []
+  );
+
+  const handleDeleteSavedGame = useCallback((id: string) => {
+    setSavedGames(deleteSavedGame(id));
+  }, []);
+
+  const handleClearSavedGames = useCallback(() => {
+    setSavedGames(clearSavedGames());
+  }, []);
+  const [mountedTabs, setMountedTabs] = useState<{
+    local: boolean;
+    bot: boolean;
+    analysis: boolean;
+    learn: boolean;
+  }>({ local: false, bot: false, analysis: false, learn: false });
+
+  // Track EvalBar visibility per workspace so cross-tab switches animate the board smoothly
+  const hadEvalBarRef = useRef<boolean>(false);
+  const evalBarVisibleByTabRef = useRef<{ local: boolean; bot: boolean; analysis: boolean }>({
+    local: false,
+    bot: false,
+    analysis: true,
+  });
+  const [evalBarTransition, setEvalBarTransition] = useState<{
+    hint: EvalBarTransitionHint;
+    seq: number;
+  }>({ hint: 'none', seq: 0 });
+
+  const handleWorkspaceEvalBarChange = useCallback(
+    (tab: 'local' | 'bot' | 'analysis', visible: boolean) => {
+      evalBarVisibleByTabRef.current[tab] = visible;
+      if (appMode === tab) {
+        hadEvalBarRef.current = visible;
+      }
+    },
+    [appMode]
+  );
+
+  // Track which heavy workspaces have been opened so switching tabs keeps games & analysis alive
+  useEffect(() => {
+    if (
+      appMode === 'local' ||
+      appMode === 'bot' ||
+      appMode === 'analysis' ||
+      appMode === 'learn'
+    ) {
+      setMountedTabs((prev) => (prev[appMode] ? prev : { ...prev, [appMode]: true }));
+    }
+  }, [appMode]);
+
+  const handleExportBackup = useCallback(
+    () =>
+      exportBackupJson(
+        statsRef.current,
+        {
+          theme,
+          boardStyle,
+          difficultyMode: mode,
+          volumeSettings,
+          hapticsEnabled,
+          confirmPromotion,
+          autoQueen,
+          premovesEnabled,
+        },
+        savedGames,
+        learnProgress,
+        puzzleLibraryRef.current
+      ),
+    [
+      theme,
+      boardStyle,
+      mode,
+      volumeSettings,
+      hapticsEnabled,
+      confirmPromotion,
+      autoQueen,
+      premovesEnabled,
+      savedGames,
+      learnProgress,
+      puzzleLibraryRef,
+    ]
+  );
+
+  const handleImportBackup = useCallback(
+    (rawJson: string) => {
+      const backup = parseAndSanitizeBackup(rawJson);
+      saveStats(backup.stats);
+      setStats(backup.stats);
+      statsRef.current = backup.stats;
+      setTheme(backup.preferences.theme);
+      saveTheme(backup.preferences.theme);
+      setBoardStyle(backup.preferences.boardStyle);
+      saveBoardStyle(backup.preferences.boardStyle);
+      setMode(backup.preferences.difficultyMode);
+      saveDifficultyMode(backup.preferences.difficultyMode);
+      setVolumeSettings(backup.preferences.volumeSettings);
+      saveVolumeSettings(backup.preferences.volumeSettings);
+      soundEngine.setVolumeSettings(backup.preferences.volumeSettings);
+      if (typeof backup.preferences.hapticsEnabled === 'boolean') {
+        setHapticsEnabled(backup.preferences.hapticsEnabled);
+        saveHapticsEnabled(backup.preferences.hapticsEnabled);
+      }
+      if (typeof backup.preferences.confirmPromotion === 'boolean') {
+        setConfirmPromotion(backup.preferences.confirmPromotion);
+        saveConfirmPromotion(backup.preferences.confirmPromotion);
+      }
+      if (typeof backup.preferences.autoQueen === 'boolean') {
+        setAutoQueen(backup.preferences.autoQueen);
+        saveAutoQueen(backup.preferences.autoQueen);
+      }
+      if (typeof backup.preferences.premovesEnabled === 'boolean') {
+        setPremovesEnabled(backup.preferences.premovesEnabled);
+        savePremovesEnabled(backup.preferences.premovesEnabled);
+      }
+      if (backup.savedGames) {
+        setSavedGames(backup.savedGames);
+        saveGamesArchive(backup.savedGames);
+      }
+      if (backup.learnProgress) {
+        setLearnProgress(backup.learnProgress);
+        saveLearnProgress(backup.learnProgress);
+      }
+      if (backup.savedPuzzles !== undefined || backup.missedPuzzles !== undefined) {
+        replaceLibrary({
+          saved: backup.savedPuzzles ?? puzzleLibraryRef.current.saved,
+          missed: backup.missedPuzzles ?? puzzleLibraryRef.current.missed,
+        });
+      }
+    },
+    [replaceLibrary, puzzleLibraryRef]
+  );
 
   // Active Weakness Drill (Practice mode)
   const [activeDrill, setActiveDrill] = useState<{
@@ -97,7 +333,7 @@ export default function App() {
 
   // Active puzzle state (shared board driver)
   const [puzzle, setPuzzle] = useState<Puzzle | null>(null);
-  const [boardFen, setBoardFen] = useState<string>(new Chess().fen());
+  const [boardFen, setBoardFen] = useState<string | null>(null);
   const [solutionIndex, setSolutionIndex] = useState<number>(0);
   const [playedSans, setPlayedSans] = useState<string[]>([]);
   const [plyHistory, setPlyHistory] = useState<PlyFrame[]>([]);
@@ -145,12 +381,14 @@ export default function App() {
   const challengeScoreRef = useRef<number>(challengeScore);
   const rushDurationRef = useRef<RushDuration>(rushDuration);
   const statsRef = useRef<SessionStats>(stats);
+  const deckFilterRef = useRef<PuzzleDeckFilter>(deckFilter);
 
   appModeRef.current = appMode;
   challengePhaseRef.current = challengePhase;
   challengeScoreRef.current = challengeScore;
   rushDurationRef.current = rushDuration;
   statsRef.current = stats;
+  deckFilterRef.current = deckFilter;
 
   const clearAllTimers = useCallback(() => {
     for (const id of timersRef.current) {
@@ -168,62 +406,11 @@ export default function App() {
     return id;
   }, []);
 
-  // Header dropdown menu state ('play' | 'puzzle' | null)
-  const [openMenu, setOpenMenu] = useState<'play' | 'puzzle' | null>(null);
-  const navRef = useRef<HTMLElement | null>(null);
-  const menuCloseTimerRef = useRef<number | null>(null);
   const hasMountedThemeRef = useRef<boolean>(false);
   const themeTransitionTimerRef = useRef<number | null>(null);
 
-  const openMenuImmediate = useCallback((menu: 'play' | 'puzzle') => {
-    if (menuCloseTimerRef.current !== null) {
-      window.clearTimeout(menuCloseTimerRef.current);
-      menuCloseTimerRef.current = null;
-    }
-    setOpenMenu(menu);
-  }, []);
-
-  const scheduleMenuClose = useCallback(() => {
-    if (menuCloseTimerRef.current !== null) {
-      window.clearTimeout(menuCloseTimerRef.current);
-    }
-    menuCloseTimerRef.current = window.setTimeout(() => {
-      menuCloseTimerRef.current = null;
-      setOpenMenu(null);
-    }, 120);
-  }, []);
-
-  const closeMenuImmediate = useCallback(() => {
-    if (menuCloseTimerRef.current !== null) {
-      window.clearTimeout(menuCloseTimerRef.current);
-      menuCloseTimerRef.current = null;
-    }
-    setOpenMenu(null);
-  }, []);
-
-  useEffect(() => {
-    if (!openMenu) return;
-    const handlePointerDown = (e: PointerEvent) => {
-      if (navRef.current && !navRef.current.contains(e.target as Node)) {
-        closeMenuImmediate();
-      }
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeMenuImmediate();
-    };
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [openMenu, closeMenuImmediate]);
-
   useEffect(() => {
     return () => {
-      if (menuCloseTimerRef.current !== null) {
-        window.clearTimeout(menuCloseTimerRef.current);
-      }
       if (themeTransitionTimerRef.current !== null) {
         window.clearTimeout(themeTransitionTimerRef.current);
       }
@@ -299,6 +486,15 @@ export default function App() {
         (appModeRef.current === 'rush' || appModeRef.current === 'survival') &&
         challengePhaseRef.current === 'active';
 
+      const isDrawSave = nextPuzzle.goal === 'draw-save';
+      const solvingPrompt = isDrawSave
+        ? isChallengeActive
+          ? 'Find the saving move'
+          : 'Your turn — find the saving move'
+        : isChallengeActive
+          ? 'Find the winning move'
+          : 'Your turn — find the best move';
+
       if (nextPuzzle.preSetupFen && nextPuzzle.setupMove && !isChallengeActive) {
         setBoardFen(nextPuzzle.preSetupFen);
         setLastMove(null);
@@ -310,15 +506,13 @@ export default function App() {
           setLastMove(initialLast);
           soundEngine.playMoveOpponent();
           setPhase('solving');
-          setStatusMessage('Your turn — find the best move');
+          setStatusMessage(solvingPrompt);
         }, 320);
       } else {
         setBoardFen(nextPuzzle.fen);
         setLastMove(initialLast);
         setPhase('solving');
-        setStatusMessage(
-          isChallengeActive ? 'Find the winning move' : 'Your turn — find the best move'
-        );
+        setStatusMessage(solvingPrompt);
       }
     },
     [clearAllTimers, scheduleTimer]
@@ -483,10 +677,28 @@ export default function App() {
     };
   }, [clearAllTimers, requestPuzzle, resolveTargetDifficulty, startPuzzle]);
 
-  // Switch top-level app mode (Practice | Rush | Survival)
+  // Switch top-level app mode (Practice | Rush | Survival | Local | Bot | Analyze)
   const handleAppModeChange = useCallback(
     (nextAppMode: AppMode) => {
       if (nextAppMode === appMode) return;
+      const prevHadEvalBar = hadEvalBarRef.current;
+      const nextHasEvalBar =
+        nextAppMode === 'analysis'
+          ? evalBarVisibleByTabRef.current.analysis
+          : nextAppMode === 'local'
+          ? evalBarVisibleByTabRef.current.local
+          : nextAppMode === 'bot'
+          ? evalBarVisibleByTabRef.current.bot
+          : false;
+      const hint: EvalBarTransitionHint =
+        !prevHadEvalBar && nextHasEvalBar
+          ? 'enter'
+          : prevHadEvalBar && !nextHasEvalBar
+          ? 'exit'
+          : 'none';
+      hadEvalBarRef.current = nextHasEvalBar;
+      setEvalBarTransition((prev) => ({ hint, seq: prev.seq + 1 }));
+
       clearAllTimers();
       activeRefuteIdRef.current = '';
       setAppMode(nextAppMode);
@@ -498,11 +710,33 @@ export default function App() {
         setChallengePhase('ready');
         setReviewIndex(null);
         setReviewTimeline([]);
-        const target = activeDrill
-          ? activeDrill.difficulty
-          : resolveTargetDifficulty(mode, statsRef.current.elo);
-        requestPuzzle(target, activeDrill?.motifKey);
-      } else if (nextAppMode === 'analysis' || nextAppMode === 'local' || nextAppMode === 'bot') {
+        if (deckFilterRef.current !== 'all' && !activeDrill) {
+          const picked = pickNextDeckPuzzle(deckFilterRef.current, puzzleLibraryRef.current);
+          if (picked) {
+            startPuzzle(picked);
+          } else {
+            activeRequestIdRef.current = '';
+            setPuzzle(null);
+            setBoardFen(null);
+            setPhase('solving');
+            setStatusMessage(
+              deckFilterRef.current === 'saved'
+                ? 'No saved puzzles yet.'
+                : 'No missed puzzles yet.'
+            );
+          }
+        } else {
+          const target = activeDrill
+            ? activeDrill.difficulty
+            : resolveTargetDifficulty(mode, statsRef.current.elo);
+          requestPuzzle(target, activeDrill?.motifKey);
+        }
+      } else if (
+        nextAppMode === 'analysis' ||
+        nextAppMode === 'local' ||
+        nextAppMode === 'bot' ||
+        nextAppMode === 'learn'
+      ) {
         activeRequestIdRef.current = '';
         setChallengePhase('ready');
         setReviewIndex(null);
@@ -518,11 +752,32 @@ export default function App() {
         setTimeRemainingSec(rushDuration);
       }
     },
-    [appMode, clearAllTimers, activeDrill, mode, resolveTargetDifficulty, requestPuzzle, rushDuration]
+    [
+      appMode,
+      clearAllTimers,
+      activeDrill,
+      mode,
+      resolveTargetDifficulty,
+      requestPuzzle,
+      rushDuration,
+      puzzleLibraryRef,
+      startPuzzle,
+    ]
   );
 
   const handleOpenInAnalysis = useCallback(
     (pgn: string) => {
+      const prevHadEvalBar = hadEvalBarRef.current;
+      const nextHasEvalBar = evalBarVisibleByTabRef.current.analysis;
+      const hint: EvalBarTransitionHint =
+        !prevHadEvalBar && nextHasEvalBar
+          ? 'enter'
+          : prevHadEvalBar && !nextHasEvalBar
+          ? 'exit'
+          : 'none';
+      hadEvalBarRef.current = nextHasEvalBar;
+      setEvalBarTransition((prev) => ({ hint, seq: prev.seq + 1 }));
+
       clearAllTimers();
       activeRequestIdRef.current = '';
       setPendingAnalysisPgn(pgn);
@@ -559,6 +814,8 @@ export default function App() {
       clearAllTimers();
       setAppMode('practice');
       setChallengePhase('ready');
+      setDeckFilter('all');
+      deckFilterRef.current = 'all';
       setActiveDrill({ motifKey, label, difficulty });
       requestPuzzle(difficulty, motifKey);
     },
@@ -577,11 +834,59 @@ export default function App() {
     saveBoardStyle(nextStyle);
   }, []);
 
+  // Handle Practice deck filter switch (All | Saved | Missed)
+  const handleDeckFilterChange = useCallback(
+    (nextFilter: PuzzleDeckFilter) => {
+      if (nextFilter === deckFilterRef.current) return;
+      clearAllTimers();
+      activeRefuteIdRef.current = '';
+      setActiveDrill(null);
+      setDeckFilter(nextFilter);
+      deckFilterRef.current = nextFilter;
+
+      if (nextFilter === 'all') {
+        const target = resolveTargetDifficulty(mode, statsRef.current.elo);
+        requestPuzzle(target);
+        return;
+      }
+
+      activeRequestIdRef.current = '';
+      const picked = pickNextDeckPuzzle(nextFilter, puzzleLibraryRef.current);
+      if (picked) {
+        startPuzzle(picked);
+      } else {
+        setPuzzle(null);
+        setBoardFen(null);
+        setPlayedSans([]);
+        setPlyHistory([]);
+        setViewPly(0);
+        setLastMove(null);
+        setFeedback(null);
+        setHintStage(0);
+        setLastWrongAttempt(null);
+        setActiveRefutation(null);
+        setIsAnalyzingRefutation(false);
+        setPhase('solving');
+        setStatusMessage(
+          nextFilter === 'saved' ? 'No saved puzzles yet.' : 'No missed puzzles yet.'
+        );
+      }
+    },
+    [clearAllTimers, mode, resolveTargetDifficulty, requestPuzzle, puzzleLibraryRef, startPuzzle]
+  );
+
+  const handleToggleBookmark = useCallback(() => {
+    if (!puzzle) return;
+    toggleBookmark(puzzle);
+  }, [puzzle, toggleBookmark]);
+
   // Handle Practice difficulty mode switch
   const handleModeChange = useCallback(
     (nextMode: DifficultyMode) => {
-      if (nextMode === mode && !activeDrill) return;
+      if (nextMode === mode && !activeDrill && deckFilterRef.current === 'all') return;
       setActiveDrill(null);
+      setDeckFilter('all');
+      deckFilterRef.current = 'all';
       setMode(nextMode);
       saveDifficultyMode(nextMode);
       const target = resolveTargetDifficulty(nextMode, statsRef.current.elo);
@@ -593,7 +898,7 @@ export default function App() {
   // Handle player's move attempt on the chessboard (Practice + Rush/Survival)
   const handleMoveAttempt = useCallback(
     (from: string, to: string, promotion?: PromotionPiece) => {
-      if (!puzzle || (phase !== 'solving' && phase !== 'wrong')) return;
+      if (!puzzle || !boardFen || (phase !== 'solving' && phase !== 'wrong')) return;
       if (appMode !== 'practice' && challengePhase !== 'active') return;
 
       const expected = puzzle.solution[solutionIndex];
@@ -611,8 +916,9 @@ export default function App() {
       const playedUci = from + to + (promotion ?? '');
       const isExpectedMove = playedUci === expected.uci;
       const isAltCheckmate = chess.isCheckmate();
+      const isAltStalemate = puzzle.goal === 'draw-save' && chess.isStalemate();
 
-      if (isExpectedMove || isAltCheckmate) {
+      if (isExpectedMove || isAltCheckmate || isAltStalemate) {
         const nextFen = chess.fen();
         const moveCoords = { from, to };
         setBoardFen(nextFen);
@@ -628,13 +934,18 @@ export default function App() {
         });
 
         const nextIdx = solutionIndex + 1;
-        const isFinished = isAltCheckmate || nextIdx >= puzzle.solution.length;
+        const isFinished = isAltCheckmate || isAltStalemate || nextIdx >= puzzle.solution.length;
 
         if (isFinished) {
-          soundEngine.playSuccess();
+          // Play the move sound first so check/capture impact registers before the solve chime
+          if (chess.inCheck()) soundEngine.playCheck();
+          else if (applied.promotion) soundEngine.playPromote();
+          else if (applied.san.startsWith('O-O')) soundEngine.playCastle();
+          else if (applied.captured) soundEngine.playCapture();
+          else soundEngine.playMove();
 
           if (appMode !== 'practice') {
-            // Challenge Mode: score +1 and immediately advance!
+            // Challenge Mode: score +1, wait 400ms for move sound + solve chime, then advance
             const nextScore = challengeScore + 1;
             const nextHistory = [...runHistory, { puzzle, solved: true }];
             setChallengeScore(nextScore);
@@ -643,25 +954,39 @@ export default function App() {
             setStatusMessage('Solved!');
 
             scheduleTimer(() => {
-              if (
-                (appModeRef.current === 'rush' || appModeRef.current === 'survival') &&
-                challengePhaseRef.current === 'active'
-              ) {
-                requestPuzzle(challengeDifficultyForScore(nextScore));
-              }
-            }, 240);
+              soundEngine.playSuccess();
+              scheduleTimer(() => {
+                if (
+                  (appModeRef.current === 'rush' || appModeRef.current === 'survival') &&
+                  challengePhaseRef.current === 'active'
+                ) {
+                  requestPuzzle(challengeDifficultyForScore(nextScore));
+                }
+              }, 260);
+            }, 400);
             return;
           }
 
-          // Practice Mode: update Personal Elo & motif accuracy
+          // Practice Mode: update Personal Elo & motif accuracy, then play solve chime after 400ms
           setPhase('solved');
           setStatusMessage(
-            chess.isCheckmate() ? 'Checkmate! Puzzle solved.' : 'Brilliant! Puzzle solved.'
+            chess.isCheckmate()
+              ? 'Checkmate! Puzzle solved.'
+              : puzzle.goal === 'draw-save'
+                ? 'Draw saved! Puzzle solved.'
+                : 'Brilliant! Puzzle solved.'
           );
+
+          scheduleTimer(() => {
+            soundEngine.playSuccess();
+          }, 400);
 
           if (!outcomeRecordedRef.current) {
             outcomeRecordedRef.current = true;
             const outcome = puzzleTaintedRef.current ? 'assisted-solve' : 'clean-solve';
+            if (outcome === 'clean-solve' && deckFilterRef.current === 'missed') {
+              clearMissOnCleanSolve(puzzle.fenHash);
+            }
             setStats((prev) => {
               const { stats: updated, eloDelta } = recordPuzzleOutcome(prev, {
                 difficulty: puzzle.difficulty,
@@ -775,7 +1100,10 @@ export default function App() {
           return;
         }
 
-        // Practice Mode: save wrong move for on-demand "See why" engine refutation
+        // Practice Mode: auto-capture first-attempt miss & save wrong move for "See why"
+        if (!puzzleTaintedRef.current) {
+          recordMiss(puzzle);
+        }
         puzzleTaintedRef.current = true;
         setPhase('wrong');
         setStatusMessage(`${applied.san} isn't the best move. Try again.`);
@@ -807,6 +1135,8 @@ export default function App() {
       scheduleTimer,
       requestPuzzle,
       finishChallengeRun,
+      clearMissOnCleanSolve,
+      recordMiss,
     ]
   );
 
@@ -835,8 +1165,12 @@ export default function App() {
     setRefutationPly(0);
     setFeedback(null);
     setPhase('solving');
-    setStatusMessage('Back at the position — find the winning move');
-  }, []);
+    setStatusMessage(
+      puzzle?.goal === 'draw-save'
+        ? 'Back at the position — find the saving move'
+        : 'Back at the position — find the winning move'
+    );
+  }, [puzzle]);
 
   // Two-stage hint (Practice only)
   const handleHint = useCallback(() => {
@@ -882,10 +1216,14 @@ export default function App() {
     setRefutationPly(0);
     setLastMove(initialLast);
     setPhase('solving');
-    setStatusMessage('Reset — try finding the winning line');
+    setStatusMessage(
+      puzzle.goal === 'draw-save'
+        ? 'Reset — try finding the saving move'
+        : 'Reset — try finding the winning line'
+    );
   }, [appMode, puzzle, phase, clearAllTimers]);
 
-  // Animate the full winning solution step-by-step
+  // Animate the full winning/saving solution step-by-step
   const handleShowSolution = useCallback(() => {
     if (appMode !== 'practice' || !puzzle || phase === 'loading' || phase === 'showing-solution') {
       return;
@@ -899,6 +1237,7 @@ export default function App() {
 
     if (!outcomeRecordedRef.current) {
       outcomeRecordedRef.current = true;
+      recordMiss(puzzle);
       setStats((prev) => {
         const { stats: updated, eloDelta } = recordPuzzleOutcome(prev, {
           difficulty: puzzle.difficulty,
@@ -924,7 +1263,9 @@ export default function App() {
     setFeedback(null);
     setLastMove(initialLast);
     setPhase('showing-solution');
-    setStatusMessage('Playing winning line...');
+    setStatusMessage(
+      puzzle.goal === 'draw-save' ? 'Playing saving line...' : 'Playing winning line...'
+    );
 
     const sim = new Chess(puzzle.fen);
     const total = puzzle.solution.length;
@@ -956,20 +1297,27 @@ export default function App() {
             return next;
           });
 
-          if (sim.isCheckmate()) soundEngine.playSuccess();
-          else if (sim.inCheck()) soundEngine.playCheck();
+          if (sim.inCheck()) soundEngine.playCheck();
+          else if (applied.promotion) soundEngine.playPromote();
+          else if (applied.san.startsWith('O-O')) soundEngine.playCastle();
           else if (applied.captured) soundEngine.playCapture();
           else soundEngine.playMove();
+
+          if (idx === total - 1) {
+            scheduleTimer(() => {
+              soundEngine.playSuccess();
+            }, 400);
+          }
         }
       } catch {
         // Stop cleanly
       }
 
-      scheduleTimer(() => stepMove(idx + 1), 580);
+      scheduleTimer(() => stepMove(idx + 1), idx === total - 1 ? 650 : 580);
     };
 
     scheduleTimer(() => stepMove(0), 240);
-  }, [appMode, puzzle, phase, clearAllTimers, scheduleTimer]);
+  }, [appMode, puzzle, phase, clearAllTimers, scheduleTimer, recordMiss]);
 
   // Next Puzzle handler (Practice)
   const handleNextPuzzle = useCallback(() => {
@@ -977,9 +1325,27 @@ export default function App() {
       requestPuzzle(activeDrill.difficulty, activeDrill.motifKey);
       return;
     }
+    if (deckFilterRef.current !== 'all') {
+      const picked = pickNextDeckPuzzle(
+        deckFilterRef.current,
+        puzzleLibraryRef.current,
+        puzzle?.fenHash
+      );
+      if (picked) {
+        startPuzzle(picked);
+      } else {
+        setPuzzle(null);
+        setBoardFen(null);
+        setPhase('solving');
+        setStatusMessage(
+          deckFilterRef.current === 'saved' ? 'No saved puzzles yet.' : 'No missed puzzles yet.'
+        );
+      }
+      return;
+    }
     const target = resolveTargetDifficulty(mode, statsRef.current.elo);
     requestPuzzle(target);
-  }, [activeDrill, mode, resolveTargetDifficulty, requestPuzzle]);
+  }, [activeDrill, mode, resolveTargetDifficulty, requestPuzzle, puzzleLibraryRef, puzzle, startPuzzle]);
 
   const canScrubPractice =
     appMode === 'practice' &&
@@ -1091,6 +1457,7 @@ export default function App() {
         const frame = reviewTimeline[reviewPly] ?? { fen: reviewed.fen, lastMove: null };
         return {
           fen: frame.fen,
+          loading: false,
           puzzleKey: `review-${reviewed.id}`,
           orientation: reviewed.turn,
           playerSide: reviewed.turn,
@@ -1104,7 +1471,8 @@ export default function App() {
       }
       if (challengePhase === 'ready') {
         return {
-          fen: puzzle?.fen ?? new Chess().fen(),
+          fen: puzzle?.fen ?? null,
+          loading: !puzzle,
           puzzleKey: 'challenge-ready',
           orientation: puzzle?.turn ?? ('w' as const),
           playerSide: puzzle?.turn ?? ('w' as const),
@@ -1118,7 +1486,8 @@ export default function App() {
       }
       // Active Rush / Survival
       return {
-        fen: boardFen,
+        fen: puzzle ? boardFen : null,
+        loading: phase === 'loading' || !puzzle,
         puzzleKey: puzzle?.id ?? 'challenge-active',
         orientation: puzzle?.turn ?? ('w' as const),
         playerSide: puzzle?.turn ?? ('w' as const),
@@ -1141,6 +1510,7 @@ export default function App() {
           : null;
       return {
         fen: frame.fen,
+        loading: false,
         puzzleKey: `refute-${puzzle?.id ?? ''}`,
         orientation: puzzle?.turn ?? ('w' as const),
         playerSide: puzzle?.turn ?? ('w' as const),
@@ -1159,6 +1529,7 @@ export default function App() {
       const isAtEnd = viewPly === plyHistory.length - 1;
       return {
         fen: frame.fen,
+        loading: false,
         puzzleKey: puzzle?.id ?? 'practice',
         orientation: puzzle?.turn ?? ('w' as const),
         playerSide: puzzle?.turn ?? ('w' as const),
@@ -1173,12 +1544,18 @@ export default function App() {
 
     // Standard Practice Live Board
     const expectedMove = puzzle?.solution[solutionIndex];
+    const isDeckEmpty =
+      appMode === 'practice' &&
+      !activeDrill &&
+      deckFilter !== 'all' &&
+      (deckFilter === 'saved' ? puzzleLibrary.saved.length === 0 : puzzleLibrary.missed.length === 0);
     return {
-      fen: boardFen,
+      fen: puzzle ? boardFen : null,
+      loading: !isDeckEmpty && (phase === 'loading' || !puzzle),
       puzzleKey: puzzle?.id ?? 'practice',
       orientation: puzzle?.turn ?? ('w' as const),
       playerSide: puzzle?.turn ?? ('w' as const),
-      interactive: phase === 'solving' || phase === 'wrong',
+      interactive: !isDeckEmpty && (phase === 'solving' || phase === 'wrong'),
       lastMove,
       feedback,
       hintFrom: hintStage >= 1 && expectedMove ? expectedMove.from : null,
@@ -1205,227 +1582,156 @@ export default function App() {
     viewPly,
     solutionIndex,
     hintStage,
+    activeDrill,
+    deckFilter,
+    puzzleLibrary.saved.length,
+    puzzleLibrary.missed.length,
   ]);
 
-  const NAV_GROUPS: Array<{
-    id: 'play' | 'puzzle';
-    label: string;
-    items: Array<{ value: AppMode; label: string; desc: string }>;
-  }> = [
-    {
-      id: 'play',
-      label: 'Play',
-      items: [
-        { value: 'local', label: 'Local', desc: 'Two players on one device' },
-        { value: 'bot', label: 'Bot', desc: '25 levels · 250–3200 Elo' },
-      ],
-    },
-    {
-      id: 'puzzle',
-      label: 'Puzzle',
-      items: [
-        { value: 'practice', label: 'Practice', desc: 'Adaptive tactics & hints' },
-        { value: 'rush', label: 'Rush', desc: 'Timed sprint, no strikes' },
-        { value: 'survival', label: 'Survival', desc: 'Untimed, 3 strikes' },
-      ],
-    },
-  ];
+  const isDeckEmpty =
+    !activeDrill &&
+    deckFilter !== 'all' &&
+    (deckFilter === 'saved' ? savedCount === 0 : missedCount === 0);
+  const isCurrentBookmarked = isPuzzleSaved(puzzle?.fenHash);
 
-  const selectModeFromMenu = (mode: AppMode) => {
-    closeMenuImmediate();
-    handleAppModeChange(mode);
-  };
+  const handleOpenStats = useCallback(() => setStatsDrawerOpen(true), []);
+  const handleOpenSettings = useCallback(() => setSettingsDrawerOpen(true), []);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F7F5] dark:bg-[#0E1116] text-[#111827] dark:text-[#F0F3F7]">
-      {/* Clean 3-Zone Top Header */}
-      <header className="relative z-40 w-full border-b border-[#E4E7EC]/80 dark:border-[#21262D] bg-white/85 dark:bg-[#0E1116]/90 backdrop-blur-sm">
-        <div className="max-w-[1120px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-6">
-          {/* Zone 1: Brand Wordmark */}
-          <span className="text-base sm:text-lg font-semibold tracking-tight text-[#111827] dark:text-[#F0F3F7] whitespace-nowrap shrink-0">
-            Tactica
-          </span>
+      <AppHeader
+        appMode={appMode}
+        elo={stats.elo}
+        onSelectMode={handleAppModeChange}
+        onOpenStats={handleOpenStats}
+        onOpenSettings={handleOpenSettings}
+      />
 
-          {/* Zone 2: Grouped Primary Mode Navigation (Play ▾, Puzzle ▾, Analyze) */}
-          <nav
-            ref={navRef}
-            aria-label="Training modes"
-            className="flex items-center gap-3.5 sm:gap-7 h-full overflow-visible"
-          >
-            {NAV_GROUPS.map((group) => {
-              const groupActive = group.items.some((i) => i.value === appMode);
-              const isOpen = openMenu === group.id;
-              return (
-                <div
-                  key={group.id}
-                  className="relative h-full flex items-center"
-                  onMouseEnter={() => openMenuImmediate(group.id)}
-                  onMouseLeave={scheduleMenuClose}
-                >
-                  <button
-                    type="button"
-                    aria-haspopup="menu"
-                    aria-expanded={isOpen}
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      if (isOpen) closeMenuImmediate();
-                      else openMenuImmediate(group.id);
-                    }}
-                    className={`relative h-full inline-flex items-center gap-0.5 sm:gap-1 text-[13px] sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:text-[#2F6F4E] dark:focus-visible:text-emerald-400 ${
-                      groupActive || isOpen
-                        ? 'text-[#111827] dark:text-[#F0F3F7]'
-                        : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
-                    }`}
-                  >
-                    <span>{group.label}</span>
-                    <ChevronDown
-                      className={`w-3.5 h-3.5 opacity-70 transition-transform duration-150 ${
-                        isOpen ? 'rotate-180' : ''
-                      }`}
-                    />
-                    {groupActive && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#2F6F4E] dark:bg-emerald-400 rounded-full"
-                      />
-                    )}
-                  </button>
+      {/* Main Centered Two-Column Workspace (hidden mounted tabs preserve active games & analysis) */}
+      <main className="flex-1 w-full max-w-[1120px] mx-auto px-2.5 sm:px-6 pt-2.5 pb-4 sm:py-8 lg:py-10 flex items-start justify-center">
+        {mountedTabs.analysis && (
+          <div className={appMode === 'analysis' ? 'w-full' : 'hidden'}>
+            <Suspense fallback={<WorkspaceSkeleton />}>
+              <AnalysisWorkspace
+                boardStyle={boardStyle}
+                confirmPromotion={confirmPromotion}
+                autoQueen={autoQueen}
+                isActive={appMode === 'analysis'}
+                evalBarTransitionHint={appMode === 'analysis' ? evalBarTransition.hint : 'none'}
+                evalBarTransitionSeq={evalBarTransition.seq}
+                onEvalBarStateChange={(visible) => handleWorkspaceEvalBarChange('analysis', visible)}
+                initialPgn={pendingAnalysisPgn}
+                onInitialPgnConsumed={() => setPendingAnalysisPgn(null)}
+              />
+            </Suspense>
+          </div>
+        )}
 
-                  {isOpen && (
-                    <div
-                      role="menu"
-                      aria-label={`${group.label} modes`}
-                      className={`absolute top-full pt-1.5 z-50 ${
-                        group.id === 'play'
-                          ? 'left-0 sm:left-1/2 sm:-translate-x-1/2'
-                          : 'left-1/2 -translate-x-1/2'
-                      }`}
-                    >
-                      <div className="min-w-[208px] sm:min-w-[216px] max-w-[calc(100vw-24px)] rounded-xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#242B35] shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.55)] p-1.5">
-                        {group.items.map((item) => {
-                          const active = appMode === item.value;
-                          return (
-                            <button
-                              key={item.value}
-                              role="menuitemradio"
-                              aria-checked={active}
-                              type="button"
-                              onClick={() => selectModeFromMenu(item.value)}
-                              className={`w-full flex items-start justify-between gap-3 px-3 py-2 rounded-lg text-left transition-colors cursor-pointer ${
-                                active
-                                  ? 'bg-[#2F6F4E]/8 dark:bg-emerald-500/10'
-                                  : 'hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630]'
-                              }`}
-                            >
-                              <div className="min-w-0">
-                                <div
-                                  className={`text-sm font-medium leading-tight ${
-                                    active
-                                      ? 'text-[#2F6F4E] dark:text-emerald-300'
-                                      : 'text-[#111827] dark:text-[#F0F3F7]'
-                                  }`}
-                                >
-                                  {item.label}
-                                </div>
-                                <div className="text-[11px] text-[#6B7280] dark:text-[#8B949E] mt-0.5 leading-snug">
-                                  {item.desc}
-                                </div>
-                              </div>
-                              {active && (
-                                <Check className="w-4 h-4 text-[#2F6F4E] dark:text-emerald-400 shrink-0 mt-0.5" />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+        {mountedTabs.local && (
+          <div className={appMode === 'local' ? 'w-full' : 'hidden'}>
+            <Suspense fallback={<WorkspaceSkeleton />}>
+              <PlayWorkspace
+                mode="local"
+                boardStyle={boardStyle}
+                confirmPromotion={confirmPromotion}
+                autoQueen={autoQueen}
+                premovesEnabled={premovesEnabled}
+                isActive={appMode === 'local'}
+                evalBarTransitionHint={appMode === 'local' ? evalBarTransition.hint : 'none'}
+                evalBarTransitionSeq={evalBarTransition.seq}
+                onEvalBarStateChange={(visible) => handleWorkspaceEvalBarChange('local', visible)}
+                onGameFinished={handleGameFinished}
+                onOpenInAnalysis={handleOpenInAnalysis}
+              />
+            </Suspense>
+          </div>
+        )}
 
-            <button
-              type="button"
-              aria-current={appMode === 'analysis' ? 'page' : undefined}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                selectModeFromMenu('analysis');
-              }}
-              className={`relative h-full inline-flex items-center text-[13px] sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:text-[#2F6F4E] dark:focus-visible:text-emerald-400 ${
-                appMode === 'analysis'
-                  ? 'text-[#111827] dark:text-[#F0F3F7]'
-                  : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
-              }`}
-            >
-              <span>Analyze</span>
-              {appMode === 'analysis' && (
-                <span
-                  aria-hidden="true"
-                  className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#2F6F4E] dark:bg-emerald-400 rounded-full"
+        {mountedTabs.bot && (
+          <div className={appMode === 'bot' ? 'w-full' : 'hidden'}>
+            <Suspense fallback={<WorkspaceSkeleton />}>
+              <PlayWorkspace
+                mode="bot"
+                boardStyle={boardStyle}
+                confirmPromotion={confirmPromotion}
+                autoQueen={autoQueen}
+                premovesEnabled={premovesEnabled}
+                isActive={appMode === 'bot'}
+                evalBarTransitionHint={appMode === 'bot' ? evalBarTransition.hint : 'none'}
+                evalBarTransitionSeq={evalBarTransition.seq}
+                onEvalBarStateChange={(visible) => handleWorkspaceEvalBarChange('bot', visible)}
+                onGameFinished={handleGameFinished}
+                onOpenInAnalysis={handleOpenInAnalysis}
+              />
+            </Suspense>
+          </div>
+        )}
+
+        {mountedTabs.learn && (
+          <div className={appMode === 'learn' ? 'w-full' : 'hidden'}>
+            <Suspense fallback={<WorkspaceSkeleton />}>
+              <LearnWorkspace
+                boardStyle={boardStyle}
+                confirmPromotion={confirmPromotion}
+                autoQueen={autoQueen}
+                stats={stats}
+                progress={learnProgress}
+                onProgressChange={setLearnProgress}
+                onPracticeMotif={handleStartWeaknessDrill}
+                onOpenInAnalysis={handleOpenInAnalysis}
+              />
+            </Suspense>
+          </div>
+        )}
+
+        {appMode !== 'analysis' && appMode !== 'local' && appMode !== 'bot' && appMode !== 'learn' && (
+          <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,656px)_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
+            {/* Left Column: Mobile strip + Mathematically Centered BoardStage + Mobile dock */}
+            <div className="w-full min-w-0 flex flex-col items-center">
+              {appMode === 'practice' ? (
+                <MobilePuzzleTopStrip
+                  mode={mode}
+                  onModeChange={handleModeChange}
+                  deckFilter={deckFilter}
+                  savedCount={savedCount}
+                  missedCount={missedCount}
+                  isBookmarked={isCurrentBookmarked}
+                  deckEmpty={isDeckEmpty}
+                  onDeckFilterChange={handleDeckFilterChange}
+                  onToggleBookmark={handleToggleBookmark}
+                  activeDrill={activeDrill}
+                  onExitDrill={handleExitDrill}
+                  puzzle={puzzle}
+                  phase={phase}
+                  stats={stats}
+                />
+              ) : (
+                <MobileChallengeTopStrip
+                  mode={appMode}
+                  challengePhase={challengePhase}
+                  timeRemainingSec={timeRemainingSec}
+                  score={challengeScore}
+                  strikes={challengeStrikes}
+                  maxStrikes={MAX_STRIKES}
+                  puzzle={puzzle}
+                  onEndRun={handleEndChallengeRun}
                 />
               )}
-            </button>
-          </nav>
 
-          {/* Zone 3: Stats Drawer Trigger + Settings Button */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                setStatsDrawerOpen(true);
-              }}
-              aria-label="Open progress and Elo statistics"
-              className="h-9 px-2 sm:px-2.5 inline-flex items-center gap-1 sm:gap-1.5 rounded-lg text-xs font-semibold tabular-nums text-[#374151] dark:text-[#C9D1D9] hover:text-[#111827] dark:hover:text-[#F0F3F7] hover:bg-[#ECEEEB] dark:hover:bg-[#1C2128] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50"
-            >
-              <BarChart3 className="w-4 h-4 text-[#2F6F4E] dark:text-emerald-400 shrink-0" />
-              <span>{stats.elo}</span>
-              <span className="hidden sm:inline font-normal text-[#6B7280] dark:text-[#8B949E]">
-                Elo
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                setSettingsDrawerOpen(true);
-              }}
-              aria-label="Open settings"
-              title="Settings"
-              className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7] hover:bg-[#ECEEEB] dark:hover:bg-[#1C2128] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50"
-            >
-              <Settings className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Centered Two-Column Workspace (items-start + reserved 24/26px gutter locks board across ALL tabs) */}
-      <main className="flex-1 w-full max-w-[1120px] mx-auto px-3 sm:px-6 py-8 sm:py-10 flex items-start justify-center">
-        {appMode === 'analysis' ? (
-          <AnalysisWorkspace
-            boardStyle={boardStyle}
-            initialPgn={pendingAnalysisPgn}
-            onInitialPgnConsumed={() => setPendingAnalysisPgn(null)}
-          />
-        ) : appMode === 'local' || appMode === 'bot' ? (
-          <PlayWorkspace
-            mode={appMode}
-            boardStyle={boardStyle}
-            onOpenInAnalysis={handleOpenInAnalysis}
-          />
-        ) : (
-          <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,656px)_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
-            {/* Left Column: Shared Responsive Gutter + Prominent Chessboard */}
-            <div className="w-full max-w-[656px] mx-auto grid grid-cols-[20px_minmax(0,1fr)] sm:grid-cols-[24px_minmax(0,1fr)] md:grid-cols-[26px_minmax(0,1fr)] gap-1.5 sm:gap-2 items-stretch">
-              <div aria-hidden="true" />
-              <div className="min-w-0">
+              <BoardStage
+                showEvalBar={false}
+                isActive={true}
+                transitionHint={evalBarTransition.hint}
+                transitionSeq={evalBarTransition.seq}
+              >
                 <ChessBoard
                   fen={boardDisplay.fen}
+                  loading={boardDisplay.loading}
                   puzzleKey={boardDisplay.puzzleKey}
                   orientation={boardDisplay.orientation}
                   boardStyle={boardStyle}
+                  confirmPromotion={confirmPromotion}
+                  autoQueen={autoQueen}
                   interactive={boardDisplay.interactive}
                   playerSide={boardDisplay.playerSide}
                   lastMove={boardDisplay.lastMove}
@@ -1436,15 +1742,83 @@ export default function App() {
                   shaking={shaking}
                   onMoveAttempt={handleMoveAttempt}
                 />
-              </div>
+              </BoardStage>
+
+              {appMode === 'practice' && (
+                <>
+                  <MobilePuzzleDock
+                    phase={phase}
+                    puzzle={puzzle}
+                    hintStage={hintStage}
+                    onHint={handleHint}
+                    onRetry={handleRetry}
+                    onShowSolution={handleShowSolution}
+                    onNextPuzzle={handleNextPuzzle}
+                  />
+                  <MobilePuzzlePopups
+                    puzzle={puzzle}
+                    phase={phase}
+                    statusMessage={statusMessage}
+                    lastPuzzleEloDelta={lastPuzzleEloDelta}
+                    canScrub={canScrubPractice}
+                    viewPly={viewPly}
+                    totalPlies={Math.max(0, plyHistory.length - 1)}
+                    onScrubPly={setViewPly}
+                    canSeeWhy={lastWrongAttempt !== null}
+                    isAnalyzingRefutation={isAnalyzingRefutation}
+                    activeRefutation={activeRefutation}
+                    refutationPly={refutationPly}
+                    onSeeWhy={handleSeeWhy}
+                    onExitRefutation={handleExitRefutation}
+                    onRefutationScrub={setRefutationPly}
+                    hintStage={hintStage}
+                    onRetry={handleRetry}
+                    onNextPuzzle={handleNextPuzzle}
+                  />
+                </>
+              )}
+
+              {appMode !== 'practice' && (
+                <MobileChallengePopups
+                  mode={appMode}
+                  challengePhase={challengePhase}
+                  rushDuration={rushDuration}
+                  onRushDurationChange={(dur) => {
+                    setRushDuration(dur);
+                    setTimeRemainingSec(dur);
+                  }}
+                  timeRemainingSec={timeRemainingSec}
+                  score={challengeScore}
+                  strikes={challengeStrikes}
+                  maxStrikes={MAX_STRIKES}
+                  isNewBest={challengeIsNewBest}
+                  stats={stats}
+                  puzzle={puzzle}
+                  runHistory={runHistory}
+                  reviewIndex={reviewIndex}
+                  reviewPly={reviewPly}
+                  reviewTotalPlies={Math.max(0, reviewTimeline.length - 1)}
+                  onStartRun={handleStartChallengeRun}
+                  onEndRun={handleEndChallengeRun}
+                  onSelectReviewPuzzle={(idx) => handleSelectReviewPuzzle(idx)}
+                  onReviewScrub={setReviewPly}
+                />
+              )}
             </div>
 
-            {/* Right Column: Mode-Aware Control Panel */}
-            <div className="w-full max-w-[656px] lg:max-w-none mx-auto">
+            {/* Right Column: Desktop Mode-Aware Control Panel (hidden on mobile in favor of floating pop-ups) */}
+            <div className="hidden lg:block w-full">
               {appMode === 'practice' ? (
                 <ControlPanel
                   mode={mode}
                   onModeChange={handleModeChange}
+                  deckFilter={deckFilter}
+                  savedCount={savedCount}
+                  missedCount={missedCount}
+                  isBookmarked={isCurrentBookmarked}
+                  deckEmpty={isDeckEmpty}
+                  onDeckFilterChange={handleDeckFilterChange}
+                  onToggleBookmark={handleToggleBookmark}
                   activeDrill={activeDrill}
                   onExitDrill={handleExitDrill}
                   puzzle={puzzle}
@@ -1503,26 +1877,46 @@ export default function App() {
         )}
       </main>
 
-      {/* Slide-Over Progress & Weakness Drawer */}
+      {/* Slide-Over Progress, Weakness & Game History Drawer */}
       <StatsDrawer
         open={statsDrawerOpen}
         stats={stats}
+        savedGames={savedGames}
         activeDrillMotifKey={activeDrill?.motifKey ?? null}
         onClose={() => setStatsDrawerOpen(false)}
         onStartWeaknessDrill={handleStartWeaknessDrill}
+        onOpenSavedGameInAnalysis={(pgn) => {
+          setStatsDrawerOpen(false);
+          handleOpenInAnalysis(pgn);
+        }}
+        onDeleteSavedGame={handleDeleteSavedGame}
+        onClearSavedGames={handleClearSavedGames}
       />
 
-      {/* Slide-Over Settings Drawer (Theme, Board Style, Volume Mixer) */}
+      {/* Slide-Over Settings Drawer (Theme, Board Style, Volume Mixer, Haptics, Data & Backup) */}
       <SettingsDrawer
         open={settingsDrawerOpen}
         theme={theme}
         boardStyle={boardStyle}
         volumeSettings={volumeSettings}
+        hapticsEnabled={hapticsEnabled}
+        confirmPromotion={confirmPromotion}
+        autoQueen={autoQueen}
+        premovesEnabled={premovesEnabled}
         onClose={() => setSettingsDrawerOpen(false)}
         onThemeChange={setTheme}
         onBoardStyleChange={handleBoardStyleChange}
         onVolumeChange={setVolumeSettings}
+        onHapticsChange={handleHapticsChange}
+        onConfirmPromotionChange={handleConfirmPromotionChange}
+        onAutoQueenChange={handleAutoQueenChange}
+        onPremovesChange={handlePremovesChange}
+        onExportBackup={handleExportBackup}
+        onImportBackup={handleImportBackup}
       />
+
+      {/* Non-intrusive PWA update prompt (never auto-reloads mid-game or mid-puzzle) */}
+      <PWAUpdateBanner />
     </div>
   );
 }
