@@ -34,6 +34,8 @@ import {
 import { StatsDrawer } from './components/StatsDrawer';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { PWAUpdateBanner } from './components/PWAUpdateBanner';
+import { DesktopUpdateBanner } from './components/DesktopUpdateBanner';
+import { useDesktopUpdater } from './hooks/useDesktopUpdater';
 import { usePuzzleLibraryState } from './hooks/usePuzzleLibraryState';
 import { pickNextDeckPuzzle } from './utils/puzzleLibrary';
 import { soundEngine } from './utils/sound';
@@ -229,6 +231,7 @@ export default function App() {
     hint: EvalBarTransitionHint;
     seq: number;
   }>({ hint: 'none', seq: 0 });
+  const desktopUpdater = useDesktopUpdater();
 
   const transitionEvalBarForMode = useCallback((nextAppMode: AppMode) => {
     const prevHadEvalBar = hadEvalBarRef.current;
@@ -2022,10 +2025,15 @@ export default function App() {
         onPremovesChange={handlePremovesChange}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
+        updater={desktopUpdater}
       />
 
-      {/* Non-intrusive PWA update prompt (never auto-reloads mid-game or mid-puzzle) */}
-      <PWAUpdateBanner />
+      {/* Non-intrusive update prompt (desktop updater in Tauri, SW updater on web/PWA) */}
+      {desktopUpdater.isDesktop ? (
+        <DesktopUpdateBanner updater={desktopUpdater} />
+      ) : (
+        <PWAUpdateBanner />
+      )}
     </div>
   );
 }

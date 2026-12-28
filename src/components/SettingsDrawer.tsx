@@ -4,6 +4,7 @@ import {
   Copy,
   Download,
   Moon,
+  RefreshCw,
   RotateCcw,
   Sun,
   Upload,
@@ -14,6 +15,7 @@ import {
 import { BoardStyle, VolumeSettings } from '../types/chess';
 import { DEFAULT_VOLUME_SETTINGS, SoundCategory, soundEngine } from '../utils/sound';
 import { isHapticsSupported } from '../utils/haptics';
+import { DesktopUpdaterState } from '../hooks/useDesktopUpdater';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ToggleSwitch } from './ToggleSwitch';
 
@@ -36,6 +38,7 @@ interface SettingsDrawerProps {
   onPremovesChange: (enabled: boolean) => void;
   onExportBackup: () => string;
   onImportBackup: (rawJson: string) => void;
+  updater?: DesktopUpdaterState;
 }
 
 const BOARD_STYLES: Array<{
@@ -78,6 +81,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
   onPremovesChange,
   onExportBackup,
   onImportBackup,
+  updater,
 }) => {
   const hapticsSupported = isHapticsSupported();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -602,7 +606,133 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
               </p>
             )}
 
-            <PWAInstallButton />
+            {updater?.isDesktop ? (
+              <>
+                <div className="h-px bg-[#E9ECEF] dark:bg-[#262C36] my-1" />
+                <div className="space-y-2.5 pt-1">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-medium text-[#525866] dark:text-[#8B949E]">
+                      App Updates
+                    </h3>
+                    {updater.currentVersion && (
+                      <span className="text-[11px] font-mono text-[#6B7280] dark:text-[#8B949E]">
+                        v{updater.currentVersion}
+                      </span>
+                    )}
+                  </div>
+
+                  {updater.status === 'available' && (
+                    <div className="space-y-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2.5">
+                      <p className="text-[11px] font-medium text-[#1F5137] dark:text-emerald-300">
+                        Tactica v{updater.availableVersion} is available.
+                      </p>
+                      {updater.releaseNotes && (
+                        <p className="text-[11px] text-[#374151] dark:text-[#C9D1D9] line-clamp-4 whitespace-pre-line">
+                          {updater.releaseNotes}
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void updater.downloadAndInstall();
+                        }}
+                        className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#2F6F4E] hover:bg-[#275C41] dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download & Install</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {updater.status === 'downloading' && (
+                    <div className="space-y-1.5 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-[#F6F7F5] dark:bg-[#0E1116] p-2.5">
+                      <div className="flex items-center justify-between text-[11px] text-[#111827] dark:text-[#F0F3F7]">
+                        <span className="inline-flex items-center gap-1.5">
+                          <RefreshCw className="w-3 h-3 animate-spin text-[#2F6F4E] dark:text-emerald-400" />
+                          <span>Downloading update…</span>
+                        </span>
+                        <span className="font-mono text-[#6B7280] dark:text-[#8B949E]">
+                          {updater.totalBytes && updater.totalBytes > 0
+                            ? `${Math.min(100, Math.round((updater.downloadedBytes / updater.totalBytes) * 100))}%`
+                            : `${(updater.downloadedBytes / (1024 * 1024)).toFixed(1)} MB`}
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-[#E4E7EC] dark:bg-[#21262D] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[#2F6F4E] dark:bg-emerald-500 transition-[width] duration-150"
+                          style={{
+                            width:
+                              updater.totalBytes && updater.totalBytes > 0
+                                ? `${Math.min(100, Math.round((updater.downloadedBytes / updater.totalBytes) * 100))}%`
+                                : '40%',
+                          }}
+                        />
+                      </div>
+                      <p className="text-[10px] text-[#6B7280] dark:text-[#8B949E]">
+                        Tactica will restart automatically to finish installing on Windows.
+                      </p>
+                    </div>
+                  )}
+
+                  {updater.status === 'ready-to-restart' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void updater.restartApp();
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#2F6F4E] hover:bg-[#275C41] dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Restart to Finish Update</span>
+                    </button>
+                  )}
+
+                  {updater.status !== 'downloading' && updater.status !== 'ready-to-restart' && (
+                    <button
+                      type="button"
+                      disabled={updater.status === 'checking'}
+                      onClick={() => {
+                        void updater.checkForUpdates({ silent: false });
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-white dark:bg-[#0E1116] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] disabled:opacity-60 disabled:cursor-not-allowed text-[#111827] dark:text-[#F0F3F7] text-xs font-medium transition-colors cursor-pointer"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${updater.status === 'checking' ? 'animate-spin' : ''}`}
+                      />
+                      <span>
+                        {updater.status === 'checking' ? 'Checking for updates…' : 'Check for Updates'}
+                      </span>
+                    </button>
+                  )}
+
+                  {updater.status === 'up-to-date' && (
+                    <p
+                      role="status"
+                      className="text-[11px] text-[#1F5137] dark:text-emerald-300 px-1"
+                    >
+                      You’re on the latest version.
+                    </p>
+                  )}
+
+                  {updater.status === 'error' && updater.errorMessage && (
+                    <p
+                      role="status"
+                      className="text-[11px] leading-snug px-2.5 py-2 rounded-lg border bg-rose-500/10 border-rose-500/25 text-rose-700 dark:text-rose-300"
+                    >
+                      {updater.errorMessage}
+                    </p>
+                  )}
+
+                  {updater.lastCheckedAt && updater.status !== 'checking' && (
+                    <p className="text-[10px] text-[#6B7280] dark:text-[#8B949E] px-1">
+                      Last checked {new Date(updater.lastCheckedAt).toLocaleString()}
+                    </p>
+                  )}
+                </div>
+              </>
+            ) : (
+              <PWAInstallButton />
+            )}
           </section>
         </div>
       </aside>
