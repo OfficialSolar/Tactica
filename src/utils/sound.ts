@@ -72,6 +72,9 @@ const PRIORITY_KEYS: SoundKey[] = [
 const PUZZLE_COMPLETE_GAIN = 0.45;
 const PUZZLE_COMPLETE_MAX_DURATION_SEC = 0.26;
 const PUZZLE_COMPLETE_FADE_SEC = 0.04;
+const LESSON_SOUND_GAIN = 0.36;
+const LESSON_PASS_MAX_DURATION_SEC = 0.38;
+const LESSON_FAIL_MAX_DURATION_SEC = 0.32;
 const EVENTS_GAIN_TRIM = 0.55;
 
 function clamp01(v: number): number {
@@ -540,11 +543,11 @@ class SoundEngine {
   }
 
   playLessonPass(): void {
-    this.play('lessonPass', 'puzzles');
+    this.play('lessonPass', 'puzzles', LESSON_SOUND_GAIN, LESSON_PASS_MAX_DURATION_SEC);
   }
 
   playLessonFail(): void {
-    this.play('lessonFail', 'puzzles');
+    this.play('lessonFail', 'puzzles', LESSON_SOUND_GAIN, LESSON_FAIL_MAX_DURATION_SEC);
   }
 
   // ---- Events & Alerts category ----

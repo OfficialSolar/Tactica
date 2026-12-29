@@ -133,6 +133,16 @@ export interface PuzzleMetrics {
 
 export type BoardStyle = 'green' | 'brown' | 'blue';
 
+export type PieceSet =
+  | 'default'
+  | 'libra'
+  | 'pixel'
+  | 'caliente'
+  | 'maestro'
+  | 'merida'
+  | 'staunty'
+  | 'tatiana';
+
 export type BoardScaleMode = 'auto' | 'compact' | 'balanced' | 'max';
 
 export interface VolumeSettings {
@@ -167,7 +177,7 @@ export interface PremoveItem {
   promotion?: PromotionPiece;
 }
 
-export type PuzzleDeckFilter = 'all' | 'review' | 'saved' | 'missed';
+export type PuzzleDeckFilter = 'all' | 'saved' | 'missed';
 
 export type PuzzleCategoryFilter =
   | 'all'

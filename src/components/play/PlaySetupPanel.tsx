@@ -12,6 +12,7 @@ import {
   buildCustomTimeControl,
   getTimeControlsByCategory,
 } from '../../utils/gameConfig';
+import { SlidingSegmentedControl } from '../SlidingSegmentedControl';
 import { ToggleSwitch } from '../ToggleSwitch';
 import { ColorChoice, LIVE_AID_ITEMS } from './playHelpers';
 
@@ -132,67 +133,47 @@ export const PlaySetupPanel: React.FC<PlaySetupPanelProps> = React.memo(
             <div className="text-xs font-medium text-[#525866] dark:text-[#8B949E] mb-1.5">
               Play As
             </div>
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#F1F3F2] dark:bg-[#0E1116]">
-              {(
-                [
-                  { id: 'w', label: 'White' },
-                  { id: 'b', label: 'Black' },
-                  { id: 'random', label: 'Random' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onSetColorChoice(opt.id)}
-                  className={`py-2 text-xs font-medium rounded-md transition-all cursor-pointer ${
-                    colorChoice === opt.id
-                      ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
-                      : 'text-[#525866] dark:text-[#8B949E]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+            <SlidingSegmentedControl<ColorChoice>
+              ariaLabel="Play as color"
+              role="radiogroup"
+              value={colorChoice}
+              onChange={onSetColorChoice}
+              options={[
+                { value: 'w', label: 'White' },
+                { value: 'b', label: 'Black' },
+                { value: 'random', label: 'Random' },
+              ]}
+            />
           </div>
         </div>
       )}
 
       <div className="space-y-2">
         <div className="text-xs font-medium text-[#525866] dark:text-[#8B949E]">Time Control</div>
-        <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#F1F3F2] dark:bg-[#0E1116]">
-          {TIME_CONTROL_CATEGORIES.map((cat) => {
-            const active = timeCategory === cat.id;
-            const icon =
+        <SlidingSegmentedControl<TimeControlCategory>
+          ariaLabel="Time control category"
+          role="radiogroup"
+          value={timeCategory}
+          textClassName="text-[10.5px] sm:text-[11px]"
+          onChange={(catId) => {
+            onSetTimeCategory(catId);
+            onSetIsCustomRapid(false);
+            const presets = getTimeControlsByCategory(catId);
+            if (presets.length > 0) onSetSelectedTimeControl(presets[0]);
+          }}
+          options={TIME_CONTROL_CATEGORIES.map((cat) => ({
+            value: cat.id,
+            label: cat.label,
+            icon:
               cat.id === 'bullet' ? (
                 <BulletIcon className="w-3.5 h-3.5 shrink-0" />
               ) : cat.id === 'blitz' ? (
                 <Zap className="w-3.5 h-3.5 shrink-0" />
               ) : cat.id === 'rapid' ? (
                 <Timer className="w-3.5 h-3.5 shrink-0" />
-              ) : null;
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => {
-                  onSetTimeCategory(cat.id);
-                  onSetIsCustomRapid(false);
-                  const presets = getTimeControlsByCategory(cat.id);
-                  if (presets.length > 0) onSetSelectedTimeControl(presets[0]);
-                }}
-                className={`min-h-[38px] py-1.5 px-1 text-[10.5px] sm:text-[11px] font-medium rounded-md transition-all whitespace-nowrap inline-flex items-center justify-center gap-1 cursor-pointer ${
-                  active
-                    ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
-                    : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
-                }`}
-              >
-                {icon}
-                <span>{cat.label}</span>
-              </button>
-            );
-          })}
-        </div>
+              ) : undefined,
+          }))}
+        />
         {timeCategory !== 'untimed' && (
           <div className="space-y-1.5 pt-1">
             <div className="grid grid-cols-3 gap-1.5">

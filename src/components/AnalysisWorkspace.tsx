@@ -901,9 +901,34 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
     setOrientation((o) => (o === 'w' ? 'b' : 'w'));
   }, []);
 
-  // PGN import / export handlers
+  // PGN / FEN import / export handlers (auto-detects FEN vs PGN)
   const loadPgnString = useCallback((raw: string) => {
-    const parsed = parsePgnToTree(raw);
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      setPgnError('Paste a PGN or FEN string first.');
+      return;
+    }
+
+    const looksLikeFen = !trimmed.includes('\n') && trimmed.split('/').length === 8;
+    if (looksLikeFen) {
+      try {
+        new Chess(trimmed);
+        const nextTree = createTreeFromFen(trimmed);
+        reviewTokenRef.current++;
+        setIsReviewing(false);
+        setHasCompletedReview(false);
+        setTree(nextTree);
+        setCurrentNodeId('root');
+        setPgnError(null);
+        setPgnNotice('Loaded FEN position');
+        setPanelTab('analyze');
+        return;
+      } catch {
+        // Not a valid FEN — fall through to PGN parser
+      }
+    }
+
+    const parsed = parsePgnToTree(trimmed);
     if ('error' in parsed) {
       setPgnError(parsed.error);
       return;
@@ -1393,7 +1418,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
               [
                 { id: 'analyze', label: 'Analyze' },
                 { id: 'editor', label: 'Edit Board' },
-                { id: 'pgn', label: 'PGN' },
+                { id: 'pgn', label: 'Import' },
               ] as const
             ).map((tab) => {
               const active = panelTab === tab.id;
@@ -1806,7 +1831,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
               </div>
 
               {/* Quick Actions */}
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-[repeat(4,minmax(0,1fr))_auto] gap-1.5 items-center">
                 <button
                   type="button"
                   onClick={handleTakeback}
@@ -1859,6 +1884,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
                   boardStyle={boardStyle}
                   lastMove={lastMove}
                   filenamePrefix="tactica-analysis"
+                  onAnalyze={() => setPanelTab('analyze')}
                   compact
                   align="right"
                   direction="up"
@@ -1891,10 +1917,11 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
           />
         )}
 
-        {/* ==================== PGN SUB-TAB ==================== */}
+        {/* ==================== IMPORT SUB-TAB ==================== */}
         {panelTab === 'pgn' && (
           <AnalysisPgnPanel
             pgnText={pgnText}
+            currentFen={currentFen}
             pgnError={pgnError}
             copiedFlag={copiedFlag}
             canCopyPgn={Boolean(exportablePgn)}

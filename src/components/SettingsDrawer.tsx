@@ -15,7 +15,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { BoardScaleMode, BoardStyle, DailyGoalOption, VolumeSettings } from '../types/chess';
+import { BoardScaleMode, BoardStyle, DailyGoalOption, PieceSet, VolumeSettings } from '../types/chess';
 import { DEFAULT_VOLUME_SETTINGS, SoundCategory, soundEngine } from '../utils/sound';
 import { isHapticsSupported } from '../utils/haptics';
 import {
@@ -36,6 +36,7 @@ import {
 import { stockfishService } from '../engine/stockfishService';
 import { DesktopUpdaterState } from '../hooks/useDesktopUpdater';
 import { useConfirmAction } from '../utils/useConfirmAction';
+import { ChessPiece, PIECE_SET_OPTIONS } from './ChessPieces';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ToggleSwitch } from './ToggleSwitch';
 
@@ -43,6 +44,7 @@ interface SettingsDrawerProps {
   open: boolean;
   theme: 'light' | 'dark';
   boardStyle: BoardStyle;
+  pieceSet: PieceSet;
   boardScaleMode: BoardScaleMode;
   showDailyGoal: boolean;
   dailyGoal: DailyGoalOption;
@@ -54,6 +56,7 @@ interface SettingsDrawerProps {
   onClose: () => void;
   onThemeChange: (theme: 'light' | 'dark') => void;
   onBoardStyleChange: (style: BoardStyle) => void;
+  onPieceSetChange: (pieceSet: PieceSet) => void;
   onBoardScaleModeChange: (mode: BoardScaleMode) => void;
   onShowDailyGoalChange: (show: boolean) => void;
   onDailyGoalChange: (goal: DailyGoalOption) => void;
@@ -92,6 +95,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
   open,
   theme,
   boardStyle,
+  pieceSet,
   boardScaleMode,
   showDailyGoal,
   dailyGoal,
@@ -103,6 +107,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
   onClose,
   onThemeChange,
   onBoardStyleChange,
+  onPieceSetChange,
   onBoardScaleModeChange,
   onShowDailyGoalChange,
   onDailyGoalChange,
@@ -412,6 +417,55 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
                   </button>
                 );
               })}
+            </div>
+
+            {/* Piece Set Picker (Default + 7 community SVG packs) */}
+            <div className="pt-2.5 border-t border-[#ECEEEB] dark:border-[#242B35] space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-[#111827] dark:text-[#E6EDF3]">
+                  Piece Set
+                </span>
+                <span className="text-[11px] text-[#525866] dark:text-[#8B949E]">
+                  {PIECE_SET_OPTIONS.find((o) => o.value === pieceSet)?.label ?? 'Default'}
+                </span>
+              </div>
+              <div
+                role="radiogroup"
+                aria-label="Piece set"
+                className="grid grid-cols-4 gap-1.5"
+              >
+                {PIECE_SET_OPTIONS.map((opt) => {
+                  const active = pieceSet === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => onPieceSetChange(opt.value)}
+                      className={`flex flex-col items-center gap-1 p-1.5 rounded-xl border text-[10.5px] font-medium transition-colors cursor-pointer ${
+                        active
+                          ? 'border-[#2F6F4E] dark:border-emerald-400 bg-[#2F6F4E]/8 dark:bg-emerald-400/10 text-[#111827] dark:text-[#F0F3F7]'
+                          : 'border-[#E4E7EC] dark:border-[#262C36] text-[#525866] dark:text-[#8B949E] hover:border-[#9CA3AF] dark:hover:border-[#484F58]'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="w-9 h-9 rounded-lg flex items-center justify-center bg-[#769656]/25 dark:bg-[#1E2530]"
+                      >
+                        <ChessPiece
+                          color="w"
+                          type="n"
+                          pieceSet={opt.value}
+                          disableShadow
+                          className="w-8 h-8"
+                        />
+                      </span>
+                      <span className="truncate w-full text-center">{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Board Size Preset (Viewport-aware auto-fill scaling) */}

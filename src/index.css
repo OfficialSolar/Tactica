@@ -261,15 +261,12 @@
   animation: promo-piece-in 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-/* Scoped smooth theme cross-fade (toggled briefly when switching Light <-> Dark).
-   Keep transform/opacity in the transition list so SettingsDrawer and ToggleSwitch keep animating. */
-html.theme-transitioning,
-html.theme-transitioning *,
-html.theme-transitioning *::before,
-html.theme-transitioning *::after {
-  transition-property: background-color, border-color, color, fill, stroke, box-shadow, transform, opacity !important;
-  transition-duration: 280ms !important;
-  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important;
+/* Instant theme switch: briefly suppress transitions for 1-2 frames so Light <-> Dark snaps immediately */
+html.theme-instant,
+html.theme-instant *,
+html.theme-instant *::before,
+html.theme-instant *::after {
+  transition: none !important;
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -280,40 +277,110 @@ html.theme-transitioning *::after {
   scrollbar-width: none;
 }
 
-/* Modern thin scrollbar without legacy triangle arrow buttons (Windows WebView2 / Chromium / Firefox) */
+/* Uniform modern thin scrollbar everywhere (matches Settings drawer across Windows WebView2 / Chromium / Firefox) */
 @supports not selector(::-webkit-scrollbar) {
-  .modern-scrollbar {
+  *:not(.no-scrollbar) {
     scrollbar-width: thin;
     scrollbar-color: rgba(100, 116, 139, 0.35) transparent;
   }
-  .dark .modern-scrollbar {
+  .dark *:not(.no-scrollbar) {
     scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
   }
 }
+*:not(.no-scrollbar)::-webkit-scrollbar,
 .modern-scrollbar::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
+*:not(.no-scrollbar)::-webkit-scrollbar-button,
 .modern-scrollbar::-webkit-scrollbar-button {
   display: none;
   width: 0;
   height: 0;
 }
+*:not(.no-scrollbar)::-webkit-scrollbar-track,
 .modern-scrollbar::-webkit-scrollbar-track {
   background: transparent;
 }
+*:not(.no-scrollbar)::-webkit-scrollbar-thumb,
 .modern-scrollbar::-webkit-scrollbar-thumb {
   background-color: rgba(100, 116, 139, 0.32);
   border-radius: 9999px;
 }
+*:not(.no-scrollbar)::-webkit-scrollbar-thumb:hover,
 .modern-scrollbar::-webkit-scrollbar-thumb:hover {
   background-color: rgba(71, 85, 105, 0.55);
 }
+.dark *:not(.no-scrollbar)::-webkit-scrollbar-thumb,
 .dark .modern-scrollbar::-webkit-scrollbar-thumb {
   background-color: rgba(255, 255, 255, 0.18);
 }
+.dark *:not(.no-scrollbar)::-webkit-scrollbar-thumb:hover,
 .dark .modern-scrollbar::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(255, 255, 255, 0.34);
+  background-color: rgba(255, 255, 255, 0.32);
+}
+
+/* Playful squash-and-stretch keyframes for ToggleSwitch thumb */
+@keyframes toggle-squash-on {
+  0% {
+    transform: translate3d(2px, 0, 0) scale(1, 1);
+  }
+  38% {
+    transform: translate3d(10px, 0, 0) scale(1.36, 0.8);
+  }
+  72% {
+    transform: translate3d(18.5px, 0, 0) scale(0.9, 1.1);
+  }
+  100% {
+    transform: translate3d(18px, 0, 0) scale(1, 1);
+  }
+}
+
+@keyframes toggle-squash-off {
+  0% {
+    transform: translate3d(18px, 0, 0) scale(1, 1);
+  }
+  38% {
+    transform: translate3d(8px, 0, 0) scale(1.36, 0.8);
+  }
+  72% {
+    transform: translate3d(1.5px, 0, 0) scale(0.9, 1.1);
+  }
+  100% {
+    transform: translate3d(2px, 0, 0) scale(1, 1);
+  }
+}
+
+.animate-toggle-on {
+  animation: toggle-squash-on 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-toggle-off {
+  animation: toggle-squash-off 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Daily goal streak pop-in & auto-fade toast */
+@keyframes streak-toast-life {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(0.92);
+  }
+  10% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.03);
+  }
+  16%, 82% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0) scale(0.96);
+  }
+}
+
+.animate-streak-toast {
+  animation: streak-toast-life 3200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @keyframes dropdown-in {
@@ -416,13 +483,10 @@ html.theme-transitioning *::after {
   .animate-promo-fold-out,
   .animate-promo-unfold-bottom,
   .animate-promo-fold-out-bottom,
-  .animate-promo-piece-in {
+  .animate-promo-piece-in,
+  .animate-toggle-on,
+  .animate-toggle-off,
+  .animate-streak-toast {
     animation: none;
-  }
-  html.theme-transitioning,
-  html.theme-transitioning *,
-  html.theme-transitioning *::before,
-  html.theme-transitioning *::after {
-    transition-duration: 0ms !important;
   }
 }

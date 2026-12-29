@@ -4,7 +4,7 @@ import {
   Copy,
   Download,
   Image as ImageIcon,
-  Link2,
+  Microscope,
   Share2,
 } from 'lucide-react';
 import { BoardStyle, Side } from '../types/chess';
@@ -23,6 +23,8 @@ interface ShareExportMenuProps {
   boardStyle: BoardStyle;
   lastMove?: { from: string; to: string } | null;
   filenamePrefix?: string;
+  /** Optional one-click handler to open this position directly in the Analyze tab */
+  onAnalyze?: () => void;
   /** Render compact icon-only button or labeled button */
   compact?: boolean;
   /** Align popover menu relative to trigger */
@@ -41,6 +43,7 @@ export const ShareExportMenu: React.FC<ShareExportMenuProps> = ({
   boardStyle,
   lastMove,
   filenamePrefix = 'tactica',
+  onAnalyze,
   compact = false,
   align = 'right',
   direction = 'down',
@@ -103,7 +106,12 @@ export const ShareExportMenu: React.FC<ShareExportMenuProps> = ({
     flashDone('pgn-dl');
   };
 
-  const handleCopyLink = async () => {
+  const handleAnalyze = async () => {
+    if (onAnalyze) {
+      setOpen(false);
+      onAnalyze();
+      return;
+    }
     const url = buildShareUrl({ fen, pgn, orientation });
     const ok = await copyTextToClipboard(url);
     if (ok) flashDone('link');
@@ -232,13 +240,13 @@ export const ShareExportMenu: React.FC<ShareExportMenuProps> = ({
             type="button"
             role="menuitem"
             onClick={() => {
-              void handleCopyLink();
+              void handleAnalyze();
             }}
             className={itemCls}
           >
             <span className="inline-flex items-center gap-2">
-              <Link2 className="w-3.5 h-3.5 text-[#6B7280] dark:text-[#8B949E]" />
-              Copy Analysis Link
+              <Microscope className="w-3.5 h-3.5 text-[#6B7280] dark:text-[#8B949E]" />
+              Analyze
             </span>
             {doneKey === 'link' && (
               <span className="inline-flex items-center gap-0.5 text-[11px] text-emerald-600 dark:text-emerald-400">

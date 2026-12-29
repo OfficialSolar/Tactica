@@ -1,9 +1,13 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import { Check, Copy, Download, FileUp } from 'lucide-react';
 import { downloadPgnFile } from '../../utils/exportShare';
+import { SlidingSegmentedControl } from '../SlidingSegmentedControl';
+
+type ImportFormat = 'pgn' | 'fen';
 
 interface AnalysisPgnPanelProps {
   pgnText: string;
+  currentFen?: string;
   pgnError: string | null;
   copiedFlag: 'fen' | 'pgn' | null;
   canCopyPgn?: boolean;
@@ -16,6 +20,7 @@ interface AnalysisPgnPanelProps {
 export const AnalysisPgnPanel: React.FC<AnalysisPgnPanelProps> = React.memo(
   ({
     pgnText,
+    currentFen,
     pgnError,
     copiedFlag,
     canCopyPgn,
@@ -25,19 +30,52 @@ export const AnalysisPgnPanel: React.FC<AnalysisPgnPanelProps> = React.memo(
     onLoadPgn,
   }) => {
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const [format, setFormat] = useState<ImportFormat>('pgn');
     const copyDisabled = canCopyPgn !== undefined ? !canCopyPgn : !pgnText.trim();
+    const canExport =
+      format === 'fen'
+        ? Boolean((currentFen || pgnText).trim())
+        : !copyDisabled;
+
+    const handleExport = () => {
+      if (format === 'fen') {
+        const text = (pgnText.trim().split('/').length === 8 ? pgnText : currentFen ?? '').trim();
+        if (!text) return;
+        const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'tactica-position.fen';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return;
+      }
+      if (pgnText.trim()) downloadPgnFile(pgnText.trim(), 'tactica-analysis.pgn');
+    };
 
     return (
       <div className="p-4 space-y-3.5">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">
-            Import or Export Game
-          </span>
+          <div className="w-[120px] shrink-0">
+            <SlidingSegmentedControl<ImportFormat>
+              ariaLabel="Import format"
+              size="sm"
+              textClassName="text-[11px]"
+              value={format}
+              onChange={setFormat}
+              options={[
+                { value: 'pgn', label: 'PGN' },
+                { value: 'fen', label: 'FEN' },
+              ]}
+            />
+          </div>
           <div className="flex items-center gap-1.5">
             <input
               ref={fileInputRef}
               type="file"
-              accept=".pgn,.txt"
+              accept=".pgn,.fen,.txt"
               onChange={onUploadFile}
               className="hidden"
             />
@@ -51,15 +89,13 @@ export const AnalysisPgnPanel: React.FC<AnalysisPgnPanelProps> = React.memo(
             </button>
             <button
               type="button"
-              disabled={copyDisabled}
-              onClick={() => {
-                if (pgnText.trim()) downloadPgnFile(pgnText.trim(), 'tactica-analysis.pgn');
-              }}
-              title="Download .pgn file"
+              disabled={!canExport}
+              onClick={handleExport}
+              title={format === 'fen' ? 'Export .fen file' : 'Export .pgn file'}
               className="h-9 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              .pgn
+              Export
             </button>
             <button
               type="button"
@@ -81,9 +117,13 @@ export const AnalysisPgnPanel: React.FC<AnalysisPgnPanelProps> = React.memo(
           value={pgnText}
           onChange={(e) => onChangePgn(e.target.value)}
           rows={9}
-          placeholder={'[Event "Friendly Game"]\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 ...'}
+          placeholder={
+            format === 'fen'
+              ? 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1'
+              : '[Event "Friendly Game"]\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 ...'
+          }
           spellCheck={false}
-          className="w-full p-3 rounded-xl bg-[#F6F7F5] dark:bg-[#0E1116] border border-[#E4E7EC] dark:border-[#2A323E] text-xs font-mono text-[#111827] dark:text-[#E6EDF3] placeholder:text-[#9CA3AF] dark:placeholder:text-[#6E7681] focus:outline-none focus:border-[#2F6F4E] resize-y"
+          className="w-full p-3 rounded-xl bg-[#F6F7F5] dark:bg-[#0E1116] border border-[#E4E7EC] dark:border-[#2A323E] text-xs font-mono text-[#111827] dark:text-[#E6EDF3] placeholder:text-[#9CA3AF] dark:placeholder:text-[#6E7681] focus:outline-none focus:border-[#2F6F4E] resize-none"
         />
 
         {pgnError && (
@@ -95,13 +135,13 @@ export const AnalysisPgnPanel: React.FC<AnalysisPgnPanelProps> = React.memo(
           onClick={onLoadPgn}
           className="w-full h-11 rounded-xl bg-[#2F6F4E] hover:bg-[#275D41] text-white text-sm font-medium transition-colors cursor-pointer"
         >
-          Load PGN into Analysis
+          {format === 'fen' ? 'Load into Analysis' : 'Load into Analysis'}
         </button>
 
         <p className="text-[11px] text-[#6B7280] dark:text-[#8B949E] leading-relaxed">
-          Once loaded, step through every ply with live Stockfish 19 lines or click{' '}
-          <strong className="font-medium text-[#374151] dark:text-[#C9D1D9]">Review Game</strong>{' '}
-          for an evaluation graph and blunder summary.
+          Paste either a <strong className="font-medium text-[#374151] dark:text-[#C9D1D9]">PGN</strong>{' '}
+          or <strong className="font-medium text-[#374151] dark:text-[#C9D1D9]">FEN</strong> — Tactica
+          auto-detects the format on load.
         </p>
       </div>
     );

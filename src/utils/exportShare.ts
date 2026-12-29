@@ -1,11 +1,13 @@
 import { Chess } from 'chess.js';
-import { BoardStyle, Side } from '../types/chess';
-import { PIECE_SPRITES, assetUrl } from '../components/ChessPieces';
+import { BoardStyle, PieceSet, Side } from '../types/chess';
+import { assetUrl, getPieceSprites } from '../components/ChessPieces';
+import { loadPieceSet } from './stats';
 
 export interface BoardSnapshotOptions {
   fen: string;
   orientation: Side;
   boardStyle: BoardStyle;
+  pieceSet?: PieceSet;
   lastMove?: { from: string; to: string } | null;
   size?: number;
 }
@@ -218,11 +220,12 @@ export async function renderCleanBoardSnapshot(options: BoardSnapshotOptions): P
       if (p) needed.add(`${p.color}:${p.type}`);
     }
   }
+  const sprites = getPieceSprites(options.pieceSet ?? loadPieceSet());
   const spriteMap = new Map<string, HTMLImageElement>();
   await Promise.all(
     Array.from(needed).map(async (key) => {
       const [c, t] = key.split(':') as ['w' | 'b', 'p' | 'n' | 'b' | 'r' | 'q' | 'k'];
-      const img = await loadImage(PIECE_SPRITES[c][t]);
+      const img = await loadImage(sprites[c][t]);
       if (img) spriteMap.set(key, img);
     })
   );

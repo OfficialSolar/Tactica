@@ -7,6 +7,7 @@ import {
   DailyGoalOption,
   Difficulty,
   DifficultyMode,
+  PieceSet,
   PromotionPiece,
   Puzzle,
   PuzzleCategoryFilter,
@@ -23,6 +24,7 @@ import {
 import { AppHeader } from './components/AppHeader';
 import { BoardStage, EvalBarTransitionHint } from './components/BoardStage';
 import { ChessBoard } from './components/ChessBoard';
+import { PieceSetProvider } from './components/ChessPieces';
 import { ControlPanel, PlayPhase } from './components/ControlPanel';
 import { ChallengePanel, ChallengePhase, RunHistoryItem } from './components/ChallengePanel';
 import {
@@ -55,16 +57,19 @@ import {
   eloToAdaptiveDifficulty,
   exportBackupJson,
   getDailyProgress,
+  hasNotifiedDailyStreakToday,
   loadAutoQueen,
   loadBoardScaleMode,
   loadBoardStyle,
   loadConfirmPromotion,
   loadDifficultyMode,
+  loadPieceSet,
   loadPremovesEnabled,
   loadShowDailyGoal,
   loadStats,
   loadTheme,
   loadVolumeSettings,
+  markDailyStreakNotifiedToday,
   parseAndSanitizeBackup,
   recordChallengeBestScore,
   recordPuzzleOutcome,
@@ -73,6 +78,7 @@ import {
   saveBoardStyle,
   saveConfirmPromotion,
   saveDifficultyMode,
+  savePieceSet,
   savePremovesEnabled,
   saveShowDailyGoal,
   saveStats,
@@ -162,12 +168,9 @@ export default function App() {
     libraryRef: puzzleLibraryRef,
     savedCount,
     missedCount,
-    dueReviewCount,
-    nextReviewDueAt,
     isSaved: isPuzzleSaved,
     toggleBookmark,
     recordMiss,
-    recordReviewOutcome,
     clearMissOnCleanSolve,
     replaceLibrary,
   } = usePuzzleLibraryState();
@@ -179,6 +182,7 @@ export default function App() {
   const modeRef = useRef<DifficultyMode>(mode);
   modeRef.current = mode;
   const [boardStyle, setBoardStyle] = useState<BoardStyle>(() => loadBoardStyle());
+  const [pieceSet, setPieceSet] = useState<PieceSet>(() => loadPieceSet());
   const [stats, setStats] = useState<SessionStats>(() => loadStats());
   const [statsDrawerOpen, setStatsDrawerOpen] = useState<boolean>(false);
   const [settingsDrawerOpen, setSettingsDrawerOpen] = useState<boolean>(false);
@@ -190,21 +194,38 @@ export default function App() {
     syncHapticsState(hapticsEnabled, volumeSettings.muted);
   }, [hapticsEnabled, volumeSettings.muted]);
 
-  // Intelligent viewport-aware board scaling (fills 27" monitors effortlessly while keeping sidebar + header comfortable)
+  const mainRef = useRef<HTMLElement | null>(null);
+  const [streakToastDays, setStreakToastDays] = useState<number | null>(null);
+
+  // Notify "{x} Day Streak!" exactly ONCE per day when the daily goal is completed, then auto-dismiss
+  useEffect(() => {
+    if (!showDailyGoal) return;
+    const daily = getDailyProgress(stats);
+    if (!daily.completedToday || daily.streak <= 0) return;
+    if (hasNotifiedDailyStreakToday()) return;
+    markDailyStreakNotifiedToday();
+    setStreakToastDays(daily.streak);
+    const t = window.setTimeout(() => setStreakToastDays(null), 3300);
+    return () => window.clearTimeout(t);
+  }, [stats, showDailyGoal]);
+
+  // Measured viewport-aware board scaling (guarantees zero outer right-side scrollbar on desktop)
   useEffect(() => {
     const computeBoardMax = () => {
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const isDesktop = vw >= 1024;
-      // Exact chrome height: AppHeader (h-12/h-11 + 1px border-b) + main vertical padding (lg:py-4 / sm:py-4 = 32px)
-      const headerH = vw >= 640 ? 49 : 45;
-      const verticalPad = isDesktop
-        ? boardScaleMode === 'max'
-          ? 36
-          : 44
-        : 276;
-      const availH = Math.max(280, vh - headerH - verticalPad);
-      const availW = isDesktop ? Math.max(320, vw - 48 - 380 - 32) : Math.max(280, vw - 20);
+      const headerEl = document.querySelector('header');
+      const headerH = headerEl ? headerEl.getBoundingClientRect().height : vw >= 640 ? 49 : 45;
+      const mainEl = mainRef.current;
+      let mainPadV = isDesktop ? 32 : 26;
+      if (mainEl) {
+        const cs = window.getComputedStyle(mainEl);
+        mainPadV = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+      }
+      const safetyPx = isDesktop ? (boardScaleMode === 'max' ? 4 : 10) : 254;
+      const availH = Math.max(260, vh - headerH - mainPadV - safetyPx);
+      const availW = isDesktop ? Math.max(320, vw - 48 - 380 - 32) : Math.max(260, vw - 20);
       const baseFit = Math.min(availH, availW);
       const factor =
         boardScaleMode === 'compact'
@@ -212,14 +233,19 @@ export default function App() {
           : boardScaleMode === 'balanced'
             ? 0.9
             : 1.0;
-      const px = Math.round(Math.max(280, Math.min(1400, baseFit * factor)));
+      const px = Math.floor(Math.max(260, Math.min(1400, baseFit * factor)));
       document.documentElement.style.setProperty('--tactica-board-max', `${px}px`);
     };
 
     computeBoardMax();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(computeBoardMax) : null;
+    const headerEl = document.querySelector('header');
+    if (ro && headerEl) ro.observe(headerEl);
+    if (ro && mainRef.current) ro.observe(mainRef.current);
     window.addEventListener('resize', computeBoardMax);
     window.addEventListener('orientationchange', computeBoardMax);
     return () => {
+      ro?.disconnect();
       window.removeEventListener('resize', computeBoardMax);
       window.removeEventListener('orientationchange', computeBoardMax);
     };
@@ -389,6 +415,7 @@ export default function App() {
         {
           theme,
           boardStyle,
+          pieceSet,
           difficultyMode: mode,
           volumeSettings,
           hapticsEnabled,
@@ -405,6 +432,7 @@ export default function App() {
     [
       theme,
       boardStyle,
+      pieceSet,
       mode,
       volumeSettings,
       hapticsEnabled,
@@ -429,6 +457,10 @@ export default function App() {
       saveTheme(backup.preferences.theme);
       setBoardStyle(backup.preferences.boardStyle);
       saveBoardStyle(backup.preferences.boardStyle);
+      if (backup.preferences.pieceSet) {
+        setPieceSet(backup.preferences.pieceSet);
+        savePieceSet(backup.preferences.pieceSet);
+      }
       setMode(backup.preferences.difficultyMode);
       saveDifficultyMode(backup.preferences.difficultyMode);
       setVolumeSettings(backup.preferences.volumeSettings);
@@ -600,30 +632,39 @@ export default function App() {
       }
       successSoundTimersRef.current = [];
       if (themeTransitionTimerRef.current !== null) {
-        window.clearTimeout(themeTransitionTimerRef.current);
+        window.cancelAnimationFrame(themeTransitionTimerRef.current);
       }
     };
   }, []);
 
-  // Sync theme with <html> and <meta name="theme-color"> (with scoped cross-fade on user toggle)
+  // Sync theme with <html> and <meta name="theme-color"> (instant snap with no laggy color fade)
   useEffect(() => {
     const root = document.documentElement;
     if (hasMountedThemeRef.current) {
-      root.classList.add('theme-transitioning');
+      root.classList.add('theme-instant');
       if (themeTransitionTimerRef.current !== null) {
-        window.clearTimeout(themeTransitionTimerRef.current);
+        window.cancelAnimationFrame(themeTransitionTimerRef.current);
       }
-      themeTransitionTimerRef.current = window.setTimeout(() => {
-        root.classList.remove('theme-transitioning');
-        themeTransitionTimerRef.current = null;
-      }, 320);
+      if (theme === 'dark') {
+        root.classList.add('dark');
+      } else {
+        root.classList.remove('dark');
+      }
+      // Force style recalc before removing theme-instant on next paint
+      void document.body.offsetHeight;
+      themeTransitionTimerRef.current = window.requestAnimationFrame(() => {
+        themeTransitionTimerRef.current = window.requestAnimationFrame(() => {
+          root.classList.remove('theme-instant');
+          themeTransitionTimerRef.current = null;
+        });
+      });
     } else {
       hasMountedThemeRef.current = true;
-    }
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
+      if (theme === 'dark') {
+        root.classList.add('dark');
+      } else {
+        root.classList.remove('dark');
+      }
     }
     const themeColor = theme === 'dark' ? '#0E1116' : '#F6F7F5';
     document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
@@ -940,11 +981,9 @@ export default function App() {
             setBoardFen(null);
             setPhase('solving');
             setStatusMessage(
-              deckFilterRef.current === 'review'
-                ? 'All caught up! No puzzles due for review.'
-                : deckFilterRef.current === 'saved'
-                  ? 'No saved puzzles yet.'
-                  : 'No missed puzzles yet.'
+              deckFilterRef.current === 'saved'
+                ? 'No saved puzzles yet.'
+                : 'No missed puzzles yet.'
             );
           }
         } else {
@@ -1053,6 +1092,11 @@ export default function App() {
     saveBoardStyle(nextStyle);
   }, []);
 
+  const handlePieceSetChange = useCallback((nextSet: PieceSet) => {
+    setPieceSet(nextSet);
+    savePieceSet(nextSet);
+  }, []);
+
   // Handle Practice deck filter switch (All | Saved | Missed)
   const handleDeckFilterChange = useCallback(
     (nextFilter: PuzzleDeckFilter) => {
@@ -1087,11 +1131,9 @@ export default function App() {
         setIsAnalyzingRefutation(false);
         setPhase('solving');
         setStatusMessage(
-          nextFilter === 'review'
-            ? 'All caught up! No puzzles due for review.'
-            : nextFilter === 'saved'
-              ? 'No saved puzzles yet.'
-              : 'No missed puzzles yet.'
+          nextFilter === 'saved'
+            ? 'No saved puzzles yet.'
+            : 'No missed puzzles yet.'
         );
       }
     },
@@ -1229,7 +1271,6 @@ export default function App() {
           if (!outcomeRecordedRef.current) {
             outcomeRecordedRef.current = true;
             const outcome = puzzleTaintedRef.current ? 'assisted-solve' : 'clean-solve';
-            recordReviewOutcome(puzzle, outcome);
             if (outcome === 'clean-solve' && deckFilterRef.current === 'missed') {
               clearMissOnCleanSolve(puzzle.fenHash);
             }
@@ -1359,7 +1400,6 @@ export default function App() {
         // Practice Mode: auto-capture first-attempt miss & save wrong move for "See why"
         if (!puzzleTaintedRef.current) {
           recordMiss(puzzle);
-          recordReviewOutcome(puzzle, 'miss');
         }
         puzzleTaintedRef.current = true;
         setWrongAttemptCount((c) => c + 1);
@@ -1398,7 +1438,6 @@ export default function App() {
       finishChallengeRun,
       clearMissOnCleanSolve,
       recordMiss,
-      recordReviewOutcome,
     ]
   );
 
@@ -1507,7 +1546,6 @@ export default function App() {
     if (!outcomeRecordedRef.current) {
       outcomeRecordedRef.current = true;
       recordMiss(puzzle);
-      recordReviewOutcome(puzzle, 'miss');
       const { stats: updated, eloDelta } = recordPuzzleOutcome(statsRef.current, {
         difficulty: puzzle.difficulty,
         puzzleElo: puzzle.elo,
@@ -1593,7 +1631,6 @@ export default function App() {
     scheduleTimer,
     scheduleSuccessSound,
     recordMiss,
-    recordReviewOutcome,
   ]);
 
   // Next Puzzle handler (Practice)
@@ -1615,11 +1652,9 @@ export default function App() {
         setBoardFen(null);
         setPhase('solving');
         setStatusMessage(
-          deckFilterRef.current === 'review'
-            ? 'All caught up! No puzzles due for review.'
-            : deckFilterRef.current === 'saved'
-              ? 'No saved puzzles yet.'
-              : 'No missed puzzles yet.'
+          deckFilterRef.current === 'saved'
+            ? 'No saved puzzles yet.'
+            : 'No missed puzzles yet.'
         );
       }
       return;
@@ -1832,11 +1867,9 @@ export default function App() {
       appMode === 'practice' &&
       !activeDrill &&
       deckFilter !== 'all' &&
-      (deckFilter === 'review'
-        ? dueReviewCount === 0
-        : deckFilter === 'saved'
-          ? puzzleLibrary.saved.length === 0
-          : puzzleLibrary.missed.length === 0);
+      (deckFilter === 'saved'
+        ? puzzleLibrary.saved.length === 0
+        : puzzleLibrary.missed.length === 0);
     return {
       fen: puzzle ? boardFen : null,
       loading: !isEmptyDeckView && (phase === 'loading' || !puzzle),
@@ -1872,7 +1905,6 @@ export default function App() {
     hintStage,
     activeDrill,
     deckFilter,
-    dueReviewCount,
     puzzleLibrary.saved.length,
     puzzleLibrary.missed.length,
   ]);
@@ -1881,11 +1913,7 @@ export default function App() {
     !puzzle &&
     !activeDrill &&
     deckFilter !== 'all' &&
-    (deckFilter === 'review'
-      ? dueReviewCount === 0
-      : deckFilter === 'saved'
-        ? savedCount === 0
-        : missedCount === 0);
+    (deckFilter === 'saved' ? savedCount === 0 : missedCount === 0);
   const isCurrentBookmarked = isPuzzleSaved(puzzle?.fenHash);
 
   const handleOpenStats = useCallback(() => setStatsDrawerOpen(true), []);
@@ -1907,7 +1935,8 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F6F7F5] dark:bg-[#0E1116] text-[#111827] dark:text-[#F0F3F7]">
+    <PieceSetProvider value={pieceSet}>
+    <div className="min-h-dvh lg:h-dvh lg:overflow-hidden flex flex-col bg-[#F6F7F5] dark:bg-[#0E1116] text-[#111827] dark:text-[#F0F3F7]">
       <AppHeader
         appMode={appMode}
         elo={stats.elo}
@@ -1917,7 +1946,10 @@ export default function App() {
       />
 
       {/* Main Centered Two-Column Workspace (hidden mounted tabs preserve active games & analysis) */}
-      <main className="flex-1 w-full max-w-[min(96vw,calc(var(--tactica-board-max,656px)+464px))] mx-auto px-2.5 sm:px-6 pt-2.5 pb-4 sm:py-4 lg:py-4 flex items-start justify-center">
+      <main
+        ref={mainRef}
+        className="flex-1 lg:min-h-0 lg:overflow-hidden w-full max-w-[min(96vw,calc(var(--tactica-board-max,656px)+464px))] mx-auto px-2.5 sm:px-6 pt-2.5 pb-4 sm:py-4 lg:py-4 flex items-start justify-center"
+      >
         {mountedTabs.analysis && (
           <div className={appMode === 'analysis' ? 'w-full' : 'hidden'}>
             <Suspense fallback={<WorkspaceSkeleton />}>
@@ -1997,7 +2029,7 @@ export default function App() {
         )}
 
         {appMode !== 'analysis' && appMode !== 'local' && appMode !== 'bot' && appMode !== 'learn' && (
-          <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center animate-mode-fade">
+          <div className="w-full lg:max-h-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center animate-mode-fade">
             {/* Left Column: Mobile strip + Mathematically Centered BoardStage + Mobile dock */}
             <div className="w-full min-w-0 flex flex-col items-center">
               {appMode === 'practice' ? (
@@ -2009,11 +2041,11 @@ export default function App() {
                   deckFilter={deckFilter}
                   savedCount={savedCount}
                   missedCount={missedCount}
-                  dueReviewCount={dueReviewCount}
                   isBookmarked={isCurrentBookmarked}
                   deckEmpty={isDeckEmpty}
                   onDeckFilterChange={handleDeckFilterChange}
                   onToggleBookmark={handleToggleBookmark}
+                  onOpenInAnalysis={handleOpenInAnalysis}
                   boardStyle={boardStyle}
                   boardFen={boardFen ?? ''}
                   orientation={puzzle?.turn ?? 'w'}
@@ -2141,12 +2173,11 @@ export default function App() {
                   deckFilter={deckFilter}
                   savedCount={savedCount}
                   missedCount={missedCount}
-                  dueReviewCount={dueReviewCount}
-                  nextReviewDueAt={nextReviewDueAt}
                   isBookmarked={isCurrentBookmarked}
                   deckEmpty={isDeckEmpty}
                   onDeckFilterChange={handleDeckFilterChange}
                   onToggleBookmark={handleToggleBookmark}
+                  onOpenInAnalysis={handleOpenInAnalysis}
                   boardStyle={boardStyle}
                   boardFen={boardFen ?? ''}
                   orientation={puzzle?.turn ?? 'w'}
@@ -2225,6 +2256,7 @@ export default function App() {
         open={settingsDrawerOpen}
         theme={theme}
         boardStyle={boardStyle}
+        pieceSet={pieceSet}
         boardScaleMode={boardScaleMode}
         showDailyGoal={showDailyGoal}
         dailyGoal={getDailyProgress(stats).goal}
@@ -2236,6 +2268,7 @@ export default function App() {
         onClose={onCloseSettings}
         onThemeChange={setTheme}
         onBoardStyleChange={handleBoardStyleChange}
+        onPieceSetChange={handlePieceSetChange}
         onBoardScaleModeChange={handleBoardScaleModeChange}
         onShowDailyGoalChange={handleShowDailyGoalChange}
         onDailyGoalChange={handleDailyGoalChange}
@@ -2249,6 +2282,17 @@ export default function App() {
         updater={desktopUpdater}
       />
 
+      {/* One-time daily goal streak toast (appears once when hitting daily goal, then fades out) */}
+      {streakToastDays !== null && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#10B981] text-[#052E1D] font-semibold text-sm shadow-[0_12px_32px_-8px_rgba(16,185,129,0.55)] ring-1 ring-emerald-300/60 flex items-center gap-1.5 whitespace-nowrap animate-streak-toast"
+        >
+          <span>{streakToastDays} Day Streak!</span>
+        </div>
+      )}
+
       {/* Non-intrusive update prompt (desktop updater in Tauri, SW updater on web/PWA) */}
       {desktopUpdater.isDesktop ? (
         <DesktopUpdateBanner updater={desktopUpdater} />
@@ -2256,5 +2300,6 @@ export default function App() {
         <PWAUpdateBanner />
       )}
     </div>
+    </PieceSetProvider>
   );
 }

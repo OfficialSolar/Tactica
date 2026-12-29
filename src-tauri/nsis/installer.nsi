@@ -87,12 +87,16 @@ ${StrLoc}
 !define TACTICA_BG_ELEVATED 0x161B22
 !define TACTICA_TEXT_COLOR 0xF0F3F7
 !define TACTICA_TEXT_MUTED 0x8B949E
-; Win32 COLORREF (0x00BBGGRR) for progress bar theming
+; Win32 COLORREF (0x00BBGGRR) for minimal splash & progress bar theming
 !define TACTICA_EMERALD_COLORREF 0x81B910       ; #10B981
 !define TACTICA_BG_ELEVATED_COLORREF 0x221B16   ; #161B22
+!define TACTICA_TRACK_COLORREF 0x2B221C         ; #1C222B
+!define TACTICA_BORDER_COLORREF 0x332A23        ; #232A33
 
 !define /ifndef PBM_SETBARCOLOR 0x0409
 !define /ifndef PBM_SETBKCOLOR 0x2001
+!define /ifndef STM_SETIMAGE 0x0172
+!define /ifndef WM_SETFONT 0x0030
 
 # additional plugins
 ;
@@ -161,6 +165,19 @@ Var ExistingUninstallString
 Var ExistingVersionKind
 Var UninstallCommand
 Var UninstallExitCode
+
+; Handles for the frameless minimal Discord-style splash card
+Var SplashBitmapHandle
+Var SplashBgCtl
+Var SplashStatusCtl
+Var SplashFontHandle
+Var SplashStatusText
+Var IsFreshInteractiveInstall
+Var SplashDialog
+Var SplashInstallBtn
+Var SplashCloseBtn
+
+ShowInstDetails nevershow
 
 ; Macros and variables only, with no instructions and no dependency on installer
 ; state, so that they stay safe to include from anywhere in a template
@@ -239,9 +256,10 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   !endif
 !endif
 
-; Installer sidebar image
+; Installer splash / sidebar image
 !if "${SIDEBARIMAGE}" != ""
   !define MUI_WELCOMEFINISHPAGE_BITMAP "${SIDEBARIMAGE}"
+  ReserveFile "${SIDEBARIMAGE}"
 !endif
 
 ; Enable header images for installer and uninstaller pages when either image is configured.
@@ -313,6 +331,9 @@ Page custom PageReinstall PageLeaveReinstall
   !define MUI_PAGE_CUSTOMFUNCTION_PRE Skip
 !endif
 !insertmacro MUI_PAGE_STARTMENU Application $AppStartMenuFolder
+
+; 6b. Minimal Install button card (fresh interactive installs only; upgrades stay zero-click)
+Page custom FreshInstallPage
 
 ; 7. Installation page
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW InstFilesShowDark
@@ -398,12 +419,189 @@ Function DirectoryShowDark
   SetCtlColors $mui.DirectoryPage.SpaceAvailable ${TACTICA_TEXT_MUTED} ${TACTICA_BG_COLOR}
 FunctionEnd
 
+Function ApplyMinimalSplashFrame
+  ; Hide all classic MUI2 chrome, header, footer, buttons, branding
+  GetDlgItem $0 $HWNDPARENT 1034
+  ShowWindow $0 0
+  GetDlgItem $0 $HWNDPARENT 1037
+  ShowWindow $0 0
+  GetDlgItem $0 $HWNDPARENT 1038
+  ShowWindow $0 0
+  GetDlgItem $0 $HWNDPARENT 1039
+  ShowWindow $0 0
+  GetDlgItem $0 $HWNDPARENT 1044
+  ShowWindow $0 0
+  GetDlgItem $0 $HWNDPARENT 1046
+  ShowWindow $0 0
+  GetDlgItem $0 $HWNDPARENT 1028
+  ShowWindow $0 0
+  GetDlgItem $0 $HWNDPARENT 1256
+  ShowWindow $0 0
+  GetDlgItem $0 $HWNDPARENT 1035
+  ShowWindow $0 0
+  GetDlgItem $0 $HWNDPARENT 1
+  ShowWindow $0 0
+  GetDlgItem $0 $HWNDPARENT 2
+  ShowWindow $0 0
+  GetDlgItem $0 $HWNDPARENT 3
+  ShowWindow $0 0
+
+  SetCtlColors $HWNDPARENT ${TACTICA_TEXT_COLOR} ${TACTICA_BG_COLOR}
+
+  ; Strip titlebar, thick frame, sysmenu, and modal borders -> frameless WS_POPUP card
+  System::Call 'user32::GetWindowLongW(p $HWNDPARENT, i -16)i.r0'
+  IntOp $0 $0 & 0xFF30FFFF
+  IntOp $0 $0 | 0x80000000
+  System::Call 'user32::SetWindowLongW(p $HWNDPARENT, i -16, i r0)'
+  System::Call 'user32::GetWindowLongW(p $HWNDPARENT, i -20)i.r0'
+  IntOp $0 $0 & 0xFFFFFCFE
+  System::Call 'user32::SetWindowLongW(p $HWNDPARENT, i -20, i r0)'
+
+  ; Query per-monitor DPI (fallback 96 on older Windows)
+  System::Call 'user32::GetDpiForWindow(p $HWNDPARENT)i.r1'
+  ${If} $1 < 72
+    StrCpy $1 96
+  ${EndIf}
+
+  ; Scale 360x260 logical splash card to exact DPI pixels and center on primary display
+  System::Call 'kernel32::MulDiv(i 360, i r1, i 96)i.r2'
+  System::Call 'kernel32::MulDiv(i 260, i r1, i 96)i.r3'
+  System::Call 'user32::GetSystemMetrics(i 0)i.r4'
+  System::Call 'user32::GetSystemMetrics(i 1)i.r5'
+  IntOp $4 $4 - $2
+  IntOp $4 $4 / 2
+  IntOp $5 $5 - $3
+  IntOp $5 $5 / 2
+  System::Call 'user32::SetWindowPos(p $HWNDPARENT, p 0, i r4, i r5, i r2, i r3, i 0x0024)'
+
+  ; Native smooth rounded corners + subtle border on Windows 11 (fallback region on Win10)
+  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 20, *i 1, i 4)'
+  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 34, *i ${TACTICA_BORDER_COLORREF}, i 4)'
+  System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 33, *i 2, i 4)i.r6'
+  ${If} $6 <> 0
+    System::Call 'kernel32::MulDiv(i 24, i r1, i 96)i.r7'
+    System::Call 'gdi32::CreateRoundRectRgn(i 0, i 0, i r2, i r3, i r7, i r7)p.r8'
+    System::Call 'user32::SetWindowRgn(p $HWNDPARENT, p r8, i 1)'
+  ${EndIf}
+FunctionEnd
+
+Function FreshInstallClick
+  ; Advance immediately to InstFiles progress card
+  GetDlgItem $0 $HWNDPARENT 1
+  SendMessage $HWNDPARENT 0x0111 1 $0
+FunctionEnd
+
+Function FreshInstallClose
+  Quit
+FunctionEnd
+
+Function FreshInstallPage
+  ${If} $IsFreshInteractiveInstall <> 1
+    Abort
+  ${EndIf}
+
+  nsDialogs::Create 1018
+  Pop $SplashDialog
+  ${If} $SplashDialog == error
+    Abort
+  ${EndIf}
+
+  Call ApplyMinimalSplashFrame
+  SetCtlColors $SplashDialog ${TACTICA_TEXT_COLOR} ${TACTICA_BG_COLOR}
+  System::Call 'user32::SetWindowPos(p $SplashDialog, p 0, i 0, i 0, i r2, i r3, i 0x0004)'
+
+  ; Background splash artwork
+  !if "${SIDEBARIMAGE}" != ""
+    InitPluginsDir
+    File /oname=$PLUGINSDIR\splash.bmp "${SIDEBARIMAGE}"
+    System::Call 'user32::LoadImageW(p 0, w "$PLUGINSDIR\splash.bmp", i 0, i r2, i r3, i 0x10)p.r9'
+    StrCpy $SplashBitmapHandle $9
+    System::Call 'user32::CreateWindowExW(i 0, w "STATIC", w "", i 0x5400000E, i 0, i 0, i r2, i r3, p $SplashDialog, p 0, p 0, p 0)p.r9'
+    StrCpy $SplashBgCtl $9
+    SendMessage $SplashBgCtl ${STM_SETIMAGE} 0 $SplashBitmapHandle
+    System::Call 'user32::SetWindowPos(p $SplashBgCtl, p 1, i 0, i 0, i r2, i r3, i 0x0010)'
+  !endif
+
+  ; Clean Segoe UI font scaled to DPI
+  System::Call 'kernel32::MulDiv(i -13, i r1, i 96)i.r8'
+  System::Call 'gdi32::CreateFontW(i r8, i 0, i 0, i 0, i 600, i 0, i 0, i 0, i 1, i 0, i 0, i 5, i 0, w "Segoe UI")p.r9'
+  StrCpy $SplashFontHandle $9
+
+  ; Minimal emerald "Install" button centered near bottom
+  System::Call 'kernel32::MulDiv(i 148, i r1, i 96)i.r4'
+  System::Call 'kernel32::MulDiv(i 34, i r1, i 96)i.r5'
+  System::Call 'kernel32::MulDiv(i 106, i r1, i 96)i.r6'
+  System::Call 'kernel32::MulDiv(i 188, i r1, i 96)i.r7'
+  System::Call 'user32::CreateWindowExW(i 0, w "BUTTON", w "Install", i 0x50018001, i r6, i r7, i r4, i r5, p $SplashDialog, p 0, p 0, p 0)p.r9'
+  StrCpy $SplashInstallBtn $9
+  SetCtlColors $SplashInstallBtn 0x08130D 0x10B981
+  SendMessage $SplashInstallBtn ${WM_SETFONT} $SplashFontHandle 1
+  ${NSD_OnClick} $SplashInstallBtn FreshInstallClick
+
+  ; Subtle top-right close button ("×")
+  System::Call 'kernel32::MulDiv(i 28, i r1, i 96)i.r4'
+  System::Call 'kernel32::MulDiv(i 28, i r1, i 96)i.r5'
+  System::Call 'kernel32::MulDiv(i 324, i r1, i 96)i.r6'
+  System::Call 'kernel32::MulDiv(i 8, i r1, i 96)i.r7'
+  System::Call 'user32::CreateWindowExW(i 0, w "STATIC", w "×", i 0x50000101, i r6, i r7, i r4, i r5, p $SplashDialog, p 0, p 0, p 0)p.r9'
+  StrCpy $SplashCloseBtn $9
+  SetCtlColors $SplashCloseBtn ${TACTICA_TEXT_MUTED} transparent
+  SendMessage $SplashCloseBtn ${WM_SETFONT} $SplashFontHandle 1
+  ${NSD_OnClick} $SplashCloseBtn FreshInstallClose
+
+  ${NSD_SetFocus} $SplashInstallBtn
+  nsDialogs::Show
+FunctionEnd
+
 Function InstFilesShowDark
+  Call ApplyMinimalSplashFrame
+  ShowWindow $mui.InstFilesPage.ShowDetailsButton 0
+  ShowWindow $mui.InstFilesPage.Log 0
+  ShowWindow $mui.InstFilesPage.Text 0
+
   SetCtlColors $mui.InstFilesPage ${TACTICA_TEXT_COLOR} ${TACTICA_BG_COLOR}
-  SetCtlColors $mui.InstFilesPage.Text ${TACTICA_TEXT_COLOR} ${TACTICA_BG_COLOR}
+  System::Call 'user32::SetWindowPos(p $mui.InstFilesPage, p 0, i 0, i 0, i r2, i r3, i 0x0004)'
+
+  ; Load high-DPI minimal splash artwork full-bleed behind status label & progress bar
+  !if "${SIDEBARIMAGE}" != ""
+    InitPluginsDir
+    File /oname=$PLUGINSDIR\splash.bmp "${SIDEBARIMAGE}"
+    System::Call 'user32::LoadImageW(p 0, w "$PLUGINSDIR\splash.bmp", i 0, i r2, i r3, i 0x10)p.r9'
+    StrCpy $SplashBitmapHandle $9
+    System::Call 'user32::CreateWindowExW(i 0, w "STATIC", w "", i 0x5400000E, i 0, i 0, i r2, i r3, p $mui.InstFilesPage, p 0, p 0, p 0)p.r9'
+    StrCpy $SplashBgCtl $9
+    SendMessage $SplashBgCtl ${STM_SETIMAGE} 0 $SplashBitmapHandle
+    System::Call 'user32::SetWindowPos(p $SplashBgCtl, p 1, i 0, i 0, i r2, i r3, i 0x0010)'
+  !endif
+
+  ; Position sleek slim emerald progress bar (236x5 centered near bottom)
+  System::Call 'kernel32::MulDiv(i 236, i r1, i 96)i.r4'
+  System::Call 'kernel32::MulDiv(i 5, i r1, i 96)i.r5'
+  System::Call 'kernel32::MulDiv(i 62, i r1, i 96)i.r6'
+  System::Call 'kernel32::MulDiv(i 210, i r1, i 96)i.r7'
   System::Call 'UXTHEME::SetWindowTheme(p $mui.InstFilesPage.ProgressBar, w " ", w " ")'
-  SendMessage $mui.InstFilesPage.ProgressBar ${PBM_SETBKCOLOR} 0 ${TACTICA_BG_ELEVATED_COLORREF}
+  SendMessage $mui.InstFilesPage.ProgressBar ${PBM_SETBKCOLOR} 0 ${TACTICA_TRACK_COLORREF}
   SendMessage $mui.InstFilesPage.ProgressBar ${PBM_SETBARCOLOR} 0 ${TACTICA_EMERALD_COLORREF}
+  System::Call 'user32::SetWindowPos(p $mui.InstFilesPage.ProgressBar, p 0, i r6, i r7, i r4, i r5, i 0x0050)'
+
+  ; Single minimal centered status line (zero verbose extraction text!)
+  ${If} $UpdateMode = 1
+    StrCpy $SplashStatusText "Updating Tactica"
+  ${Else}
+    StrCpy $SplashStatusText "Installing Tactica"
+  ${EndIf}
+  System::Call 'kernel32::MulDiv(i 300, i r1, i 96)i.r4'
+  System::Call 'kernel32::MulDiv(i 20, i r1, i 96)i.r5'
+  System::Call 'kernel32::MulDiv(i 30, i r1, i 96)i.r6'
+  System::Call 'kernel32::MulDiv(i 182, i r1, i 96)i.r7'
+  System::Call 'user32::CreateWindowExW(i 0, w "STATIC", w "$SplashStatusText", i 0x50000001, i r6, i r7, i r4, i r5, p $mui.InstFilesPage, p 0, p 0, p 0)p.r9'
+  StrCpy $SplashStatusCtl $9
+  SetCtlColors $SplashStatusCtl ${TACTICA_TEXT_MUTED} transparent
+  System::Call 'kernel32::MulDiv(i -13, i r1, i 96)i.r8'
+  System::Call 'gdi32::CreateFontW(i r8, i 0, i 0, i 0, i 400, i 0, i 0, i 0, i 1, i 0, i 0, i 5, i 0, w "Segoe UI")p.r9'
+  StrCpy $SplashFontHandle $9
+  SendMessage $SplashStatusCtl ${WM_SETFONT} $SplashFontHandle 1
+  System::Call 'user32::SetWindowPos(p $SplashStatusCtl, p 0, i r6, i r7, i r4, i r5, i 0x0050)'
 FunctionEnd
 
 Function un.DarkConfirmShow
@@ -731,6 +929,7 @@ Function .onInit
   ; skip Welcome, Reinstall, Directory, and Finish pages and jump straight
   ; to the dark slate progress-only InstFiles page.
   StrCpy $AutoUpgradeMode 0
+  StrCpy $IsFreshInteractiveInstall 0
   ${IfNot} ${Silent}
     Call FindWixInstall
     ${If} $WixSearchResult == ""
@@ -744,6 +943,9 @@ Function .onInit
           StrCpy $AutoUpgradeMode 1
           StrCpy $UpdateMode 1
         ${EndIf}
+      ${ElseIf} $PassiveMode <> 1
+      ${AndIf} $UpdateMode <> 1
+        StrCpy $IsFreshInteractiveInstall 1
       ${EndIf}
     ${EndIf}
   ${EndIf}
@@ -849,10 +1051,8 @@ Section Install
     Call CreateOrUpdateStartMenuShortcut
   !insertmacro MUI_STARTMENU_WRITE_END
 
-  ; Create desktop shortcut for silent and passive installers
-  ; because finish page will be skipped
-  ${If} $PassiveMode = 1
-  ${OrIf} ${Silent}
+  ; Create desktop shortcut automatically (wizard & finish page are skipped for minimal Discord-style flow)
+  ${If} $NoShortcutMode <> 1
     Call CreateOrUpdateDesktopShortcut
   ${EndIf}
 
@@ -860,11 +1060,8 @@ Section Install
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
 
-  ; Auto close this page for passive mode and automatic upgrades
-  ${If} $PassiveMode = 1
-  ${OrIf} $AutoUpgradeMode = 1
-    SetAutoClose true
-  ${EndIf}
+  ; Always auto-close the minimal splash card once install/update finishes
+  SetAutoClose true
 SectionEnd
 
 ; Arguments passed with the `/ARGS` flag,
@@ -872,6 +1069,16 @@ SectionEnd
 Var LaunchArgs
 
 Function .onInstSuccess
+  ; Clean up GDI handles
+  ${If} $SplashBitmapHandle <> 0
+    System::Call 'gdi32::DeleteObject(p $SplashBitmapHandle)'
+    StrCpy $SplashBitmapHandle 0
+  ${EndIf}
+  ${If} $SplashFontHandle <> 0
+    System::Call 'gdi32::DeleteObject(p $SplashFontHandle)'
+    StrCpy $SplashFontHandle 0
+  ${EndIf}
+
   ; Check for `/R` flag in silent and passive installers
   ${If} $PassiveMode = 1
   ${OrIf} ${Silent}
@@ -881,8 +1088,8 @@ Function .onInstSuccess
       ${GetOptions} $InstallerArgs "/ARGS" $LaunchArgs
       nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "$LaunchArgs"
     ${EndIf}
-  ; Auto-relaunch after an interactive upgrade (Finish page was skipped)
-  ${ElseIf} $AutoUpgradeMode = 1
+  ; Auto-launch Tactica immediately after interactive install or upgrade (Discord-style)
+  ${Else}
     ${GetParameters} $InstallerArgs
     ${GetOptions} $InstallerArgs "/ARGS" $LaunchArgs
     ${If} ${Errors}
@@ -1086,10 +1293,9 @@ Function Skip
 FunctionEnd
 
 Function SkipIfPassiveOrUpgrade
-  ${If} $PassiveMode = 1
-  ${OrIf} $AutoUpgradeMode = 1
-    Abort
-  ${EndIf}
+  ; Always skip classic wizard pages so normal installs, upgrades, and passive
+  ; updates open straight into the frameless minimal Tactica splash card.
+  Abort
 FunctionEnd
 
 Function un.SkipIfPassive

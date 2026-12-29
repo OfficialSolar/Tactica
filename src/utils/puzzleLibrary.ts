@@ -202,14 +202,6 @@ export function toggleSavedPuzzle(
   const entry: StoredPuzzleEntry = {
     puzzle,
     addedAt: new Date(now).toISOString(),
-    review: {
-      intervalDays: 0.5,
-      easeFactor: 2.5,
-      nextReviewAt: now,
-      streak: 0,
-      lastReviewedAt: now,
-      lastResult: 'missed',
-    },
   };
   const next: StoredPuzzleEntry[] = [entry, ...current].slice(0, MAX_DECK_SIZE);
   writeList(SAVED_PUZZLES_KEY, next);
@@ -313,98 +305,15 @@ export function recordReviewAttempt(
   };
 }
 
-function collectUniqueTrackedEntries(library: PuzzleLibraryState): StoredPuzzleEntry[] {
-  const map = new Map<string, StoredPuzzleEntry>();
-  // Missed takes priority if a puzzle is both missed and bookmarked
-  for (const entry of library.missed) {
-    map.set(entry.puzzle.fenHash, entry);
-  }
-  for (const entry of library.saved) {
-    const existing = map.get(entry.puzzle.fenHash);
-    if (!existing) {
-      map.set(entry.puzzle.fenHash, entry);
-      continue;
-    }
-    // Prefer whichever review schedule is earlier (more urgent)
-    const existingDue = existing.review?.nextReviewAt ?? 0;
-    const candidateDue = entry.review?.nextReviewAt ?? 0;
-    if (candidateDue < existingDue) {
-      map.set(entry.puzzle.fenHash, {
-        ...existing,
-        review: entry.review,
-      });
-    }
-  }
-  return Array.from(map.values());
-}
-
-export function getDueReviewEntries(
-  library: PuzzleLibraryState,
-  now = Date.now()
-): StoredPuzzleEntry[] {
-  const tracked = collectUniqueTrackedEntries(library);
-  return tracked
-    .filter((entry) => (entry.review?.nextReviewAt ?? 0) <= now)
-    .sort((a, b) => {
-      const dueA = a.review?.nextReviewAt ?? 0;
-      const dueB = b.review?.nextReviewAt ?? 0;
-      if (dueA !== dueB) return dueA - dueB;
-      return (b.missCount ?? 0) - (a.missCount ?? 0);
-    });
-}
-
-export function getReviewQueueSummary(
-  library: PuzzleLibraryState,
-  now = Date.now()
-): ReviewQueueSummary {
-  const tracked = collectUniqueTrackedEntries(library);
-  let dueCount = 0;
-  let nextDueAt: number | null = null;
-  for (const entry of tracked) {
-    const dueAt = entry.review?.nextReviewAt ?? 0;
-    if (dueAt <= now) {
-      dueCount++;
-    } else if (nextDueAt === null || dueAt < nextDueAt) {
-      nextDueAt = dueAt;
-    }
-  }
-  return {
-    dueCount,
-    totalTracked: tracked.length,
-    nextDueAt,
-  };
-}
-
-export function formatNextReviewTime(nextDueAt: number | null, now = Date.now()): string {
-  if (nextDueAt === null) {
-    return 'Bookmark or miss puzzles to build your spaced-repetition queue.';
-  }
-  const diffMs = Math.max(0, nextDueAt - now);
-  const hours = Math.ceil(diffMs / (60 * 60 * 1000));
-  if (hours <= 1) return 'Next review due in under an hour.';
-  if (hours < 24) return `Next review due in ${hours} hours.`;
-  const days = Math.round(diffMs / DAY_MS);
-  if (days <= 1) return 'Next review due tomorrow.';
-  return `Next review due in ${days} days.`;
-}
-
 export function pickNextDeckPuzzle(
   filter: Exclude<PuzzleDeckFilter, 'all'>,
   library: PuzzleLibraryState,
   currentHash?: string | null
 ): Puzzle | null {
-  const list =
-    filter === 'saved'
-      ? library.saved
-      : filter === 'missed'
-        ? library.missed
-        : getDueReviewEntries(library);
+  const list = filter === 'saved' ? library.saved : library.missed;
   if (list.length === 0) return null;
   if (!currentHash) return list[0].puzzle;
   const idx = list.findIndex((e) => e.puzzle.fenHash === currentHash);
   if (idx === -1) return list[0].puzzle;
-  if (filter === 'review' && list.length === 1 && list[0].puzzle.fenHash === currentHash) {
-    return list[0].puzzle;
-  }
   return list[(idx + 1) % list.length].puzzle;
 }

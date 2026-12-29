@@ -2037,6 +2037,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                   boardStyle={boardStyle}
                   lastMove={lastMove}
                   filenamePrefix={mode === 'bot' ? 'tactica-bot-game' : 'tactica-local-game'}
+                  onAnalyze={() => onOpenInAnalysis(shareablePgn || displayedFen)}
                   align="right"
                   direction="up"
                 />
@@ -2187,6 +2188,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                     boardStyle={boardStyle}
                     lastMove={lastMove}
                     filenamePrefix={mode === 'bot' ? 'tactica-bot-game' : 'tactica-local-game'}
+                    onAnalyze={() => onOpenInAnalysis(shareablePgn || displayedFen)}
                     compact
                     align="right"
                     direction="down"
@@ -2605,6 +2607,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                   boardStyle={boardStyle}
                   lastMove={lastMove}
                   filenamePrefix={mode === 'bot' ? 'tactica-bot-game' : 'tactica-local-game'}
+                  onAnalyze={() => onOpenInAnalysis(shareablePgn || displayedFen)}
                   compact
                   align="right"
                   direction="up"

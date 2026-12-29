@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 interface ToggleSwitchProps {
   label: string;
@@ -9,7 +9,7 @@ interface ToggleSwitchProps {
 }
 
 /**
- * Accessible horizontal toggle-switch row using compositor-only thumb transform.
+ * Accessible horizontal toggle-switch row using compositor-only squash-and-stretch thumb animation.
  */
 export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
   label,
@@ -18,6 +18,15 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
   disabled = false,
   compact = false,
 }) => {
+  const prevCheckedRef = useRef<boolean>(checked);
+  const [animClass, setAnimClass] = useState<string>('');
+
+  useEffect(() => {
+    if (prevCheckedRef.current === checked) return;
+    prevCheckedRef.current = checked;
+    setAnimClass(checked ? 'animate-toggle-on' : 'animate-toggle-off');
+  }, [checked]);
+
   return (
     <button
       type="button"
@@ -39,15 +48,19 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
 
       <span
         aria-hidden="true"
-        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150 ease-out ${
+        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-180 ease-out ${
           checked
             ? 'bg-[#2F6F4E] dark:bg-emerald-500'
             : 'bg-[#D0D5DD] dark:bg-[#30363D]'
         }`}
       >
         <span
-          className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform duration-150 ease-out ${
-            checked ? 'translate-x-[18px]' : 'translate-x-[2px]'
+          className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs origin-center ${
+            animClass
+              ? animClass
+              : checked
+                ? 'translate-x-[18px]'
+                : 'translate-x-[2px]'
           }`}
         />
       </span>

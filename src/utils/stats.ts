@@ -6,6 +6,7 @@ import {
   Difficulty,
   DifficultyMode,
   MotifStats,
+  PieceSet,
   SavedGameRecord,
   SessionStats,
   StoredPuzzleEntry,
@@ -24,6 +25,7 @@ const MUTE_KEY = 'tactica_muted';
 const VOLUME_KEY = 'tactica_volume_mixer_v1';
 const MODE_KEY = 'tactica_mode';
 const BOARD_STYLE_KEY = 'tactica_board_style';
+const PIECE_SET_KEY = 'tactica_piece_set_v1';
 const CONFIRM_PROMOTION_KEY = 'tactica_confirm_promotion_v1';
 const AUTO_QUEEN_KEY = 'tactica_auto_queen_v1';
 const PREMOVES_KEY = 'tactica_premoves_enabled_v1';
@@ -101,6 +103,24 @@ export function setDailyGoal(prev: SessionStats, nextGoal: DailyGoalOption): Ses
     dailyStreak,
     dailyGoalHitDate,
   };
+}
+
+const DAILY_STREAK_NOTIFIED_KEY = 'tactica.dailyStreakNotifiedDate';
+
+export function hasNotifiedDailyStreakToday(now = new Date()): boolean {
+  try {
+    return window.localStorage.getItem(DAILY_STREAK_NOTIFIED_KEY) === getLocalDateKey(now);
+  } catch {
+    return false;
+  }
+}
+
+export function markDailyStreakNotifiedToday(now = new Date()): void {
+  try {
+    window.localStorage.setItem(DAILY_STREAK_NOTIFIED_KEY, getLocalDateKey(now));
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export const DEFAULT_STATS: SessionStats = {
@@ -401,6 +421,39 @@ export function saveBoardStyle(style: BoardStyle): void {
   }
 }
 
+const VALID_PIECE_SETS = new Set<PieceSet>([
+  'default',
+  'libra',
+  'pixel',
+  'caliente',
+  'maestro',
+  'merida',
+  'staunty',
+  'tatiana',
+]);
+
+export function sanitizePieceSet(raw: unknown): PieceSet {
+  return typeof raw === 'string' && VALID_PIECE_SETS.has(raw as PieceSet)
+    ? (raw as PieceSet)
+    : 'default';
+}
+
+export function loadPieceSet(): PieceSet {
+  try {
+    return sanitizePieceSet(localStorage.getItem(PIECE_SET_KEY));
+  } catch {
+    return 'default';
+  }
+}
+
+export function savePieceSet(pieceSet: PieceSet): void {
+  try {
+    localStorage.setItem(PIECE_SET_KEY, sanitizePieceSet(pieceSet));
+  } catch {
+    // Ignore
+  }
+}
+
 export function loadConfirmPromotion(): boolean {
   try {
     return localStorage.getItem(CONFIRM_PROMOTION_KEY) === 'true';
@@ -546,6 +599,7 @@ export function saveShowDailyGoal(show: boolean): void {
 export interface BackupPreferences {
   theme: 'light' | 'dark';
   boardStyle: BoardStyle;
+  pieceSet?: PieceSet;
   difficultyMode: DifficultyMode;
   volumeSettings: VolumeSettings;
   hapticsEnabled?: boolean;
@@ -692,6 +746,10 @@ export function createBackupPayload(
         preferences.boardStyle === 'brown' || preferences.boardStyle === 'blue'
           ? preferences.boardStyle
           : 'green',
+      pieceSet:
+        preferences.pieceSet !== undefined
+          ? sanitizePieceSet(preferences.pieceSet)
+          : loadPieceSet(),
       difficultyMode:
         preferences.difficultyMode === 'easy' ||
         preferences.difficultyMode === 'medium' ||
@@ -817,6 +875,8 @@ export function parseAndSanitizeBackup(rawJson: string): BackupPayload {
     preferences: {
       theme,
       boardStyle,
+      pieceSet:
+        rawPrefs.pieceSet !== undefined ? sanitizePieceSet(rawPrefs.pieceSet) : loadPieceSet(),
       difficultyMode,
       volumeSettings,
       hapticsEnabled:

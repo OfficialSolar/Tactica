@@ -39,7 +39,21 @@ The GNU General Public License v3.0 text is available at: https://www.gnu.org/li
 
 As of **v0.1.4**, board textures and brand icons use original Tactica assets licensed under **GPL-3.0-or-later** (see [LICENSE](LICENSE)):
 
-- **Chess pieces (`public/assets/pieces/*.svg`):** 12 multi-layer vector SVG sprites traced from Tactica's pre-existing PNG piece sprites to preserve identical silhouettes, outlines, and shading.
+- **Chess pieces — Default (`public/assets/pieces/*.svg`):** 12 multi-layer vector SVG sprites traced from Tactica's pre-existing PNG piece sprites to preserve identical silhouettes, outlines, and shading.
 - **Board tilesets (`public/assets/board/brown_tileset.svg`, `public/assets/board/blue_tileset.svg`):** Original solid-color 200×100 SVG two-tile board assets.
 - **Sound effects (`public/assets/sounds/*.mp3`, `src/utils/sound.ts`):** Restored original bundled MP3 audio assets (33 files).
 - **Brand logo & derived icons (`public/icon.svg`, `src-tauri/icons/`, `src-tauri/nsis/*.bmp`):** Original Tactica split-rook emblem rasterized via `scripts/generate-brand-icons.py`.
+
+### Additional Chess Piece Sets (`public/assets/pieces/<set>/`)
+
+Sourced from [sharechess.github.io](https://sharechess.github.io):
+
+| Set | Author | License |
+| --- | --- | --- |
+| `libra` | sadsnake1 | CC BY-NC-SA 4.0 |
+| `pixel` | therealqtpi | AGPL-3.0+ |
+| `caliente` | Leonid Gordenin ("avi") | CC BY-NC-SA 4.0 |
+| `maestro` | sadsnake1 | CC BY-NC-SA 4.0 |
+| `merida` | Armando Hernandez Marroquin | GPL-2.0+ |
+| `staunty` | sadsnake1 | CC BY-NC-SA 4.0 |
+| `tatiana` | sadsnake1 | CC BY-NC-SA 4.0 |

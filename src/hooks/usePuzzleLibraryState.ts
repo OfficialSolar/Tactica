@@ -2,10 +2,8 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { Puzzle } from '../types/chess';
 import {
   PuzzleLibraryState,
-  getReviewQueueSummary,
   loadPuzzleLibrary,
   recordMissedPuzzle,
-  recordReviewAttempt,
   removeMissedPuzzle,
   savePuzzleLibrary,
   toggleSavedPuzzle,
@@ -20,8 +18,6 @@ export function usePuzzleLibraryState() {
     () => new Set(library.saved.map((entry) => entry.puzzle.fenHash)),
     [library.saved]
   );
-
-  const reviewSummary = useMemo(() => getReviewQueueSummary(library), [library]);
 
   const isSaved = useCallback(
     (fenHash?: string | null) => (fenHash ? savedHashSet.has(fenHash) : false),
@@ -44,17 +40,6 @@ export function usePuzzleLibraryState() {
     setLibrary(next);
   }, []);
 
-  const recordReviewOutcome = useCallback(
-    (puzzle: Puzzle, outcome: 'clean-solve' | 'assisted-solve' | 'miss') => {
-      const prev = libraryRef.current;
-      const next = recordReviewAttempt(prev, puzzle, outcome);
-      if (next === prev) return;
-      libraryRef.current = next;
-      setLibrary(next);
-    },
-    []
-  );
-
   const clearMissOnCleanSolve = useCallback((fenHash: string) => {
     const prev = libraryRef.current;
     const missed = removeMissedPuzzle(prev.missed, fenHash);
@@ -75,12 +60,9 @@ export function usePuzzleLibraryState() {
     libraryRef,
     savedCount: library.saved.length,
     missedCount: library.missed.length,
-    dueReviewCount: reviewSummary.dueCount,
-    nextReviewDueAt: reviewSummary.nextDueAt,
     isSaved,
     toggleBookmark,
     recordMiss,
-    recordReviewOutcome,
     clearMissOnCleanSolve,
     replaceLibrary,
   };

@@ -257,132 +257,73 @@ def add_radial_glow(
 
 
 def generate_nsis_sidebar(emblem_master: Image.Image, out_path: Path) -> None:
-    """Generate 164x314 24-bit BI_RGB NSIS sidebar BMP."""
-    w, h = 164, 314
+    """Generate 720x520 (2x retina for 360x260) minimal Discord-style splash BMP."""
+    w, h = 720, 520
+    # Pure matte dark slate (#0E1116)
     img = Image.new("RGBA", (w, h), (*SLATE_TOP_RGB, 255))
-    px = img.load()
 
-    # Dark slate vertical gradient (#0E1116 -> #161B22)
+    # Very subtle top-to-bottom ambient tone shift (#11161D -> #0D1015)
+    top_c = (17, 22, 29)
+    bot_c = (12, 15, 20)
+    px = img.load()
     for y in range(h):
-        c = lerp_rgb(SLATE_TOP_RGB, SLATE_BOT_RGB, y / (h - 1))
+        c = lerp_rgb(top_c, bot_c, y / (h - 1))
         for x in range(w):
             px[x, y] = (*c, 255)
 
-    # Subtle chess checkerboard fade near top and bottom
-    sq = 20
-    checker = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    cpx = checker.load()
-    for y in range(h):
-        top_fade = max(0.0, 1.0 - y / 78.0)
-        bot_fade = max(0.0, (y - (h - 92)) / 92.0)
-        strength = max(top_fade * 0.55, bot_fade * 0.72)
-        if strength <= 0.0:
-            continue
-        for x in range(w):
-            if ((x // sq) + (y // sq)) % 2 == 0:
-                a = round(34 * strength)
-                cpx[x, y] = (16, 52, 34, a)
-    img = Image.alpha_composite(img, checker)
-
-    # Subtle emerald glow behind emblem
-    emblem_size = 76
+    # Centered glowing split-rook emblem (logical ~72x72 at y=58)
+    emblem_size = 144
     emblem_cx = w / 2.0
-    emblem_y = 66
+    emblem_y = 104
     emblem_cy = emblem_y + emblem_size / 2.0
-    img = add_radial_glow(img, emblem_cx, emblem_cy, radius=74, color_rgb=EMERALD_GLOW_RGB, max_alpha=0.22)
-    img = add_radial_glow(img, emblem_cx, emblem_cy, radius=46, color_rgb=EMERALD_RGB, max_alpha=0.12)
+    img = add_radial_glow(img, emblem_cx, emblem_cy, radius=190, color_rgb=EMERALD_GLOW_RGB, max_alpha=0.16)
+    img = add_radial_glow(img, emblem_cx, emblem_cy, radius=108, color_rgb=EMERALD_RGB, max_alpha=0.11)
 
-    # Soft shadow under the emblem
+    # Soft floating shadow under the emblem
     shadow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     sdraw = ImageDraw.Draw(shadow)
     ex = round((w - emblem_size) / 2)
     sdraw.rounded_rectangle(
-        (ex, emblem_y + 3, ex + emblem_size, emblem_y + emblem_size + 3),
+        (ex, emblem_y + 10, ex + emblem_size, emblem_y + emblem_size + 10),
         radius=round(emblem_size * 0.22),
-        fill=(0, 0, 0, 120),
+        fill=(0, 0, 0, 140),
     )
-    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=5))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=16))
     img = Image.alpha_composite(img, shadow)
 
-    # Rounded emerald split-rook emblem
     emblem = make_squircle_icon(
         emblem_master,
         out_size=emblem_size,
         radius_ratio=0.22,
         border_alpha=72,
-        border_width_ratio=0.018,
+        border_width_ratio=0.016,
     )
     img.alpha_composite(emblem, dest=(ex, emblem_y))
 
-    # Supersampled text + accent rule for razor-sharp edges
-    ss = 4
-    text_layer = Image.new("RGBA", (w * ss, h * ss), (0, 0, 0, 0))
+    # Clean bold "Tactica" wordmark centered right under the emblem (logical y~138)
+    text_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     tdraw = ImageDraw.Draw(text_layer)
-
-    # "Tactica" wordmark
-    font_title = find_font(FONT_BOLD_CANDIDATES, 26 * ss)
+    font_title = find_font(FONT_BOLD_CANDIDATES, 48)
     title_text = "Tactica"
     tb = tdraw.textbbox((0, 0), title_text, font=font_title)
     tw = tb[2] - tb[0]
-    tx = (w * ss - tw) / 2.0 - tb[0]
-    ty = 166 * ss - tb[1]
+    tx = (w - tw) / 2.0 - tb[0]
+    ty = 276 - tb[1]
     tdraw.text((tx, ty), title_text, font=font_title, fill=(*TEXT_PRIMARY_RGB, 255))
+    img = Image.alpha_composite(img, text_layer)
 
-    # #10B981 horizontal accent rule
-    rule_w = 32 * ss
-    rule_h = 2 * ss
-    rule_x0 = (w * ss - rule_w) / 2.0
-    rule_y0 = 199 * ss
-    tdraw.rounded_rectangle(
-        (rule_x0, rule_y0, rule_x0 + rule_w, rule_y0 + rule_h),
-        radius=rule_h // 2,
-        fill=(*EMERALD_RGB, 255),
-    )
-
-    # "OFFLINE CHESS" tracked uppercase subtitle
-    font_sub = find_font(FONT_REG_CANDIDATES, 9 * ss)
-    subtitle = "OFFLINE CHESS"
-    tracking = round(1.8 * ss)
-    glyph_widths = [tdraw.textlength(ch, font=font_sub) for ch in subtitle]
-    total_sub_w = sum(glyph_widths) + tracking * (len(subtitle) - 1)
-    sx = (w * ss - total_sub_w) / 2.0
-    sy = 212 * ss
-    for ch, gw in zip(subtitle, glyph_widths):
-        tdraw.text((sx, sy), ch, font=font_sub, fill=(*TEXT_MUTED_RGB, 255))
-        sx += gw + tracking
-
-    text_down = text_layer.resize((w, h), Image.Resampling.LANCZOS)
-    img = Image.alpha_composite(img, text_down)
-
-    # 2px #10B981 top bar & 1px #262C36 right divider
-    draw = ImageDraw.Draw(img)
-    draw.rectangle((0, 0, w - 1, 1), fill=(*EMERALD_RGB, 255))
-    draw.rectangle((w - 1, 2, w - 1, h - 1), fill=(*DIVIDER_RGB, 255))
-
+    # Bottom 160px (logical 80px) intentionally left pure & clean for status label + slim emerald progress bar.
     save_bmp_24_birgb(img, out_path)
 
 
 def generate_nsis_header(emblem_master: Image.Image, out_path: Path) -> None:
-    """Generate 150x57 24-bit BI_RGB NSIS header BMP."""
+    """Generate 150x57 24-bit BI_RGB minimal NSIS header BMP (for uninstaller)."""
     w, h = 150, 57
-    # Pure #0E1116 across the canvas (keeps left edge strictly pure #0E1116)
     img = Image.new("RGBA", (w, h), (*SLATE_TOP_RGB, 255))
 
-    # Subtle right-side checkerboard fade (strictly zero before x=68)
-    sq = 12
-    checker = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    cpx = checker.load()
-    for x in range(68, w):
-        fade = ((x - 68) / (w - 68)) ** 1.35
-        for y in range(h - 2):
-            if ((x // sq) + (y // sq)) % 2 == 0:
-                a = round(34 * fade)
-                cpx[x, y] = (16, 52, 34, a)
-    img = Image.alpha_composite(img, checker)
-
-    emblem_size = 38
-    ex = w - emblem_size - 14
-    ey = round((h - 2 - emblem_size) / 2)
+    emblem_size = 36
+    ex = w - emblem_size - 16
+    ey = round((h - 1 - emblem_size) / 2)
     ecx = ex + emblem_size / 2.0
     ecy = ey + emblem_size / 2.0
 
@@ -391,11 +332,10 @@ def generate_nsis_header(emblem_master: Image.Image, out_path: Path) -> None:
         Image.new("RGBA", (w, h), (0, 0, 0, 0)),
         ecx,
         ecy,
-        radius=42,
+        radius=40,
         color_rgb=EMERALD_GLOW_RGB,
-        max_alpha=0.22,
+        max_alpha=0.18,
     )
-    # Guarantee left edge stays pure #0E1116
     gpx = glow_layer.load()
     for y in range(h):
         for x in range(64):
@@ -411,9 +351,9 @@ def generate_nsis_header(emblem_master: Image.Image, out_path: Path) -> None:
     )
     img.alpha_composite(emblem, dest=(ex, ey))
 
-    # 2px #10B981 bottom bar
+    # Subtle 1px dark divider at bottom
     draw = ImageDraw.Draw(img)
-    draw.rectangle((0, h - 2, w - 1, h - 1), fill=(*EMERALD_RGB, 255))
+    draw.rectangle((0, h - 1, w - 1, h - 1), fill=(*DIVIDER_RGB, 255))
 
     save_bmp_24_birgb(img, out_path)
 

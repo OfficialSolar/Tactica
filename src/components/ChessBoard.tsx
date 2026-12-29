@@ -1169,9 +1169,9 @@ export const ChessBoard = React.memo<ChessBoardProps>(({
     const dr = Math.abs(end.row - start.row);
     const isKnightJump = (dc === 1 && dr === 2) || (dc === 2 && dr === 1);
 
-    const headLen = 30;
-    const headWidth = 26;
-    const shaftWidth = 14;
+    const headLen = 22;
+    const headWidth = 19;
+    const shaftWidth = 9.5;
 
     if (isKnightJump) {
       const midX = dc === 2 ? x2 : x1;
@@ -1181,8 +1181,8 @@ export const ChessBoard = React.memo<ChessBoardProps>(({
       const segLen = Math.hypot(segDx, segDy) || 1;
       const ux = segDx / segLen;
       const uy = segDy / segLen;
-      const tipX = x2 - ux * 6;
-      const tipY = y2 - uy * 6;
+      const tipX = x2 - ux * 9;
+      const tipY = y2 - uy * 9;
       const baseX = tipX - ux * headLen;
       const baseY = tipY - uy * headLen;
       const px = -uy;
@@ -1190,8 +1190,8 @@ export const ChessBoard = React.memo<ChessBoardProps>(({
       const startDx = midX - x1;
       const startDy = midY - y1;
       const startLen = Math.hypot(startDx, startDy) || 1;
-      const sx = x1 + (startDx / startLen) * 18;
-      const sy = y1 + (startDy / startLen) * 18;
+      const sx = x1 + (startDx / startLen) * 21;
+      const sy = y1 + (startDy / startLen) * 21;
       const headPoints = `${tipX},${tipY} ${baseX + px * (headWidth / 2)},${
         baseY + py * (headWidth / 2)
       } ${baseX - px * (headWidth / 2)},${baseY - py * (headWidth / 2)}`;
@@ -1217,10 +1217,10 @@ export const ChessBoard = React.memo<ChessBoardProps>(({
     const uy = dy / len;
     const px = -uy;
     const py = ux;
-    const sx = x1 + ux * 18;
-    const sy = y1 + uy * 18;
-    const tipX = x2 - ux * 6;
-    const tipY = y2 - uy * 6;
+    const sx = x1 + ux * 21;
+    const sy = y1 + uy * 21;
+    const tipX = x2 - ux * 9;
+    const tipY = y2 - uy * 9;
     const baseX = tipX - ux * headLen;
     const baseY = tipY - uy * headLen;
     const headPoints = `${tipX},${tipY} ${baseX + px * (headWidth / 2)},${
@@ -1255,7 +1255,6 @@ export const ChessBoard = React.memo<ChessBoardProps>(({
   const hasAnyArrows =
     !editorMode &&
     (userArrows.length > 0 ||
-      (rightDrag !== null && rightDrag.currentTo !== rightDrag.from) ||
       (refutationArrow !== null && refutationArrow !== undefined) ||
       (engineArrows !== undefined && engineArrows.length > 0));
 
@@ -1389,15 +1388,6 @@ export const ChessBoard = React.memo<ChessBoardProps>(({
                 `${arrow.from}-${arrow.to}-${arrow.color}`
               )
             )}
-            {rightDrag &&
-              rightDrag.currentTo !== rightDrag.from &&
-              renderArrowSvg(
-                rightDrag.from,
-                rightDrag.currentTo,
-                rightDrag.color,
-                'preview-arrow',
-                0.65
-              )}
           </svg>
         )}
 

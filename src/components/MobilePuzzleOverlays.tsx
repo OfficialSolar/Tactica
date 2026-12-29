@@ -30,6 +30,7 @@ import { DifficultyBadge } from './DifficultyBadge';
 import { PlayPhase } from './ControlPanel';
 import { PuzzleTypeDropdown } from './PuzzleTypeDropdown';
 import { ShareExportMenu } from './ShareExportMenu';
+import { SlidingSegmentedControl } from './SlidingSegmentedControl';
 
 interface ActiveDrill {
   motifKey: string;
@@ -45,11 +46,11 @@ interface MobilePuzzleTopStripProps {
   deckFilter: PuzzleDeckFilter;
   savedCount: number;
   missedCount: number;
-  dueReviewCount: number;
   isBookmarked: boolean;
   deckEmpty: boolean;
   onDeckFilterChange: (filter: PuzzleDeckFilter) => void;
   onToggleBookmark: () => void;
+  onOpenInAnalysis?: (fen: string) => void;
   boardStyle: BoardStyle;
   boardFen: string;
   orientation: Side;
@@ -75,13 +76,13 @@ export const MobilePuzzleTopStrip: React.FC<MobilePuzzleTopStripProps> = ({
   categoryFilter,
   onCategoryFilterChange,
   deckFilter,
-  savedCount,
-  missedCount,
-  dueReviewCount,
+  savedCount: _savedCount,
+  missedCount: _missedCount,
   isBookmarked,
   deckEmpty,
   onDeckFilterChange,
   onToggleBookmark,
+  onOpenInAnalysis,
   boardStyle,
   boardFen,
   orientation,
@@ -99,9 +100,7 @@ export const MobilePuzzleTopStrip: React.FC<MobilePuzzleTopStripProps> = ({
       ? 'White'
       : 'Black'
     : deckEmpty && deckFilter !== 'all'
-    ? deckFilter === 'review'
-      ? 'Caught up'
-      : deckFilter === 'saved'
+    ? deckFilter === 'saved'
       ? 'No saved'
       : 'No missed'
     : 'Loading...';
@@ -159,6 +158,7 @@ export const MobilePuzzleTopStrip: React.FC<MobilePuzzleTopStripProps> = ({
                 boardStyle={boardStyle}
                 lastMove={lastMove}
                 filenamePrefix={`tactica-puzzle-${puzzle.motifKey}`}
+                onAnalyze={onOpenInAnalysis ? () => onOpenInAnalysis(boardFen || puzzle.fen) : undefined}
                 compact
                 align="right"
               />
@@ -203,74 +203,32 @@ export const MobilePuzzleTopStrip: React.FC<MobilePuzzleTopStripProps> = ({
         </div>
       ) : (
         <div className="space-y-1.5">
-          <div
+          <SlidingSegmentedControl<DifficultyMode>
+            ariaLabel="Puzzle difficulty"
             role="radiogroup"
-            aria-label="Puzzle difficulty"
-            className="grid grid-cols-4 p-0.5 rounded-xl bg-[#ECEEEB]/80 dark:bg-[#161B22] border border-[#E4E7EC]/80 dark:border-[#242B35]"
-          >
-            {MODE_OPTIONS.map((opt) => {
-              const active = mode === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  aria-label={opt.label}
-                  onClick={() => onModeChange(opt.value)}
-                  className={`h-9 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                    active
-                      ? 'bg-white dark:bg-[#242B35] text-[#111827] dark:text-[#F0F3F7] shadow-xs font-semibold'
-                      : 'text-[#525866] dark:text-[#8B949E]'
-                  }`}
-                >
-                  {opt.short}
-                </button>
-              );
-            })}
-          </div>
+            size="sm"
+            textClassName="text-xs"
+            value={mode}
+            onChange={onModeChange}
+            options={MODE_OPTIONS.map((opt) => ({
+              value: opt.value,
+              label: opt.short,
+              ariaLabel: opt.label,
+            }))}
+          />
 
-          <div
+          <SlidingSegmentedControl<PuzzleDeckFilter>
+            ariaLabel="Puzzle deck filter"
             role="radiogroup"
-            aria-label="Puzzle deck filter"
-            className="w-full grid grid-cols-4 p-0.5 rounded-xl bg-[#ECEEEB]/80 dark:bg-[#161B22] border border-[#E4E7EC]/80 dark:border-[#242B35]"
-          >
-            {([
-              { value: 'all', label: 'All', count: null, highlight: false },
-              { value: 'review', label: 'Review', count: dueReviewCount, highlight: dueReviewCount > 0 },
-              { value: 'saved', label: 'Saved', count: savedCount, highlight: false },
-              { value: 'missed', label: 'Missed', count: missedCount, highlight: false },
-            ] as const).map((item) => {
-              const active = deckFilter === item.value;
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => onDeckFilterChange(item.value)}
-                  className={`h-8 px-1 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-1 ${
-                    active
-                      ? 'bg-white dark:bg-[#242B35] text-[#111827] dark:text-[#F0F3F7] shadow-xs font-semibold'
-                      : 'text-[#525866] dark:text-[#8B949E]'
-                  }`}
-                >
-                  <span>{item.label}</span>
-                  {item.count !== null && item.count > 0 && (
-                    <span
-                      className={`min-w-[15px] h-[15px] px-1 inline-flex items-center justify-center text-[9.5px] leading-none font-mono tabular-nums rounded-full ${
-                        item.highlight
-                          ? 'bg-[#2F6F4E]/15 text-[#2F6F4E] dark:bg-emerald-400/20 dark:text-emerald-300 font-semibold'
-                          : 'bg-black/6 dark:bg-white/8 text-[#525866] dark:text-[#9CA3AF]'
-                      }`}
-                    >
-                      {item.count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+            size="sm"
+            value={deckFilter}
+            onChange={onDeckFilterChange}
+            options={[
+              { value: 'all', label: 'All' },
+              { value: 'saved', label: 'Saved' },
+              { value: 'missed', label: 'Missed' },
+            ]}
+          />
 
           <PuzzleTypeDropdown
             value={categoryFilter}
