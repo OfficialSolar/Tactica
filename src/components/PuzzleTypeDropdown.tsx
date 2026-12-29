@@ -34,11 +34,12 @@ interface PuzzleTypeDropdownProps {
   value: PuzzleCategoryFilter;
   onChange: (next: PuzzleCategoryFilter) => void;
   compact?: boolean;
+  fullWidth?: boolean;
   align?: 'left' | 'right';
 }
 
 export const PuzzleTypeDropdown: React.FC<PuzzleTypeDropdownProps> = React.memo(
-  ({ value, onChange, compact = false, align = 'right' }) => {
+  ({ value, onChange, compact = false, fullWidth = false, align = 'right' }) => {
     const [open, setOpen] = useState(false);
     const wrapRef = useRef<HTMLDivElement | null>(null);
 
@@ -69,7 +70,7 @@ export const PuzzleTypeDropdown: React.FC<PuzzleTypeDropdownProps> = React.memo(
     }, [open]);
 
     return (
-      <div ref={wrapRef} className="relative shrink-0">
+      <div ref={wrapRef} className={`relative ${fullWidth ? 'w-full' : 'shrink-0'}`}>
         <button
           type="button"
           aria-haspopup="listbox"
@@ -80,7 +81,9 @@ export const PuzzleTypeDropdown: React.FC<PuzzleTypeDropdownProps> = React.memo(
             setOpen((v) => !v);
           }}
           className={`inline-flex items-center justify-between gap-1.5 rounded-lg border font-medium transition-all duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
-            compact ? 'h-9 px-2.5 text-[11px]' : 'h-[34px] px-2.5 text-xs'
+            fullWidth ? 'w-full px-3 ' : ''
+          }${
+            compact ? 'h-8 px-2.5 text-[11px]' : 'h-[34px] px-2.5 text-xs'
           } ${
             isFiltered
               ? 'border-[#2F6F4E]/45 bg-[#2F6F4E]/10 text-[#1F4F37] dark:border-emerald-400/40 dark:bg-emerald-500/15 dark:text-emerald-200'
@@ -93,8 +96,14 @@ export const PuzzleTypeDropdown: React.FC<PuzzleTypeDropdownProps> = React.memo(
                 isFiltered ? 'text-[#2F6F4E] dark:text-emerald-400' : 'opacity-70'
               }`}
             />
-            {!compact && <span className="text-[#6B7280] dark:text-[#8B949E] font-normal">Type:</span>}
-            <span className="font-semibold">{activeOpt.shortLabel}</span>
+            {(!compact || fullWidth) && (
+              <span className="text-[#6B7280] dark:text-[#8B949E] font-normal">
+                {fullWidth ? 'Puzzle type:' : 'Type:'}
+              </span>
+            )}
+            <span className="font-semibold truncate">
+              {fullWidth ? activeOpt.label : activeOpt.shortLabel}
+            </span>
           </span>
           <ChevronDown
             className={`w-3.5 h-3.5 opacity-65 shrink-0 transition-transform duration-150 ${
@@ -107,7 +116,9 @@ export const PuzzleTypeDropdown: React.FC<PuzzleTypeDropdownProps> = React.memo(
           <div
             role="listbox"
             aria-label="Puzzle type"
-            className={`absolute top-full mt-1.5 z-50 min-w-[184px] rounded-xl bg-white/95 dark:bg-[#161B22]/95 backdrop-blur-md border border-[#E4E7EC] dark:border-[#2A313C] shadow-[0_14px_36px_-10px_rgba(15,23,42,0.22)] dark:shadow-[0_16px_40px_-8px_rgba(0,0,0,0.65)] p-1.5 animate-dropdown-in ${
+            className={`absolute top-full mt-1.5 z-50 ${
+              fullWidth ? 'w-full min-w-[200px]' : 'min-w-[184px]'
+            } rounded-xl bg-white/95 dark:bg-[#161B22]/95 backdrop-blur-md border border-[#E4E7EC] dark:border-[#2A313C] shadow-[0_14px_36px_-10px_rgba(15,23,42,0.22)] dark:shadow-[0_16px_40px_-8px_rgba(0,0,0,0.65)] p-1.5 animate-dropdown-in ${
               align === 'left' ? 'left-0 origin-top-left' : 'right-0 origin-top-right'
             }`}
           >

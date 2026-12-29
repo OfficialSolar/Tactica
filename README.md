@@ -6,7 +6,7 @@ A fast, 100% offline chess trainer with procedural puzzles, interactive lessons,
 [![Build Desktop App](https://github.com/OfficialSolar/Tactica/actions/workflows/build-desktop.yml/badge.svg)](https://github.com/OfficialSolar/Tactica/actions/workflows/build-desktop.yml)
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Web-2F6F4E)](https://github.com/OfficialSolar/Tactica/releases)
 
-![Tactica desktop](docs/screenshots/desktop.png)
+![Tactica desktop](docs/screenshots/desktop.png?v=0.1.5)
 
 <!-- Mobile screenshot will be added after mobile header polish:
 ![Tactica mobile](docs/screenshots/mobile.png)

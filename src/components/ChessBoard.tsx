@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { Chess, Square } from 'chess.js';
 import { Loader2 } from 'lucide-react';
 import {
@@ -1451,27 +1452,30 @@ export const ChessBoard = React.memo<ChessBoardProps>(({
         )}
       </div>
 
-      {/* Floating dragged piece */}
-      {dragState?.isDragging && (
-        <div
-          ref={floatingPieceRef}
-          className="pointer-events-none fixed top-0 left-0 z-50 drop-shadow-[0_12px_18px_rgba(0,0,0,0.34)]"
-          style={{
-            width: dragState.squareSize,
-            height: dragState.squareSize,
-            transform: `translate3d(${dragPosRef.current.currentX - dragState.squareSize / 2}px, ${
-              dragPosRef.current.currentY - dragState.squareSize / 2
-            }px, 0) scale(1.12)`,
-            willChange: 'transform',
-          }}
-        >
-          <ChessPiece
-            color={dragState.piece.color}
-            type={dragState.piece.type}
-            className="w-full h-full"
-          />
-        </div>
-      )}
+      {/* Floating dragged piece (portaled to body so ancestor transforms never offset fixed positioning) */}
+      {dragState?.isDragging &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={floatingPieceRef}
+            className="pointer-events-none fixed top-0 left-0 z-50 drop-shadow-[0_12px_18px_rgba(0,0,0,0.34)]"
+            style={{
+              width: dragState.squareSize,
+              height: dragState.squareSize,
+              transform: `translate3d(${dragPosRef.current.currentX - dragState.squareSize / 2}px, ${
+                dragPosRef.current.currentY - dragState.squareSize / 2
+              }px, 0) scale(1.12)`,
+              willChange: 'transform',
+            }}
+          >
+            <ChessPiece
+              color={dragState.piece.color}
+              type={dragState.piece.type}
+              className="w-full h-full"
+            />
+          </div>,
+          document.body
+        )}
     </div>
   );
 });

@@ -4,6 +4,16 @@ All notable changes to Tactica are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.5] - 2026-12-29
+
+### Fixed
+- **Piece drag cursor offset:** Removed lingering `transform` fill modes (`both` → `backwards`) from `animate-mode-fade` and `animate-board-shake` and portaled the floating dragged piece to `document.body` so dragged pieces stay dead-center under the cursor in every mode.
+- **Desktop vertical scrolling:** Tightened `<main>` padding and matched `computeBoardMax` to exact header + padding height so desktop viewports (`1280×800`, `1920×1080`, `2560×1440`) fit cleanly with zero scrollbar and more space for the board.
+
+### Changed
+- **Restored original MP3 sound assets:** Reverted all 33 bundled `.mp3` cues and `src/utils/sound.ts` while keeping all other `v0.1.4` upgrades (traced SVG pieces, solid brown/blue SVG boards, new `icon.svg`, custom titlebar, scaling, preloading, daily goal toggle, and puzzle realism fix).
+- **Full-word deck filter pills:** Redesigned the deck selector to full-width **`All` / `Review` / `Saved` / `Missed`** tabs (no abbreviations) with a matching sliding indicator and a full-width **`Puzzle type`** dropdown underneath on both desktop and mobile.
+
 ## [0.1.4] - 2026-12-29
 
 ### Added

@@ -196,12 +196,13 @@ export default function App() {
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const isDesktop = vw >= 1024;
-      const headerH = vw >= 640 ? 48 : 44;
+      // Exact chrome height: AppHeader (h-12/h-11 + 1px border-b) + main vertical padding (lg:py-4 / sm:py-4 = 32px)
+      const headerH = vw >= 640 ? 49 : 45;
       const verticalPad = isDesktop
         ? boardScaleMode === 'max'
-          ? 44
-          : 72
-        : 224;
+          ? 36
+          : 44
+        : 276;
       const availH = Math.max(280, vh - headerH - verticalPad);
       const availW = isDesktop ? Math.max(320, vw - 48 - 380 - 32) : Math.max(280, vw - 20);
       const baseFit = Math.min(availH, availW);
@@ -1916,7 +1917,7 @@ export default function App() {
       />
 
       {/* Main Centered Two-Column Workspace (hidden mounted tabs preserve active games & analysis) */}
-      <main className="flex-1 w-full max-w-[min(96vw,calc(var(--tactica-board-max,656px)+464px))] mx-auto px-2.5 sm:px-6 pt-2.5 pb-4 sm:py-8 lg:py-10 flex items-start justify-center">
+      <main className="flex-1 w-full max-w-[min(96vw,calc(var(--tactica-board-max,656px)+464px))] mx-auto px-2.5 sm:px-6 pt-2.5 pb-4 sm:py-4 lg:py-4 flex items-start justify-center">
         {mountedTabs.analysis && (
           <div className={appMode === 'analysis' ? 'w-full' : 'hidden'}>
             <Suspense fallback={<WorkspaceSkeleton />}>

@@ -230,56 +230,55 @@ export const MobilePuzzleTopStrip: React.FC<MobilePuzzleTopStripProps> = ({
             })}
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <div
-              role="radiogroup"
-              aria-label="Puzzle deck filter"
-              className="flex-1 min-w-0 grid grid-cols-4 p-0.5 rounded-xl bg-[#ECEEEB]/80 dark:bg-[#161B22] border border-[#E4E7EC]/80 dark:border-[#242B35]"
-            >
-              {([
-                { value: 'all', label: 'All', count: null, highlight: false },
-                { value: 'review', label: 'Rev', count: dueReviewCount, highlight: dueReviewCount > 0 },
-                { value: 'saved', label: 'Save', count: savedCount, highlight: false },
-                { value: 'missed', label: 'Miss', count: missedCount, highlight: false },
-              ] as const).map((item) => {
-                const active = deckFilter === item.value;
-                return (
-                  <button
-                    key={item.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() => onDeckFilterChange(item.value)}
-                    className={`h-8 px-1 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-0.5 ${
-                      active
-                        ? 'bg-white dark:bg-[#242B35] text-[#111827] dark:text-[#F0F3F7] shadow-xs font-semibold'
-                        : 'text-[#525866] dark:text-[#8B949E]'
-                    }`}
-                  >
-                    <span>{item.label}</span>
-                    {item.count !== null && item.count > 0 && (
-                      <span
-                        className={`text-[9px] font-mono tabular-nums px-1 rounded-full ${
-                          item.highlight
-                            ? 'bg-[#2F6F4E]/15 text-[#2F6F4E] dark:bg-emerald-400/20 dark:text-emerald-300 font-semibold'
-                            : 'opacity-70'
-                        }`}
-                      >
-                        {item.count}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            <PuzzleTypeDropdown
-              value={categoryFilter}
-              onChange={onCategoryFilterChange}
-              compact
-              align="right"
-            />
+          <div
+            role="radiogroup"
+            aria-label="Puzzle deck filter"
+            className="w-full grid grid-cols-4 p-0.5 rounded-xl bg-[#ECEEEB]/80 dark:bg-[#161B22] border border-[#E4E7EC]/80 dark:border-[#242B35]"
+          >
+            {([
+              { value: 'all', label: 'All', count: null, highlight: false },
+              { value: 'review', label: 'Review', count: dueReviewCount, highlight: dueReviewCount > 0 },
+              { value: 'saved', label: 'Saved', count: savedCount, highlight: false },
+              { value: 'missed', label: 'Missed', count: missedCount, highlight: false },
+            ] as const).map((item) => {
+              const active = deckFilter === item.value;
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => onDeckFilterChange(item.value)}
+                  className={`h-8 px-1 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-1 ${
+                    active
+                      ? 'bg-white dark:bg-[#242B35] text-[#111827] dark:text-[#F0F3F7] shadow-xs font-semibold'
+                      : 'text-[#525866] dark:text-[#8B949E]'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {item.count !== null && item.count > 0 && (
+                    <span
+                      className={`min-w-[15px] h-[15px] px-1 inline-flex items-center justify-center text-[9.5px] leading-none font-mono tabular-nums rounded-full ${
+                        item.highlight
+                          ? 'bg-[#2F6F4E]/15 text-[#2F6F4E] dark:bg-emerald-400/20 dark:text-emerald-300 font-semibold'
+                          : 'bg-black/6 dark:bg-white/8 text-[#525866] dark:text-[#9CA3AF]'
+                      }`}
+                    >
+                      {item.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
+
+          <PuzzleTypeDropdown
+            value={categoryFilter}
+            onChange={onCategoryFilterChange}
+            compact
+            fullWidth
+            align="left"
+          />
         </div>
       )}
     </div>

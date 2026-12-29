@@ -37,9 +37,9 @@ The GNU General Public License v3.0 text is available at: https://www.gnu.org/li
 
 ## Tactica Media Assets
 
-As of **v0.1.4**, audio files and board textures have been replaced with original Tactica assets licensed under **GPL-3.0-or-later** (see [LICENSE](LICENSE)):
+As of **v0.1.4**, board textures and brand icons use original Tactica assets licensed under **GPL-3.0-or-later** (see [LICENSE](LICENSE)):
 
 - **Chess pieces (`public/assets/pieces/*.svg`):** 12 multi-layer vector SVG sprites traced from Tactica's pre-existing PNG piece sprites to preserve identical silhouettes, outlines, and shading.
 - **Board tilesets (`public/assets/board/brown_tileset.svg`, `public/assets/board/blue_tileset.svg`):** Original solid-color 200×100 SVG two-tile board assets.
-- **Sound effects (`src/utils/sound.ts`):** 100% procedural Web Audio API sound synthesis (no external audio files bundled).
+- **Sound effects (`public/assets/sounds/*.mp3`, `src/utils/sound.ts`):** Restored original bundled MP3 audio assets (33 files).
 - **Brand logo & derived icons (`public/icon.svg`, `src-tauri/icons/`, `src-tauri/nsis/*.bmp`):** Original Tactica split-rook emblem rasterized via `scripts/generate-brand-icons.py`.
