@@ -74,6 +74,7 @@ import { AnalysisEditorPanel, EditorTool } from './analysis/AnalysisEditorPanel'
 import { AnalysisPgnPanel } from './analysis/AnalysisPgnPanel';
 import { MoveTreeView } from './analysis/MoveTreeView';
 import { formatPvWithNumbers } from './analysis/analysisHelpers';
+import { SlidingSegmentedControl } from './SlidingSegmentedControl';
 import { soundEngine } from '../utils/sound';
 import { useConfirmAction } from '../utils/useConfirmAction';
 
@@ -1407,39 +1408,19 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
 
       {/* Right Column: Clean Single-Surface Analysis / Board Editor / PGN Panel */}
       <aside className="w-full max-w-[var(--tactica-board-max,656px)] lg:max-w-none mx-auto bg-white dark:bg-[#161B22] rounded-2xl border border-[#E4E7EC] dark:border-[#242B35] shadow-[0_8px_24px_-14px_rgba(15,23,42,0.12)] dark:shadow-none flex flex-col">
-        {/* Top Sub-Tab Switcher: Analyze | Edit Board | PGN */}
-        <div className="px-4 pt-3.5 pb-3 border-b border-[#ECEEEB] dark:border-[#242B35] flex items-center justify-between gap-2">
-          <div
-            role="tablist"
-            aria-label="Analysis workspace sections"
-            className="grid grid-cols-3 flex-1 p-1 rounded-xl bg-[#F2F4F1] dark:bg-[#0E1116]"
-          >
-            {(
-              [
-                { id: 'analyze', label: 'Analyze' },
-                { id: 'editor', label: 'Edit Board' },
-                { id: 'pgn', label: 'Import' },
-              ] as const
-            ).map((tab) => {
-              const active = panelTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => handleSelectPanelTab(tab.id)}
-                  className={`py-1.5 px-2 text-xs font-medium rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                    active
-                      ? 'bg-white dark:bg-[#1F2630] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
-                      : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
+        {/* Top Sub-Tab Switcher: Analyze | Edit Board | Import */}
+        <div className="px-4 pt-3.5 pb-3 border-b border-[#ECEEEB] dark:border-[#242B35]">
+          <SlidingSegmentedControl<PanelTab>
+            ariaLabel="Analysis workspace sections"
+            value={panelTab}
+            onChange={handleSelectPanelTab}
+            size="sm"
+            options={[
+              { value: 'analyze', label: 'Analyze' },
+              { value: 'editor', label: 'Edit Board' },
+              { value: 'pgn', label: 'Import' },
+            ]}
+          />
         </div>
 
         {/* ==================== ANALYZE SUB-TAB ==================== */}
@@ -1537,38 +1518,19 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
 
                 {/* Lite | Full Variant Switcher */}
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <div
-                    role="group"
-                    aria-label="Stockfish 19 model variant"
-                    className="inline-flex p-0.5 rounded-lg bg-[#F2F4F1] dark:bg-[#0E1116]"
-                  >
-                    {(
-                      [
+                  <div className="w-[92px] shrink-0">
+                    <SlidingSegmentedControl<'lite' | 'full'>
+                      ariaLabel="Stockfish 19 model variant"
+                      role="radiogroup"
+                      size="sm"
+                      textClassName="text-[11px]"
+                      value={variant}
+                      onChange={handleSelectVariant}
+                      options={[
                         { value: 'lite', label: 'Lite' },
                         { value: 'full', label: 'Full' },
-                      ] as const
-                    ).map((opt) => {
-                      const active = variant === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => handleSelectVariant(opt.value)}
-                          title={
-                            opt.value === 'lite'
-                              ? 'Stockfish 19 Lite (fast, ~1.8 MB bundled)'
-                              : 'Stockfish 19 Full (maximum strength, ~95 MB one-time download)'
-                          }
-                          className={`px-2 py-1 text-[11px] font-medium rounded-md transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                            active
-                              ? 'bg-white dark:bg-[#1F2630] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
-                              : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
+                      ]}
+                    />
                   </div>
 
                   <button

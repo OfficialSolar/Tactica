@@ -4,6 +4,7 @@ import { Difficulty, SavedGameRecord, SessionStats } from '../types/chess';
 import { formatRelativeDate } from '../utils/gameArchive';
 import { getWeakestMotifs } from '../utils/stats';
 import { useConfirmAction } from '../utils/useConfirmAction';
+import { SlidingSegmentedControl } from './SlidingSegmentedControl';
 
 interface StatsDrawerProps {
   open: boolean;
@@ -159,38 +160,21 @@ export const StatsDrawer = React.memo<StatsDrawerProps>(({
 
         {/* Segmented Switcher: Stats | History */}
         <div className="px-6 pt-3 pb-2 shrink-0 border-b border-[#ECEEEB] dark:border-[#242B35]">
-          <div
+          <SlidingSegmentedControl<'stats' | 'history'>
+            ariaLabel="Progress and history views"
             role="tablist"
-            aria-label="Progress and history views"
-            className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#F1F3F2] dark:bg-[#0E1116]"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'stats'}
-              onClick={() => setActiveTab('stats')}
-              className={`py-1.5 px-3 text-xs font-medium rounded-lg transition-all whitespace-nowrap cursor-pointer ${
-                activeTab === 'stats'
-                  ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
-                  : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
-              }`}
-            >
-              Stats
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'history'}
-              onClick={() => setActiveTab('history')}
-              className={`py-1.5 px-3 text-xs font-medium rounded-lg transition-all whitespace-nowrap cursor-pointer tabular-nums ${
-                activeTab === 'history'
-                  ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
-                  : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
-              }`}
-            >
-              History{savedGames.length > 0 ? ` (${savedGames.length})` : ''}
-            </button>
-          </div>
+            size="sm"
+            value={activeTab}
+            onChange={setActiveTab}
+            options={[
+              { value: 'stats', label: 'Stats' },
+              {
+                value: 'history',
+                label: 'History',
+                badge: savedGames.length > 0 ? savedGames.length : null,
+              },
+            ]}
+          />
         </div>
 
         {/* Scrollable Content */}

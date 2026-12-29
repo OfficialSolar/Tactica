@@ -3,6 +3,7 @@ import { Eraser, Hand } from 'lucide-react';
 import { Side } from '../../types/chess';
 import { CastlingRights, EditorPiece, PieceType } from '../../utils/boardEditor';
 import { ChessPiece } from '../ChessPieces';
+import { SlidingSegmentedControl } from '../SlidingSegmentedControl';
 
 export type EditorTool =
   | { kind: 'place'; piece: EditorPiece }
@@ -164,27 +165,17 @@ export const AnalysisEditorPanel: React.FC<AnalysisEditorPanelProps> = React.mem
           <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">
             Side to Move
           </span>
-          <div className="grid grid-cols-2 p-0.5 rounded-lg bg-[#F2F4F1] dark:bg-[#0E1116]">
-            {(
-              [
-                { value: 'w', label: 'White' },
-                { value: 'b', label: 'Black' },
-              ] as const
-            ).map((side) => (
-              <button
-                key={side.value}
-                type="button"
-                onClick={() => onSetEditorTurn(side.value)}
-                className={`py-1.5 text-xs font-medium rounded-md transition-all cursor-pointer ${
-                  editorTurn === side.value
-                    ? 'bg-white dark:bg-[#1F2630] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
-                    : 'text-[#525866] dark:text-[#8B949E]'
-                }`}
-              >
-                {side.label}
-              </button>
-            ))}
-          </div>
+          <SlidingSegmentedControl<Side>
+            ariaLabel="Side to move"
+            role="radiogroup"
+            size="sm"
+            value={editorTurn}
+            onChange={onSetEditorTurn}
+            options={[
+              { value: 'w', label: 'White' },
+              { value: 'b', label: 'Black' },
+            ]}
+          />
         </div>
 
         <div className="space-y-1.5">

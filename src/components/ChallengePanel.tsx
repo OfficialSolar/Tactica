@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { Puzzle, RushDuration, SessionStats } from '../types/chess';
 import { DifficultyBadge } from './DifficultyBadge';
+import { SlidingSegmentedControl } from './SlidingSegmentedControl';
 
 export type ChallengePhase = 'ready' | 'active' | 'summary';
 
@@ -113,34 +114,16 @@ export const ChallengePanel = React.memo<ChallengePanelProps>(({
               <div className="text-xs font-medium text-[#525866] dark:text-[#8B949E] mb-2">
                 Time Control
               </div>
-              <div
+              <SlidingSegmentedControl<'180' | '300'>
+                ariaLabel="Puzzle Rush duration"
                 role="radiogroup"
-                aria-label="Puzzle Rush duration"
-                className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#F1F3F2] dark:bg-[#0E1116]"
-              >
-                {([180, 300] as RushDuration[]).map((dur) => {
-                  const active = rushDuration === dur;
-                  return (
-                    <button
-                      key={dur}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={(e) => {
-                        e.currentTarget.blur();
-                        onRushDurationChange(dur);
-                      }}
-                      className={`py-2 px-3 text-xs font-medium rounded-md transition-all whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50 ${
-                        active
-                          ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
-                          : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
-                      }`}
-                    >
-                      {dur === 180 ? '3 Minutes' : '5 Minutes'}
-                    </button>
-                  );
-                })}
-              </div>
+                value={String(rushDuration) as '180' | '300'}
+                onChange={(v) => onRushDurationChange(Number(v) as RushDuration)}
+                options={[
+                  { value: '180', label: '3 Minutes' },
+                  { value: '300', label: '5 Minutes' },
+                ]}
+              />
             </div>
           )}
 

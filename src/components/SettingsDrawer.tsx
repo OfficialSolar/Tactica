@@ -22,6 +22,7 @@ import {
   BOARD_SCALE_MODES,
   DAILY_GOAL_OPTIONS,
 } from '../utils/stats';
+import { SlidingSegmentedControl } from './SlidingSegmentedControl';
 import {
   EngineCacheInfo,
   EngineDownloadCancelledError,
@@ -334,44 +335,16 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
             <h3 className="text-xs font-medium text-[#525866] dark:text-[#8B949E]">
               Appearance
             </h3>
-            <div
+            <SlidingSegmentedControl<'light' | 'dark'>
+              ariaLabel="Interface theme"
               role="radiogroup"
-              aria-label="Interface theme"
-              className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F1F3F2] dark:bg-[#0E1116]"
-            >
-              <button
-                type="button"
-                role="radio"
-                aria-checked={theme === 'light'}
-                onClick={() => {
-                  onThemeChange('light');
-                }}
-                className={`inline-flex items-center justify-center gap-2 py-2 px-3 text-xs font-medium rounded-lg transition-all whitespace-nowrap cursor-pointer ${
-                  theme === 'light'
-                    ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
-                    : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
-                }`}
-              >
-                <Sun className="w-3.5 h-3.5" />
-                <span>Light</span>
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={theme === 'dark'}
-                onClick={() => {
-                  onThemeChange('dark');
-                }}
-                className={`inline-flex items-center justify-center gap-2 py-2 px-3 text-xs font-medium rounded-lg transition-all whitespace-nowrap cursor-pointer ${
-                  theme === 'dark'
-                    ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
-                    : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
-                }`}
-              >
-                <Moon className="w-3.5 h-3.5" />
-                <span>Dark</span>
-              </button>
-            </div>
+              value={theme}
+              onChange={onThemeChange}
+              options={[
+                { value: 'light', label: 'Light', icon: <Sun className="w-3.5 h-3.5" /> },
+                { value: 'dark', label: 'Dark', icon: <Moon className="w-3.5 h-3.5" /> },
+              ]}
+            />
           </section>
 
           <div className="h-px bg-[#E9ECEF] dark:bg-[#262C36]" />
@@ -484,32 +457,17 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
                         : 'Maximum fit'}
                 </span>
               </div>
-              <div
+              <SlidingSegmentedControl<BoardScaleMode>
+                ariaLabel="Board size mode"
                 role="radiogroup"
-                aria-label="Board size mode"
-                className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#F1F3F2] dark:bg-[#0E1116]"
-              >
-                {BOARD_SCALE_MODES.map((opt) => {
-                  const active = boardScaleMode === opt;
-                  const label = opt.charAt(0).toUpperCase() + opt.slice(1);
-                  return (
-                    <button
-                      key={opt}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() => onBoardScaleModeChange(opt)}
-                      className={`py-1.5 text-xs font-medium rounded-lg transition-all cursor-pointer ${
-                        active
-                          ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs font-semibold'
-                          : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
+                size="sm"
+                value={boardScaleMode}
+                onChange={onBoardScaleModeChange}
+                options={BOARD_SCALE_MODES.map((opt) => ({
+                  value: opt,
+                  label: opt.charAt(0).toUpperCase() + opt.slice(1),
+                }))}
+              />
             </div>
 
             <div className="pt-2.5 border-t border-[#ECEEEB] dark:border-[#242B35] space-y-2.5">
@@ -583,31 +541,18 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
                     {dailyGoal} / day
                   </span>
                 </div>
-                <div
+                <SlidingSegmentedControl<string>
+                  ariaLabel="Daily puzzle goal"
                   role="radiogroup"
-                  aria-label="Daily puzzle goal"
-                  className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#F1F3F2] dark:bg-[#0E1116]"
-                >
-                  {DAILY_GOAL_OPTIONS.map((opt) => {
-                    const active = dailyGoal === opt;
-                    return (
-                      <button
-                        key={opt}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        onClick={() => onDailyGoalChange(opt)}
-                        className={`py-1.5 text-xs font-mono font-medium tabular-nums rounded-lg transition-all cursor-pointer ${
-                          active
-                            ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs font-semibold'
-                            : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
-                        }`}
-                      >
-                        {opt}
-                      </button>
-                    );
-                  })}
-                </div>
+                  size="sm"
+                  textClassName="font-mono tabular-nums"
+                  value={String(dailyGoal)}
+                  onChange={(v) => onDailyGoalChange(Number(v) as DailyGoalOption)}
+                  options={DAILY_GOAL_OPTIONS.map((opt) => ({
+                    value: String(opt),
+                    label: String(opt),
+                  }))}
+                />
               </div>
             )}
           </section>
