@@ -167,6 +167,18 @@ export interface PremoveItem {
 
 export type PuzzleDeckFilter = 'all' | 'review' | 'saved' | 'missed';
 
+export type PuzzleCategoryFilter =
+  | 'all'
+  | 'blunders'
+  | 'advanced'
+  | 'forks'
+  | 'pins'
+  | 'mates'
+  | 'endgames'
+  | 'saves';
+
+export type DailyGoalOption = 5 | 10 | 15 | 20 | 30;
+
 export interface PuzzleReviewMeta {
   intervalDays: number;
   easeFactor: number;
@@ -227,6 +239,11 @@ export interface SessionStats {
   byDifficulty: Record<Difficulty, DifficultyStats>;
   byMotif: Record<string, MotifStats>;
   bestScores: ChallengeBestScores;
+  dailyGoal?: number;
+  dailySolvedCount?: number;
+  dailyLastDate?: string; // YYYY-MM-DD local date
+  dailyStreak?: number;
+  dailyGoalHitDate?: string; // YYYY-MM-DD when current dailyStreak last incremented
 }
 
 export interface RefutationResult {
@@ -250,6 +267,7 @@ export type WorkerRequest =
       difficulty: Difficulty;
       requestId: string;
       forcedMotifKey?: string;
+      category?: PuzzleCategoryFilter;
     }
   | {
       type: 'REFUTE_MOVE';

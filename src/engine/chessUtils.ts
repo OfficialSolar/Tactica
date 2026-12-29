@@ -50,6 +50,77 @@ export function transformUci(uci: string, mirrored: boolean, flipped: boolean): 
 }
 
 /**
+ * Mirrors (a↔h) and/or flips (1↔8, swaps colors and turn) a FEN string.
+ * Preserves castling rights only when not horizontally mirrored, and clears/transforms en passant.
+ */
+export function transformFen(fen: string, mirrored: boolean, flipped: boolean): string {
+  const parts = fen.trim().split(/\s+/);
+  if (parts.length < 2) return fen;
+  const rows = parts[0].split('/');
+  if (rows.length !== 8) return fen;
+
+  const transformRow = (row: string, swapColor: boolean, reverse: boolean): string => {
+    const cells: string[] = [];
+    for (const ch of row) {
+      if (ch >= '1' && ch <= '8') {
+        for (let i = 0; i < Number(ch); i++) cells.push('');
+      } else {
+        const nextCh = swapColor
+          ? ch === ch.toUpperCase()
+            ? ch.toLowerCase()
+            : ch.toUpperCase()
+          : ch;
+        cells.push(nextCh);
+      }
+    }
+    if (reverse) cells.reverse();
+    let out = '';
+    let empty = 0;
+    for (const cell of cells) {
+      if (!cell) {
+        empty++;
+      } else {
+        if (empty > 0) {
+          out += String(empty);
+          empty = 0;
+        }
+        out += cell;
+      }
+    }
+    if (empty > 0) out += String(empty);
+    return out;
+  };
+
+  const ordered = flipped ? [...rows].reverse() : rows;
+  const newPlacement = ordered.map((r) => transformRow(r, flipped, mirrored)).join('/');
+  const newTurn = flipped ? (parts[1] === 'w' ? 'b' : 'w') : parts[1];
+
+  let newCastle = parts[2] ?? '-';
+  if (mirrored) {
+    newCastle = '-';
+  } else if (flipped && newCastle !== '-') {
+    const swapped = newCastle
+      .split('')
+      .map((c) => (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase()));
+    const order = ['K', 'Q', 'k', 'q'];
+    newCastle = order.filter((c) => swapped.includes(c)).join('') || '-';
+  }
+
+  let newEp = parts[3] ?? '-';
+  if (newEp !== '-' && newEp.length === 2) {
+    const f = newEp.charCodeAt(0) - 97;
+    const r = 8 - parseInt(newEp[1], 10);
+    const nf = mirrored ? 7 - f : f;
+    const nr = flipped ? 7 - r : r;
+    newEp = String.fromCharCode(97 + nf) + String(8 - nr);
+  }
+
+  const half = parts[4] ?? '0';
+  const full = parts[5] ?? '1';
+  return `${newPlacement} ${newTurn} ${newCastle} ${newEp} ${half} ${full}`;
+}
+
+/**
  * Converts a chess.js `Move` object into the app's compact `PuzzleMove` representation.
  */
 export function toPuzzleMove(move: Move): PuzzleMove {

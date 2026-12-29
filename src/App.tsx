@@ -3,10 +3,12 @@ import { Chess } from 'chess.js';
 import {
   AppMode,
   BoardStyle,
+  DailyGoalOption,
   Difficulty,
   DifficultyMode,
   PromotionPiece,
   Puzzle,
+  PuzzleCategoryFilter,
   PuzzleDeckFilter,
   PuzzleMove,
   RefutationResult,
@@ -51,6 +53,7 @@ import {
 import {
   eloToAdaptiveDifficulty,
   exportBackupJson,
+  getDailyProgress,
   loadAutoQueen,
   loadBoardScale,
   loadBoardStyle,
@@ -72,6 +75,7 @@ import {
   saveStats,
   saveTheme,
   saveVolumeSettings,
+  setDailyGoal,
 } from './utils/stats';
 
 import {
@@ -148,6 +152,7 @@ export default function App() {
   const [premovesEnabled, setPremovesEnabled] = useState<boolean>(() => loadPremovesEnabled());
   const [boardScale, setBoardScale] = useState<number>(() => loadBoardScale());
   const [deckFilter, setDeckFilter] = useState<PuzzleDeckFilter>('all');
+  const [categoryFilter, setCategoryFilter] = useState<PuzzleCategoryFilter>('all');
   const {
     library: puzzleLibrary,
     libraryRef: puzzleLibraryRef,
@@ -209,6 +214,13 @@ export default function App() {
   const handlePremovesChange = useCallback((enabled: boolean) => {
     setPremovesEnabled(enabled);
     savePremovesEnabled(enabled);
+  }, []);
+
+  const handleDailyGoalChange = useCallback((goal: DailyGoalOption) => {
+    const updated = setDailyGoal(statsRef.current, goal);
+    statsRef.current = updated;
+    setStats(updated);
+    saveStats(updated);
   }, []);
 
   const handleGameFinished = useCallback(
@@ -485,6 +497,7 @@ export default function App() {
   const rushDurationRef = useRef<RushDuration>(rushDuration);
   const statsRef = useRef<SessionStats>(stats);
   const deckFilterRef = useRef<PuzzleDeckFilter>(deckFilter);
+  const categoryFilterRef = useRef<PuzzleCategoryFilter>(categoryFilter);
 
   appModeRef.current = appMode;
   challengePhaseRef.current = challengePhase;
@@ -493,6 +506,7 @@ export default function App() {
   rushDurationRef.current = rushDuration;
   statsRef.current = stats;
   deckFilterRef.current = deckFilter;
+  categoryFilterRef.current = categoryFilter;
 
   const clearFeedbackTimers = useCallback(() => {
     if (feedbackTimerRef.current !== null) {
@@ -654,7 +668,11 @@ export default function App() {
 
   // Request next puzzle from Web Worker
   const requestPuzzle = useCallback(
-    (targetDifficulty: Difficulty, forcedMotifKey?: string) => {
+    (
+      targetDifficulty: Difficulty,
+      forcedMotifKey?: string,
+      categoryOverride?: PuzzleCategoryFilter
+    ) => {
       const worker = workerRef.current;
       if (!worker) return;
 
@@ -671,11 +689,17 @@ export default function App() {
       setActiveRefutation(null);
       setIsAnalyzingRefutation(false);
 
+      const effectiveCategory =
+        forcedMotifKey || appModeRef.current !== 'practice'
+          ? undefined
+          : (categoryOverride ?? categoryFilterRef.current);
+
       const req: WorkerRequest = {
         type: 'REQUEST_PUZZLE',
         difficulty: targetDifficulty,
         requestId,
         forcedMotifKey,
+        category: effectiveCategory && effectiveCategory !== 'all' ? effectiveCategory : undefined,
       };
       worker.postMessage(req);
     },
@@ -1014,6 +1038,25 @@ export default function App() {
     if (!puzzle) return;
     toggleBookmark(puzzle);
   }, [puzzle, toggleBookmark]);
+
+  // Handle Practice category filter switch (All | Blunders | Advanced | Forks | Pins | Mates | Endgames | Saves)
+  const handleCategoryFilterChange = useCallback(
+    (nextCategory: PuzzleCategoryFilter) => {
+      if (nextCategory === categoryFilterRef.current && deckFilterRef.current === 'all' && !activeDrill) {
+        return;
+      }
+      clearAllTimers();
+      activeRefuteIdRef.current = '';
+      setActiveDrill(null);
+      setDeckFilter('all');
+      deckFilterRef.current = 'all';
+      setCategoryFilter(nextCategory);
+      categoryFilterRef.current = nextCategory;
+      const target = resolveTargetDifficulty(mode, statsRef.current.elo);
+      requestPuzzle(target, undefined, nextCategory);
+    },
+    [clearAllTimers, activeDrill, mode, resolveTargetDifficulty, requestPuzzle]
+  );
 
   // Handle Practice difficulty mode switch
   const handleModeChange = useCallback(
@@ -1897,6 +1940,8 @@ export default function App() {
                 <MobilePuzzleTopStrip
                   mode={mode}
                   onModeChange={handleModeChange}
+                  categoryFilter={categoryFilter}
+                  onCategoryFilterChange={handleCategoryFilterChange}
                   deckFilter={deckFilter}
                   savedCount={savedCount}
                   missedCount={missedCount}
@@ -2025,6 +2070,8 @@ export default function App() {
                 <ControlPanel
                   mode={mode}
                   onModeChange={handleModeChange}
+                  categoryFilter={categoryFilter}
+                  onCategoryFilterChange={handleCategoryFilterChange}
                   deckFilter={deckFilter}
                   savedCount={savedCount}
                   missedCount={missedCount}
@@ -2112,6 +2159,7 @@ export default function App() {
         theme={theme}
         boardStyle={boardStyle}
         boardScale={boardScale}
+        dailyGoal={getDailyProgress(stats).goal}
         volumeSettings={volumeSettings}
         hapticsEnabled={hapticsEnabled}
         confirmPromotion={confirmPromotion}
@@ -2121,6 +2169,7 @@ export default function App() {
         onThemeChange={setTheme}
         onBoardStyleChange={handleBoardStyleChange}
         onBoardScaleChange={handleBoardScaleChange}
+        onDailyGoalChange={handleDailyGoalChange}
         onVolumeChange={setVolumeSettings}
         onHapticsChange={handleHapticsChange}
         onConfirmPromotionChange={handleConfirmPromotionChange}

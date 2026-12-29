@@ -18,11 +18,14 @@ import {
   BoardStyle,
   DifficultyMode,
   Puzzle,
+  PuzzleCategoryFilter,
   PuzzleDeckFilter,
   RefutationResult,
   SessionStats,
   Side,
 } from '../types/chess';
+import { getPostSolveCoachingBlurb } from '../data/motifBlurbs';
+import { getDailyProgress } from '../utils/stats';
 import { DifficultyBadge } from './DifficultyBadge';
 import { PlayPhase } from './ControlPanel';
 import { ShareExportMenu } from './ShareExportMenu';
@@ -36,6 +39,8 @@ interface ActiveDrill {
 interface MobilePuzzleTopStripProps {
   mode: DifficultyMode;
   onModeChange: (mode: DifficultyMode) => void;
+  categoryFilter: PuzzleCategoryFilter;
+  onCategoryFilterChange: (category: PuzzleCategoryFilter) => void;
   deckFilter: PuzzleDeckFilter;
   savedCount: number;
   missedCount: number;
@@ -62,9 +67,22 @@ const MODE_OPTIONS: Array<{ value: DifficultyMode; short: string; label: string 
   { value: 'adaptive', short: 'Auto', label: 'Adaptive' },
 ];
 
+const CATEGORY_OPTIONS: Array<{ value: PuzzleCategoryFilter; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'blunders', label: 'Blunders' },
+  { value: 'advanced', label: 'Advanced' },
+  { value: 'forks', label: 'Forks' },
+  { value: 'pins', label: 'Pins' },
+  { value: 'mates', label: 'Mates' },
+  { value: 'endgames', label: 'Endgames' },
+  { value: 'saves', label: 'Saves' },
+];
+
 export const MobilePuzzleTopStrip: React.FC<MobilePuzzleTopStripProps> = ({
   mode,
   onModeChange,
+  categoryFilter,
+  onCategoryFilterChange,
   deckFilter,
   savedCount,
   missedCount,
@@ -83,6 +101,7 @@ export const MobilePuzzleTopStrip: React.FC<MobilePuzzleTopStripProps> = ({
   phase,
   stats,
 }) => {
+  const daily = getDailyProgress(stats);
   const turnLabel = puzzle
     ? puzzle.turn === 'w'
       ? 'White to move'
@@ -97,7 +116,7 @@ export const MobilePuzzleTopStrip: React.FC<MobilePuzzleTopStripProps> = ({
 
   return (
     <div className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px),var(--tactica-board-max,656px))] mx-auto mb-2 flex flex-col gap-1.5">
-      {/* Row 1: Turn indicator + Streak + Difficulty badge (right-aligned so Elo tooltip never clips) */}
+      {/* Row 1: Turn indicator + Daily Goal + Streak + Difficulty badge (right-aligned so Elo tooltip never clips) */}
       <div className="flex items-center justify-between gap-2 px-0.5 min-h-[28px]">
         <div className="flex items-center gap-2 min-w-0">
           <span
@@ -119,6 +138,23 @@ export const MobilePuzzleTopStrip: React.FC<MobilePuzzleTopStripProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <span
+            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[11px] font-mono font-semibold tabular-nums ${
+              daily.completedToday
+                ? 'bg-emerald-500/15 text-[#2F6F4E] dark:bg-emerald-400/20 dark:text-emerald-300'
+                : 'bg-[#ECEEEB] dark:bg-[#1F2630] text-[#525866] dark:text-[#9CA3AF]'
+            }`}
+            title={
+              daily.streak > 0
+                ? `Daily goal: ${daily.solvedToday}/${daily.goal} · ${daily.streak}d streak`
+                : `Daily goal: ${daily.solvedToday}/${daily.goal}`
+            }
+          >
+            {daily.completedToday && <CheckCircle2 className="w-3 h-3 shrink-0" />}
+            <span>
+              {daily.solvedToday}/{daily.goal}
+            </span>
+          </span>
           <span
             className="inline-flex items-center gap-1 text-xs font-semibold tabular-nums text-[#374151] dark:text-[#C9D1D9]"
             title="Current streak"
@@ -246,6 +282,34 @@ export const MobilePuzzleTopStrip: React.FC<MobilePuzzleTopStripProps> = ({
               );
             })}
           </div>
+
+          {deckFilter === 'all' && (
+            <div
+              role="radiogroup"
+              aria-label="Puzzle category filter"
+              className="flex items-center gap-1 overflow-x-auto pb-0.5 no-scrollbar"
+            >
+              {CATEGORY_OPTIONS.map((opt) => {
+                const active = categoryFilter === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => onCategoryFilterChange(opt.value)}
+                    className={`h-7 px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer border ${
+                      active
+                        ? 'bg-[#2F6F4E] text-white border-[#2F6F4E] dark:bg-emerald-600 dark:border-emerald-500'
+                        : 'bg-white dark:bg-[#161B22] border-[#E4E7EC] dark:border-[#242B35] text-[#525866] dark:text-[#8B949E]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -617,6 +681,7 @@ export const MobilePuzzlePopups: React.FC<MobilePuzzlePopupsProps> = ({
   // Solved / Solution Shown Card (in normal flow below the board)
   if (showSolvedCard && puzzle) {
     const isSolved = phase === 'solved';
+    const postSolveBlurb = getPostSolveCoachingBlurb(puzzle);
     return (
       <div className="lg:hidden w-full mt-2.5 animate-sheet-up">
         <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#2A323E] shadow-sm p-3.5 space-y-2.5">
@@ -647,6 +712,11 @@ export const MobilePuzzlePopups: React.FC<MobilePuzzlePopupsProps> = ({
                 <p className="text-xs text-[#525866] dark:text-[#8B949E] truncate">
                   {puzzle.motif} · {puzzle.depthLabel}
                 </p>
+                {postSolveBlurb && (
+                  <p className="mt-1 text-[11px] text-[#525866] dark:text-[#9CA3AF] leading-snug">
+                    {postSolveBlurb}
+                  </p>
+                )}
               </div>
             </div>
 

@@ -19,12 +19,15 @@ import {
   BoardStyle,
   DifficultyMode,
   Puzzle,
+  PuzzleCategoryFilter,
   PuzzleDeckFilter,
   RefutationResult,
   SessionStats,
   Side,
 } from '../types/chess';
+import { getPostSolveCoachingBlurb } from '../data/motifBlurbs';
 import { formatNextReviewTime } from '../utils/puzzleLibrary';
+import { getDailyProgress } from '../utils/stats';
 import { DifficultyBadge } from './DifficultyBadge';
 import { ShareExportMenu } from './ShareExportMenu';
 
@@ -42,6 +45,8 @@ export type PlayPhase =
 interface ControlPanelProps {
   mode: DifficultyMode;
   onModeChange: (mode: DifficultyMode) => void;
+  categoryFilter: PuzzleCategoryFilter;
+  onCategoryFilterChange: (category: PuzzleCategoryFilter) => void;
   deckFilter: PuzzleDeckFilter;
   savedCount: number;
   missedCount: number;
@@ -88,9 +93,22 @@ const MODES: Array<{ value: DifficultyMode; label: string }> = [
   { value: 'adaptive', label: 'Adaptive' },
 ];
 
+const CATEGORY_OPTIONS: Array<{ value: PuzzleCategoryFilter; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'blunders', label: 'Blunders' },
+  { value: 'advanced', label: 'Advanced' },
+  { value: 'forks', label: 'Forks' },
+  { value: 'pins', label: 'Pins' },
+  { value: 'mates', label: 'Mates' },
+  { value: 'endgames', label: 'Endgames' },
+  { value: 'saves', label: 'Saves' },
+];
+
 export const ControlPanel = React.memo<ControlPanelProps>(({
   mode,
   onModeChange,
+  categoryFilter,
+  onCategoryFilterChange,
   deckFilter,
   savedCount,
   missedCount,
@@ -132,6 +150,12 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
   const accuracy =
     stats.totalAttempted > 0
       ? Math.round((stats.cleanSolves / stats.totalAttempted) * 100)
+      : null;
+  const daily = getDailyProgress(stats);
+  const dailyPct = Math.min(100, Math.round((daily.solvedToday / daily.goal) * 100));
+  const postSolveBlurb =
+    (phase === 'solved' || phase === 'solution-shown') && puzzle
+      ? getPostSolveCoachingBlurb(puzzle)
       : null;
 
   const isBusy = phase === 'loading' || phase === 'showing-solution';
@@ -266,6 +290,37 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
               );
             })}
           </div>
+
+          {deckFilter === 'all' && (
+            <div
+              role="radiogroup"
+              aria-label="Puzzle category filter"
+              className="mt-2.5 flex flex-wrap gap-1.5"
+            >
+              {CATEGORY_OPTIONS.map((opt) => {
+                const active = categoryFilter === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onCategoryFilterChange(opt.value);
+                    }}
+                    className={`px-2.5 py-1 text-[11px] font-medium rounded-full border transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50 ${
+                      active
+                        ? 'bg-[#2F6F4E] text-white border-[#2F6F4E] dark:bg-emerald-600 dark:border-emerald-500'
+                        : 'bg-[#F6F7F5] dark:bg-[#0E1116] border-[#E4E7EC] dark:border-[#262C36] text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7] hover:border-[#C5CBD3] dark:hover:border-[#3D444D]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -509,6 +564,12 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
         </div>
       )}
 
+      {postSolveBlurb && !isRefuting && (
+        <p className="mt-2 px-1 text-xs text-[#525866] dark:text-[#9CA3AF] leading-relaxed">
+          {postSolveBlurb}
+        </p>
+      )}
+
       {/* Played Moves Notation Strip + Interactive Post-Solve Move Scrubber */}
       <div className="mt-3 min-h-[30px] flex items-center justify-between gap-2">
         <div className="flex items-center flex-wrap gap-x-1.5 gap-y-1 text-xs font-mono tabular-nums text-[#525866] dark:text-[#8B949E] min-w-0">
@@ -732,6 +793,31 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
             <div className="text-xl font-semibold tracking-tight tabular-nums text-[#111827] dark:text-[#F0F3F7] mt-0.5">
               {accuracy !== null ? `${accuracy}%` : '—'}
             </div>
+          </div>
+        </div>
+
+        <div className="pt-2.5 border-t border-[#E9ECEF] dark:border-[#262C36] space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="font-medium text-[#525866] dark:text-[#8B949E] inline-flex items-center gap-1">
+              {daily.completedToday && (
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-emerald-400 shrink-0" />
+              )}
+              <span className="font-mono tabular-nums text-[#111827] dark:text-[#F0F3F7] font-semibold">
+                {daily.solvedToday}/{daily.goal}
+              </span>
+              <span>today</span>
+            </span>
+            {daily.streak > 0 && (
+              <span className="font-mono tabular-nums px-1.5 py-0.5 rounded-full bg-emerald-500/12 text-[#2F6F4E] dark:bg-emerald-400/15 dark:text-emerald-300 font-semibold">
+                {daily.streak}d goal streak
+              </span>
+            )}
+          </div>
+          <div className="w-full h-1.5 rounded-full bg-[#ECEEEB] dark:bg-[#21262D] overflow-hidden">
+            <div
+              className="h-full rounded-full bg-[#2F6F4E] dark:bg-emerald-500 transition-[width] duration-200"
+              style={{ width: `${dailyPct}%` }}
+            />
           </div>
         </div>
       </div>

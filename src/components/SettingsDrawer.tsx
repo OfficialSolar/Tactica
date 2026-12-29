@@ -15,10 +15,15 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { BoardStyle, VolumeSettings } from '../types/chess';
+import { BoardStyle, DailyGoalOption, VolumeSettings } from '../types/chess';
 import { DEFAULT_VOLUME_SETTINGS, SoundCategory, soundEngine } from '../utils/sound';
 import { isHapticsSupported } from '../utils/haptics';
-import { DEFAULT_BOARD_SCALE, MAX_BOARD_SCALE, MIN_BOARD_SCALE } from '../utils/stats';
+import {
+  DAILY_GOAL_OPTIONS,
+  DEFAULT_BOARD_SCALE,
+  MAX_BOARD_SCALE,
+  MIN_BOARD_SCALE,
+} from '../utils/stats';
 import {
   EngineCacheInfo,
   EngineDownloadCancelledError,
@@ -41,6 +46,7 @@ interface SettingsDrawerProps {
   theme: 'light' | 'dark';
   boardStyle: BoardStyle;
   boardScale: number;
+  dailyGoal: DailyGoalOption;
   volumeSettings: VolumeSettings;
   hapticsEnabled: boolean;
   confirmPromotion: boolean;
@@ -50,6 +56,7 @@ interface SettingsDrawerProps {
   onThemeChange: (theme: 'light' | 'dark') => void;
   onBoardStyleChange: (style: BoardStyle) => void;
   onBoardScaleChange: (scale: number) => void;
+  onDailyGoalChange: (goal: DailyGoalOption) => void;
   onVolumeChange: (next: VolumeSettings) => void;
   onHapticsChange: (enabled: boolean) => void;
   onConfirmPromotionChange: (enabled: boolean) => void;
@@ -86,6 +93,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
   theme,
   boardStyle,
   boardScale,
+  dailyGoal,
   volumeSettings,
   hapticsEnabled,
   confirmPromotion,
@@ -95,6 +103,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
   onThemeChange,
   onBoardStyleChange,
   onBoardScaleChange,
+  onDailyGoalChange,
   onVolumeChange,
   onHapticsChange,
   onConfirmPromotionChange,
@@ -477,6 +486,42 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
                 <p className="text-[11px] text-[#6B7280] dark:text-[#8B949E] px-1 mt-0.5 leading-snug">
                   Queue one or more moves ahead during Bot games while waiting for the bot to move.
                 </p>
+              </div>
+
+              <div className="pt-2 border-t border-[#ECEEEB] dark:border-[#242B35] space-y-2">
+                <div className="flex items-center justify-between text-xs px-0.5">
+                  <span className="font-medium text-[#111827] dark:text-[#E6EDF3]">
+                    Daily Puzzle Goal
+                  </span>
+                  <span className="font-mono text-[11px] tabular-nums text-[#525866] dark:text-[#8B949E]">
+                    {dailyGoal} / day
+                  </span>
+                </div>
+                <div
+                  role="radiogroup"
+                  aria-label="Daily puzzle goal"
+                  className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#F1F3F2] dark:bg-[#0E1116]"
+                >
+                  {DAILY_GOAL_OPTIONS.map((opt) => {
+                    const active = dailyGoal === opt;
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => onDailyGoalChange(opt)}
+                        className={`py-1.5 text-xs font-mono font-medium tabular-nums rounded-lg transition-all cursor-pointer ${
+                          active
+                            ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs font-semibold'
+                            : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </section>

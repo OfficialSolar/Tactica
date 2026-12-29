@@ -1,7 +1,7 @@
 import { Chess } from 'chess.js';
 import { Difficulty, Puzzle } from '../types/chess';
 import { FastBoard } from './fastBoard';
-import { createMotifScheduler, generatePuzzleForDifficulty } from './generator';
+import { createMotifScheduler, generatePuzzleForDifficulty, getThemeFamily } from './generator';
 import { hasMateInOne, analyzeRootMoves, MATE_THRESHOLD } from './search';
 import {
   DRAW_SAVE_MIN_BEST_CP,
@@ -28,6 +28,8 @@ export interface TierVerifyStats {
   drawSaves: number;
   selfPlay: number;
   withSetupMove: number;
+  motifCounts: Record<string, number>;
+  familyCounts: Record<string, number>;
 }
 
 export interface DebugVerifySummary {
@@ -59,6 +61,9 @@ function isSacrificeOrDeficitMotif(puzzle: Puzzle): boolean {
     k.includes('promo') ||
     k.includes('breakthrough') ||
     k.includes('deflection') ||
+    k.includes('decoy') ||
+    k.includes('desperado') ||
+    k.includes('defensive_resource') ||
     k.includes('smothered') ||
     k.includes('anastasia') ||
     k.includes('arabian') ||
@@ -71,6 +76,8 @@ function isSacrificeOrDeficitMotif(puzzle: Puzzle): boolean {
     h.includes('promotion') ||
     h.includes('sacrifice') ||
     h.includes('underpromotion') ||
+    h.includes('desperado') ||
+    h.includes('defensive resource') ||
     h.includes('stalemate') ||
     h.includes('perpetual')
   );
@@ -232,6 +239,8 @@ function emptyTierStats(): TierVerifyStats {
     drawSaves: 0,
     selfPlay: 0,
     withSetupMove: 0,
+    motifCounts: {},
+    familyCounts: {},
   };
 }
 
@@ -265,6 +274,9 @@ export function runDebugPuzzleValidation(perTier = 10): DebugVerifySummary {
       }
       const stat = byDifficulty[tier];
       stat.generated++;
+      stat.motifCounts[p.motifKey] = (stat.motifCounts[p.motifKey] || 0) + 1;
+      const fam = getThemeFamily(p.motifKey);
+      stat.familyCounts[fam] = (stat.familyCounts[fam] || 0) + 1;
       if (p.metrics.isMate) stat.mates++;
       else stat.nonMates++;
       if (p.goal === 'draw-save') stat.drawSaves++;

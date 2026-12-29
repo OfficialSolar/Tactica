@@ -1,11 +1,22 @@
+import { Chess } from 'chess.js';
 import { Difficulty } from '../src/types/chess';
-import { getActiveMotifsByDifficulty } from '../src/engine/generator';
-import { validateAndBuildPuzzle } from '../src/engine/validator';
+import { getActiveMotifsByDifficulty, getThemeFamily } from '../src/engine/generator';
+import { normalizeFenHash, validateAndBuildPuzzle } from '../src/engine/validator';
 import { auditPuzzleInvariants, runDebugPuzzleValidation } from '../src/engine/debugVerify';
 
-const TRIALS_PER_MOTIF = 4;
-const MIN_PASS_RATE = 0.25;
-const PUZZLES_PER_TIER = 30;
+function parseNumFlag(name: string, fallback: number): number {
+  const prefix = `--${name}=`;
+  const hit = process.argv.find((a) => a.startsWith(prefix));
+  if (!hit) return fallback;
+  const n = Number(hit.slice(prefix.length));
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+}
+
+const TRIALS_PER_MOTIF = parseNumFlag('trials', 20);
+const MIN_PASS_RATE = 0.3;
+const PUZZLES_PER_TIER = parseNumFlag('per-tier', 40);
+const ONLY_FILTER = process.argv.find((a) => a.startsWith('--only='))?.slice(7) ?? '';
+const SKIP_SUITE = process.argv.includes('--skip-suite');
 
 function pct(part: number, whole: number): string {
   if (whole === 0) return '0%';
@@ -67,22 +78,52 @@ function canonicalBoardKey(fen: string): string {
   return a < b ? a : b;
 }
 
+function verifySetupTransition(preSetupFen: string, setupMove: { from: string; to: string; promotion?: string }, targetFen: string): string | null {
+  try {
+    const chess = new Chess(preSetupFen);
+    const applied = chess.move({
+      from: setupMove.from,
+      to: setupMove.to,
+      promotion: setupMove.promotion as 'q' | 'r' | 'b' | 'n' | undefined,
+    });
+    if (!applied) return `setup move ${setupMove.from}${setupMove.to} illegal on ${preSetupFen}`;
+    if (normalizeFenHash(chess.fen()) !== normalizeFenHash(targetFen)) {
+      return `setup move ${setupMove.from}${setupMove.to} leads to ${chess.fen()}, expected ${targetFen}`;
+    }
+    return null;
+  } catch (err) {
+    return `setup move threw: ${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
 function main(): void {
   const activeByDiff = getActiveMotifsByDifficulty();
   const tiers: Difficulty[] = ['easy', 'medium', 'hard'];
   const totalActive = tiers.reduce((sum, t) => sum + activeByDiff[t].length, 0);
 
-  console.log(`\n=== ACTIVE MOTIF AUDIT (${totalActive} active motifs) ===`);
+  console.log(
+    `\n=== ACTIVE MOTIF AUDIT (${totalActive} active motifs, ${TRIALS_PER_MOTIF} trials/key, min ${Math.round(MIN_PASS_RATE * 100)}%) ===`
+  );
   let deadOrWeak = 0;
   let trialInvariantFailures = 0;
+  let setupTransitionFailures = 0;
   const canonicalSamples = new Map<string, Set<string>>();
 
   for (const tier of tiers) {
-    console.log(`\n--- ${tier.toUpperCase()} (${activeByDiff[tier].length} motifs) ---`);
-    for (const m of activeByDiff[tier]) {
+    const list = ONLY_FILTER
+      ? activeByDiff[tier].filter((m) => m.key.includes(ONLY_FILTER))
+      : activeByDiff[tier];
+    if (list.length === 0) continue;
+
+    const uniqueFamilies = new Set(list.map((m) => m.family ?? getThemeFamily(m.key)));
+    console.log(
+      `\n--- ${tier.toUpperCase()} (${list.length} motifs, ${uniqueFamilies.size} families) ---`
+    );
+    for (const m of list) {
       let passed = 0;
       let withSetup = 0;
       let invFail = 0;
+      let setupFail = 0;
       const gotDiff: Record<string, number> = {};
       for (let i = 0; i < TRIALS_PER_MOTIF; i++) {
         const cand = m.generate();
@@ -96,6 +137,8 @@ function main(): void {
 
         const puzzle = validateAndBuildPuzzle({
           fen: cand.fen,
+          preSetupFen: cand.preSetupFen,
+          setupUci: cand.setupUci,
           motifHint: cand.motifHint,
           motifKey: cand.motifKey,
           source: 'synthesizer',
@@ -107,6 +150,14 @@ function main(): void {
           goal: cand.goal,
         });
         if (puzzle) {
+          if (puzzle.preSetupFen && puzzle.setupMove) {
+            const sErr = verifySetupTransition(puzzle.preSetupFen, puzzle.setupMove, puzzle.fen);
+            if (sErr) {
+              setupFail++;
+              setupTransitionFailures++;
+              console.error(`    [SETUP] ${m.key}: ${sErr}`);
+            }
+          }
           const errs = auditPuzzleInvariants(puzzle);
           if (errs.length > 0) {
             invFail++;
@@ -123,10 +174,10 @@ function main(): void {
       const diffStr = Object.entries(gotDiff)
         .map(([k, v]) => `${k}:${v}`)
         .join(' ');
-      const status = rate >= MIN_PASS_RATE && invFail === 0 ? 'PASS' : 'FAIL';
+      const status = rate >= MIN_PASS_RATE && invFail === 0 && setupFail === 0 ? 'PASS' : 'FAIL';
       if (status === 'FAIL') deadOrWeak++;
       console.log(
-        `  [${status}] ${m.key.padEnd(28)} ${String(ratePct).padStart(3)}% (${passed}/${TRIALS_PER_MOTIF}) setup=${withSetup}/${passed}${invFail ? ` invFail=${invFail}` : ''} ${diffStr}`
+        `  [${status}] ${m.key.padEnd(30)} ${String(ratePct).padStart(3)}% (${passed}/${TRIALS_PER_MOTIF}) setup=${withSetup}/${passed}${invFail ? ` invFail=${invFail}` : ''}${setupFail ? ` setupFail=${setupFail}` : ''} ${diffStr}`
       );
     }
   }
@@ -148,14 +199,33 @@ function main(): void {
     }
   }
 
+  if (SKIP_SUITE) {
+    if (deadOrWeak > 0 || trialInvariantFailures > 0 || setupTransitionFailures > 0) {
+      process.exit(1);
+    }
+    return;
+  }
+
   console.log(
     `\n=== END-TO-END INVARIANT SUITE (${PUZZLES_PER_TIER * 3} puzzles: ${PUZZLES_PER_TIER} Easy, ${PUZZLES_PER_TIER} Medium, ${PUZZLES_PER_TIER} Hard) ===`
   );
   const summary = runDebugPuzzleValidation(PUZZLES_PER_TIER);
+  let diversityFailures = 0;
   for (const tier of tiers) {
     const s = summary.byDifficulty[tier];
+    const motifEntries = Object.entries(s.motifCounts).filter(([k]) => k !== 'self_play');
+    const uniqueMotifs = motifEntries.length + (s.motifCounts.self_play ? 1 : 0);
+    const uniqueFamilies = Object.keys(s.familyCounts).length;
+    const topMotif = motifEntries.sort((a, b) => b[1] - a[1])[0];
+    const maxAllowedSingle = Math.max(4, Math.floor(s.generated * 0.2));
+    if (topMotif && topMotif[1] > maxAllowedSingle) {
+      diversityFailures++;
+      console.error(
+        `  [DIVERSITY] ${tier}: motif '${topMotif[0]}' appeared ${topMotif[1]}/${s.generated} times (max ${maxAllowedSingle})`
+      );
+    }
     console.log(
-      `  ${tier.toUpperCase().padEnd(7)} pass=${s.passed}/${s.generated} fail=${s.failed} | mates=${s.mates}(${pct(s.mates, s.generated)}) nonMates=${s.nonMates}(${pct(s.nonMates, s.generated)}) saves=${s.drawSaves} selfPlay=${s.selfPlay}(${pct(s.selfPlay, s.generated)}) setup=${s.withSetupMove}(${pct(s.withSetupMove, s.generated)})`
+      `  ${tier.toUpperCase().padEnd(7)} pass=${s.passed}/${s.generated} fail=${s.failed} | mates=${s.mates}(${pct(s.mates, s.generated)}) nonMates=${s.nonMates}(${pct(s.nonMates, s.generated)}) saves=${s.drawSaves} selfPlay=${s.selfPlay}(${pct(s.selfPlay, s.generated)}) setup=${s.withSetupMove}(${pct(s.withSetupMove, s.generated)}) | uniqMotifs=${uniqueMotifs} uniqFamilies=${uniqueFamilies}${topMotif ? ` top=${topMotif[0]}:${topMotif[1]}` : ''}`
     );
   }
   console.log(
@@ -169,16 +239,17 @@ function main(): void {
     }
   }
 
-  const totalInvariantFailures = summary.failed + trialInvariantFailures;
+  const totalInvariantFailures =
+    summary.failed + trialInvariantFailures + setupTransitionFailures + diversityFailures;
   if (deadOrWeak > 0 || totalInvariantFailures > 0 || totalActive < 120) {
     console.error(
-      `\nAudit FAILED: totalActive=${totalActive}, weakMotifs=${deadOrWeak}, trialInvariantFailures=${trialInvariantFailures}, suiteInvariantFailures=${summary.failed}`
+      `\nAudit FAILED: totalActive=${totalActive}, weakMotifs=${deadOrWeak}, trialInvariantFailures=${trialInvariantFailures}, setupTransitionFailures=${setupTransitionFailures}, diversityFailures=${diversityFailures}, suiteInvariantFailures=${summary.failed}`
     );
     process.exit(1);
   }
 
   console.log(
-    `\nAudit PASSED: ${totalActive} active motifs (all >= 25% pass rate), ${dupGroups.length} canonical duplicate(s), 0/${summary.total} invariant failures.`
+    `\nAudit PASSED: ${totalActive} active motifs (all >= ${Math.round(MIN_PASS_RATE * 100)}% pass rate), ${dupGroups.length} canonical duplicate(s), 0/${summary.total} invariant failures, 0 setup transition failures, 0 diversity failures.`
   );
 }
 

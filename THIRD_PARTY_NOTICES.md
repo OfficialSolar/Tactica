@@ -37,7 +37,7 @@ The GNU General Public License v3.0 text is available at: https://www.gnu.org/li
 
 ## Unverified Asset Audit (`public/assets/aistudio/`)
 
-The media files listed below are currently present in `public/assets/aistudio/` without bundled license files. **Their redistribution rights have not yet been verified** and should be audited or replaced before wide public or commercial redistribution.
+The media files listed below are currently present in `public/assets/aistudio/` without bundled license files. **Their redistribution rights have not yet been verified** and should be audited or replaced before wide public or commercial redistribution. Open-licensed replacement of these piece sprites, board textures, and audio cues is planned for **v0.1.4**.
 
 | Asset Group | Count | Files / Sample Names | Attribution & License Status | Action Needed |
 | --- | --- | --- | --- | --- |

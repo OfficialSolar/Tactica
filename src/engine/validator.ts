@@ -939,6 +939,7 @@ function refineMotifLabel(hint: string, metrics: PuzzleMetrics, solution: Puzzle
     if (lower.includes('stalemate')) return 'Stalemate Swindle';
     if (lower.includes('perpetual')) return 'Perpetual Check';
     if (lower.includes('fortress')) return 'Fortress Defense';
+    if (lower.includes('defensive resource')) return 'Defensive Resource';
     if (lower.includes('opposition') || lower.includes('endgame')) return 'Endgame Defense';
     return 'Defensive Save';
   }
@@ -954,7 +955,15 @@ function refineMotifLabel(hint: string, metrics: PuzzleMetrics, solution: Puzzle
   if (lower.includes('pillsbury')) return "Pillsbury's Mate";
   if (lower.includes('damiano')) return "Damiano's Mate";
   if (lower.includes('hook')) return 'Hook Mate';
-  if (lower.includes('interference')) return 'Interference';
+  if (lower.includes('opening trap')) return 'Opening Trap';
+  if (lower.includes('greedy capture') || lower.includes('poisoned')) return 'Greedy Capture';
+  if (lower.includes('weak diagonal')) return 'Weak Diagonal';
+  if (lower.includes('zwischenzug')) return 'Zwischenzug';
+  if (lower.includes('desperado')) return 'Desperado';
+  if (lower.includes('x-ray') || lower.includes('xray')) return 'X-Ray Attack';
+  if (lower.includes('cross-pin') || lower.includes('cross pin') || lower.includes('counter-pin')) return 'Cross-Pin';
+  if (lower.includes('interference') || lower.includes('novotny')) return 'Interference';
+  if (lower.includes('defensive resource')) return 'Defensive Resource';
   if (lower.includes('clearance')) return 'Clearance Sacrifice';
   if (lower.includes('breakthrough')) return 'Pawn Breakthrough';
   if (lower.includes('trapped')) return 'Trapped Piece';
@@ -966,6 +975,7 @@ function refineMotifLabel(hint: string, metrics: PuzzleMetrics, solution: Puzzle
   if (lower.includes('skewer')) return hint;
   if (lower.includes('pin')) return 'Pin';
   if (lower.includes('double threat')) return 'Double Threat';
+  if (lower.includes('quiet threat')) return 'Quiet Threat';
   if (lower.includes('quiet') && metrics.firstMoveIsQuiet) return 'Quiet Forcing Move';
 
   if (metrics.isMate && metrics.mateIn !== null) {
@@ -980,6 +990,6 @@ function refineMotifLabel(hint: string, metrics: PuzzleMetrics, solution: Puzzle
   }
   if (solution[0]?.promotion) return 'Promotion Tactic';
   if (metrics.firstMoveIsSacrifice) return 'Tactical Sacrifice';
-  if (metrics.firstMoveIsQuiet && metrics.playerMovesCount >= 2) return 'Quiet Forcing Move';
+  if (metrics.firstMoveIsQuiet && metrics.playerMovesCount >= 2) return 'Quiet Threat';
   return hint;
 }

@@ -1,6 +1,7 @@
 import {
   BoardStyle,
   ChallengeBestScores,
+  DailyGoalOption,
   Difficulty,
   DifficultyMode,
   MotifStats,
@@ -29,6 +30,78 @@ const PREMOVES_KEY = 'tactica_premoves_enabled_v1';
 export const STARTING_ELO = 1200;
 const MAX_ELO_HISTORY = 40;
 
+export const DAILY_GOAL_OPTIONS: readonly DailyGoalOption[] = [5, 10, 15, 20, 30];
+export const DEFAULT_DAILY_GOAL: DailyGoalOption = 10;
+
+export function getLocalDateKey(date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getPreviousDateKey(date = new Date()): string {
+  const prev = new Date(date.getFullYear(), date.getMonth(), date.getDate() - 1);
+  return getLocalDateKey(prev);
+}
+
+export function sanitizeDailyGoal(val: unknown): DailyGoalOption {
+  if (val === 5 || val === 10 || val === 15 || val === 20 || val === 30) return val;
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    const closest = DAILY_GOAL_OPTIONS.reduce((best, opt) =>
+      Math.abs(opt - val) < Math.abs(best - val) ? opt : best
+    );
+    return closest;
+  }
+  return DEFAULT_DAILY_GOAL;
+}
+
+export interface DailyProgress {
+  goal: DailyGoalOption;
+  solvedToday: number;
+  streak: number;
+  completedToday: boolean;
+}
+
+export function getDailyProgress(stats: SessionStats, now = new Date()): DailyProgress {
+  const today = getLocalDateKey(now);
+  const yesterday = getPreviousDateKey(now);
+  const goal = sanitizeDailyGoal(stats.dailyGoal);
+  const solvedToday = stats.dailyLastDate === today ? Math.max(0, stats.dailySolvedCount ?? 0) : 0;
+  const hitDate = stats.dailyGoalHitDate;
+  const streak =
+    hitDate === today || hitDate === yesterday ? Math.max(0, stats.dailyStreak ?? 0) : 0;
+  return {
+    goal,
+    solvedToday,
+    streak,
+    completedToday: solvedToday >= goal,
+  };
+}
+
+export function setDailyGoal(prev: SessionStats, nextGoal: DailyGoalOption): SessionStats {
+  const goal = sanitizeDailyGoal(nextGoal);
+  const now = new Date();
+  const today = getLocalDateKey(now);
+  const progress = getDailyProgress(prev, now);
+  let dailyStreak = progress.streak;
+  let dailyGoalHitDate = prev.dailyGoalHitDate;
+
+  if (progress.solvedToday >= goal && dailyGoalHitDate !== today) {
+    dailyStreak = progress.streak + 1;
+    dailyGoalHitDate = today;
+  }
+
+  return {
+    ...prev,
+    dailyGoal: goal,
+    dailySolvedCount: progress.solvedToday,
+    dailyLastDate: prev.dailyLastDate ?? today,
+    dailyStreak,
+    dailyGoalHitDate,
+  };
+}
+
 export const DEFAULT_STATS: SessionStats = {
   elo: STARTING_ELO,
   peakElo: STARTING_ELO,
@@ -50,6 +123,9 @@ export const DEFAULT_STATS: SessionStats = {
     rush5: 0,
     survival: 0,
   },
+  dailyGoal: DEFAULT_DAILY_GOAL,
+  dailySolvedCount: 0,
+  dailyStreak: 0,
 };
 
 export function loadStats(): SessionStats {
@@ -134,6 +210,25 @@ export function recordPuzzleOutcome(
     next.byDifficulty[difficulty].solved += 1;
   } else {
     next.currentStreak = 0;
+  }
+
+  // Track daily goal progress & consecutive day streak (local date)
+  const now = new Date();
+  const today = getLocalDateKey(now);
+  const daily = getDailyProgress(prev, now);
+  next.dailyGoal = daily.goal;
+  next.dailyLastDate = today;
+  next.dailyStreak = daily.streak;
+  next.dailyGoalHitDate = prev.dailyGoalHitDate;
+  if (outcome === 'clean-solve' || outcome === 'assisted-solve') {
+    const nextSolvedToday = daily.solvedToday + 1;
+    next.dailySolvedCount = nextSolvedToday;
+    if (nextSolvedToday >= daily.goal && prev.dailyGoalHitDate !== today) {
+      next.dailyStreak = daily.streak + 1;
+      next.dailyGoalHitDate = today;
+    }
+  } else {
+    next.dailySolvedCount = daily.solvedToday;
   }
 
   let eloDelta = 0;
@@ -483,6 +578,17 @@ function sanitizeStatsObject(raw: unknown): SessionStats {
       rush5: clampInt(parsed.bestScores?.rush5, 0, 0, 10_000),
       survival: clampInt(parsed.bestScores?.survival, 0, 0, 10_000),
     },
+    dailyGoal: sanitizeDailyGoal(parsed.dailyGoal),
+    dailySolvedCount: clampInt(parsed.dailySolvedCount, 0, 0, 100_000),
+    dailyLastDate:
+      typeof parsed.dailyLastDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dailyLastDate)
+        ? parsed.dailyLastDate
+        : undefined,
+    dailyStreak: clampInt(parsed.dailyStreak, 0, 0, 100_000),
+    dailyGoalHitDate:
+      typeof parsed.dailyGoalHitDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dailyGoalHitDate)
+        ? parsed.dailyGoalHitDate
+        : undefined,
   };
 }
 

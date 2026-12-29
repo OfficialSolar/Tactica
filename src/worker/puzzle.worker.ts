@@ -1,7 +1,14 @@
-import { Difficulty, Puzzle, WorkerRequest, WorkerResponse } from '../types/chess';
+import {
+  Difficulty,
+  Puzzle,
+  PuzzleCategoryFilter,
+  WorkerRequest,
+  WorkerResponse,
+} from '../types/chess';
 import {
   createMotifScheduler,
   generatePuzzleForDifficulty,
+  puzzleMatchesCategory,
   recordMotifUsed,
 } from '../engine/generator';
 import { analyzeWrongMoveRefutation } from '../engine/refuter';
@@ -32,6 +39,7 @@ let pendingPuzzleRequest: {
   difficulty: Difficulty;
   requestId: string;
   forcedMotifKey?: string;
+  category?: PuzzleCategoryFilter;
 } | null = null;
 let requestDispatchTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -154,10 +162,13 @@ function scheduleBackgroundTopUp(priority?: Difficulty): void {
 function executePuzzleRequest(
   difficulty: Difficulty,
   requestId: string,
-  forcedMotifKey?: string
+  forcedMotifKey?: string,
+  category?: PuzzleCategoryFilter
 ): void {
   cancelPendingTopUp();
   consecutiveTopUpFailures = 0;
+
+  const activeCategory = category && category !== 'all' ? category : undefined;
 
   if (forcedMotifKey) {
     // Check if any pre-warmed queue already has a puzzle matching this motif
@@ -174,6 +185,19 @@ function executePuzzleRequest(
         scheduleBackgroundTopUp(difficulty);
         return;
       }
+    }
+  } else if (activeCategory) {
+    const idx = queues[difficulty].findIndex((p) => puzzleMatchesCategory(p, activeCategory));
+    if (idx !== -1) {
+      const [matched] = queues[difficulty].splice(idx, 1);
+      post({
+        type: 'PUZZLE_READY',
+        puzzle: matched,
+        requestId,
+        queueCounts: getQueueCounts(),
+      });
+      scheduleBackgroundTopUp(difficulty);
+      return;
     }
   } else {
     const queued = queues[difficulty].shift();
@@ -196,21 +220,22 @@ function executePuzzleRequest(
     const { requested, overflow } = generatePuzzleForDifficulty(
       difficulty,
       seenHashes,
-      forcedMotifKey ? 40 : 80,
+      forcedMotifKey || activeCategory ? 45 : 80,
       motifScheduler,
-      forcedMotifKey
+      forcedMotifKey,
+      activeCategory
     );
     if (requested) {
       found = requested;
     }
     enqueueOverflow(overflow, found?.fenHash);
-    if (!found && !forcedMotifKey && queues[difficulty].length > 0) {
+    if (!found && !forcedMotifKey && !activeCategory && queues[difficulty].length > 0) {
       found = queues[difficulty].shift() ?? null;
     }
   }
 
-  // Fallback to general puzzle if a very narrow motif exhausts unique positions in session
-  if (!found && forcedMotifKey) {
+  // Fallback to general puzzle if a very narrow motif/category exhausts unique positions in session
+  if (!found && (forcedMotifKey || activeCategory)) {
     const { requested, overflow } = generatePuzzleForDifficulty(
       difficulty,
       seenHashes,
@@ -242,10 +267,11 @@ function executePuzzleRequest(
 function schedulePuzzleRequest(
   difficulty: Difficulty,
   requestId: string,
-  forcedMotifKey?: string
+  forcedMotifKey?: string,
+  category?: PuzzleCategoryFilter
 ): void {
   // Coalesce superseded REQUEST_PUZZLE messages arriving before dispatch
-  pendingPuzzleRequest = { difficulty, requestId, forcedMotifKey };
+  pendingPuzzleRequest = { difficulty, requestId, forcedMotifKey, category };
   cancelPendingTopUp();
 
   if (requestDispatchTimer !== null) return;
@@ -254,7 +280,7 @@ function schedulePuzzleRequest(
     const req = pendingPuzzleRequest;
     pendingPuzzleRequest = null;
     if (req) {
-      executePuzzleRequest(req.difficulty, req.requestId, req.forcedMotifKey);
+      executePuzzleRequest(req.difficulty, req.requestId, req.forcedMotifKey, req.category);
     }
   }, 0);
 }
@@ -303,7 +329,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       break;
     }
     case 'REQUEST_PUZZLE': {
-      schedulePuzzleRequest(msg.difficulty, msg.requestId, msg.forcedMotifKey);
+      schedulePuzzleRequest(msg.difficulty, msg.requestId, msg.forcedMotifKey, msg.category);
       break;
     }
     case 'REFUTE_MOVE': {

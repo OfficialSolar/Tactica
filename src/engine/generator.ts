@@ -1,4 +1,4 @@
-import { Difficulty, Puzzle } from '../types/chess';
+import { Difficulty, Puzzle, PuzzleCategoryFilter } from '../types/chess';
 import {
   CandidatePosition,
   MOTIFS_BY_DIFFICULTY,
@@ -8,6 +8,8 @@ import { EXTRA_MOTIFS_BY_DIFFICULTY } from './extraMotifs';
 import { PROCEDURAL_MOTIFS_BY_DIFFICULTY } from './proceduralMotifs';
 import { TACTICAL_AND_DEFENSIVE_MOTIFS } from './tacticalAndDefensiveMotifs';
 import { EXPANDED_MOTIFS_BY_DIFFICULTY } from './expandedMotifs';
+import { BLUNDER_MOTIFS_BY_DIFFICULTY } from './blunderMotifs';
+import { ADVANCED_MOTIFS_BY_DIFFICULTY } from './advancedMotifs';
 import { CLASSIC_BANK, sampleClassicEntry } from './classicBank';
 import { mineSelfPlayCandidate } from './miner';
 import { normalizeFenHash, validateAndBuildPuzzle } from './validator';
@@ -24,17 +26,17 @@ export interface MotifSchedulerState {
   minedOverflow: Record<Difficulty, Puzzle[]>;
 }
 
-// Scaled proportionally to the expanded 120 active motif catalog
+// Scaled proportionally to the expanded 147 active motif catalog
 const COOLDOWN_WINDOW: Record<Difficulty, number> = {
-  easy: 14,
-  medium: 18,
-  hard: 18,
+  easy: 16,
+  medium: 24,
+  hard: 24,
 };
 
 // Prevent consecutive/clustered puzzles from sharing the same visual theme family
 const FAMILY_COOLDOWN: Record<Difficulty, number> = {
-  easy: 3,
-  medium: 4,
+  easy: 4,
+  medium: 5,
   hard: 6,
 };
 
@@ -48,6 +50,15 @@ const MOTIF_FAMILY_MAP = new Map<string, string>();
 
 function inferThemeFamilyFallback(motifKey: string): string {
   if (motifKey === 'self_play') return 'self_play';
+  if (motifKey.includes('greedy')) return 'greedy_capture';
+  if (motifKey.includes('weak_diagonal')) return 'weak_diagonal';
+  if (motifKey.includes('wrong_recapture')) return 'wrong_recapture';
+  if (motifKey.includes('endgame_rook') || motifKey.includes('endgame_square')) return 'endgame_blunder';
+  if (motifKey.includes('desperado')) return 'desperado';
+  if (motifKey.includes('xray')) return 'xray';
+  if (motifKey.includes('cross_pin')) return 'cross_pin';
+  if (motifKey.includes('interference')) return 'interference';
+  if (motifKey.includes('defensive_resource')) return 'defensive_resource';
   if (motifKey.includes('smothered')) return 'smothered';
   if (motifKey.includes('clearance')) return 'clearance';
   if (motifKey.includes('underpromo_fork')) return 'underpromo_fork';
@@ -85,7 +96,7 @@ function inferThemeFamilyFallback(motifKey: string): string {
   if (motifKey.includes('opp') || motifKey.includes('promo')) return 'endgame_promo';
   if (motifKey.includes('stalemate') || motifKey.includes('perpetual')) return 'draw_save';
   if (motifKey.includes('overload') || motifKey.includes('removing_defender')) return 'overload';
-  if (motifKey.includes('scholar') || motifKey.includes('legal') || motifKey.includes('f7_mate_trap')) {
+  if (motifKey.includes('scholar') || motifKey.includes('legal') || motifKey.includes('f7_mate_trap') || motifKey.includes('opening_')) {
     return 'opening_trap';
   }
   if (motifKey.includes('hang') || motifKey.includes('tactical_capture')) return 'hanging';
@@ -144,7 +155,7 @@ function classicDef(key: string, searchDepth: number, family?: string): MotifGen
 
 /**
  * Verified active motif catalog per difficulty tier (~50% checkmates / ~50% non-mate tactics,
- * opening traps, endgames, and defensive draw-saves; 120 active motif families total, deduplicated).
+ * opening traps, endgames, and defensive draw-saves; 147 active motif templates total, deduplicated).
  * Every template here is audited by `scripts/verify-puzzles.ts` for healthy pass rate
  * (>= 25% per motif), strict depth verification, >= +250cp uniqueness, safe termination,
  * and balanced starting material.
@@ -160,8 +171,12 @@ function buildActiveMotifs(): Record<Difficulty, MotifGeneratorDef[]> {
     withFamily(findMotifDef(TACTICAL_AND_DEFENSIVE_MOTIFS, key), family ?? inferThemeFamilyFallback(key));
   const pickExp = (key: string, family?: string) =>
     withFamily(findMotifDef(EXPANDED_MOTIFS_BY_DIFFICULTY, key), family ?? inferThemeFamilyFallback(key));
+  const pickBlunder = (key: string, family?: string) =>
+    withFamily(findMotifDef(BLUNDER_MOTIFS_BY_DIFFICULTY, key), family ?? inferThemeFamilyFallback(key));
+  const pickAdv = (key: string, family?: string) =>
+    withFamily(findMotifDef(ADVANCED_MOTIFS_BY_DIFFICULTY, key), family ?? inferThemeFamilyFallback(key));
 
-  // EASY (30 motifs: 18 Mates/Traps + 12 Non-Mate Tactics & Endgames)
+  // EASY (36 motifs: 19 Mates/Traps + 17 Non-Mate Tactics, Blunder Punishments & Endgames)
   const easy = [
     // Mates & Opening Traps
     pickSyn('easy_back_rank', 'backrank'),
@@ -195,9 +210,16 @@ function buildActiveMotifs(): Record<Difficulty, MotifGeneratorDef[]> {
     pickTac('tac_e_diag_hang_rook', 'hanging'),
     pickExp('exp_e_bishop_hang_r', 'hanging'),
     pickExp('exp_e_knight_hang_r', 'hanging'),
+    // Human Blunder Punishments (with animated setup blunder) & Advanced Easy-Graded
+    pickBlunder('blunder_e_greedy_knight_e4', 'greedy_capture'),
+    pickBlunder('blunder_e_weak_diagonal_f6', 'weak_diagonal'),
+    pickBlunder('blunder_e_weak_diagonal_g6', 'weak_diagonal'),
+    pickBlunder('blunder_e_backrank_oversight', 'backrank'),
+    pickBlunder('blunder_m_wrong_recapture', 'wrong_recapture'),
+    pickAdv('adv_m_overloaded_defender', 'overload'),
   ].filter((x): x is MotifGeneratorDef => Boolean(x));
 
-  // MEDIUM (45 motifs: 21 Mates/Opening Traps + 24 Non-Mate Tactics & Draw-Saves)
+  // MEDIUM (57 motifs: 21 Mates/Traps + 36 Tactics, Blunder Punishments & Draw-Saves)
   const medium = [
     // Distinct Checkmates & Opening Traps
     pickSyn('med_mate2_battery', 'backrank'),
@@ -246,9 +268,23 @@ function buildActiveMotifs(): Record<Difficulty, MotifGeneratorDef[]> {
     pickExp('exp_m_knight_fork_kq_e7', 'fork'),
     pickExp('exp_m_queen_fork_rank', 'fork'),
     pickExp('exp_m_stalemate_save_2', 'draw_save'),
+    // Human Blunder Punishments (with animated setup blunder)
+    pickBlunder('blunder_e_greedy_pawn_e4', 'greedy_capture'),
+    pickBlunder('blunder_e_opening_copycat', 'opening_trap'),
+    pickBlunder('blunder_e_knight_fork_blindspot', 'fork'),
+    pickBlunder('blunder_m_opening_qa4_fork', 'opening_trap'),
+    pickBlunder('blunder_m_lineup_pin', 'pin'),
+    pickBlunder('blunder_m_endgame_rook_skewer', 'endgame_blunder'),
+    // Advanced Tactical Patterns (Medium-graded)
+    pickAdv('adv_m_zwischenzug', 'zwischenzug'),
+    pickAdv('adv_m_desperado', 'desperado'),
+    pickAdv('adv_m_discovered_chain', 'discovered'),
+    pickAdv('adv_h_xray_attack', 'xray'),
+    pickAdv('adv_h_cross_pin', 'cross_pin'),
+    pickAdv('adv_h_clearance_vacation', 'clearance'),
   ].filter((x): x is MotifGeneratorDef => Boolean(x));
 
-  // HARD (45 motifs: balanced diverse mates, sacrifices, quiet moves, endgames & draw-saves)
+  // HARD (54 motifs: mates, sacrifices, blunder punishments, advanced patterns, endgames & draw-saves)
   const hard = [
     // Diverse Checkmates & Sacrifices (max 2–4 per visual family)
     pickSyn('hard_boden_mate', 'boden'),
@@ -297,6 +333,17 @@ function buildActiveMotifs(): Record<Difficulty, MotifGeneratorDef[]> {
     pickExp('exp_h_kp_promo_opp', 'endgame_promo'),
     pickExp('exp_h_kp_break_g', 'breakthrough'),
     pickExp('exp_h_backrank_q_sac', 'deflection'),
+    // Hard-Graded Blunder Punishments (with animated setup blunder)
+    pickBlunder('blunder_m_queen_raid_trap', 'trapped'),
+    pickBlunder('blunder_m_endgame_square', 'endgame_blunder'),
+    // Advanced Tactical Patterns (Hard-graded)
+    pickAdv('adv_h_quiet_threat', 'quiet'),
+    pickAdv('adv_h_interference', 'interference'),
+    pickAdv('adv_h_decoy_fork', 'decoy_fork'),
+    pickAdv('adv_h_pawn_breakthrough', 'breakthrough'),
+    pickAdv('adv_h_underpromo_stalemate', 'underpromo'),
+    pickAdv('adv_h_underpromo_fork', 'underpromo'),
+    pickAdv('adv_h_defensive_resource', 'defensive_resource'),
   ].filter((x): x is MotifGeneratorDef => Boolean(x));
 
   return { easy, medium, hard };
@@ -321,6 +368,8 @@ function synthesizeFromActive(
       findMotifDef(PROCEDURAL_MOTIFS_BY_DIFFICULTY, forcedMotifKey) ??
       findMotifDef(TACTICAL_AND_DEFENSIVE_MOTIFS, forcedMotifKey) ??
       findMotifDef(EXPANDED_MOTIFS_BY_DIFFICULTY, forcedMotifKey) ??
+      findMotifDef(BLUNDER_MOTIFS_BY_DIFFICULTY, forcedMotifKey) ??
+      findMotifDef(ADVANCED_MOTIFS_BY_DIFFICULTY, forcedMotifKey) ??
       classicDef(forcedMotifKey, targetDifficulty === 'easy' ? 4 : 6);
     if (found) return found.generate();
   }
@@ -431,6 +480,91 @@ export function recordMotifUsed(
   }
 }
 
+const CATEGORY_FAMILIES: Record<Exclude<PuzzleCategoryFilter, 'all'>, ReadonlySet<string>> = {
+  blunders: new Set([
+    'greedy_capture',
+    'weak_diagonal',
+    'wrong_recapture',
+    'opening_trap',
+    'endgame_blunder',
+  ]),
+  advanced: new Set([
+    'zwischenzug',
+    'desperado',
+    'xray',
+    'cross_pin',
+    'interference',
+    'defensive_resource',
+    'quiet',
+    'decoy_fork',
+    'clearance',
+    'discovered',
+  ]),
+  forks: new Set(['fork', 'decoy_fork', 'underpromo_fork', 'skewer']),
+  pins: new Set(['pin', 'cross_pin', 'xray', 'overload']),
+  mates: new Set([
+    'backrank',
+    'smothered',
+    'arabian',
+    'anastasia',
+    'boden',
+    'opera',
+    'corridor',
+    'hook',
+    'pillsbury',
+    'greek_gift',
+    'double_check',
+    'rook_net',
+    'queen_mate',
+    'mate1',
+    'deflection',
+  ]),
+  endgames: new Set([
+    'endgame_promo',
+    'breakthrough',
+    'endgame_blunder',
+    'underpromo',
+    'underpromo_fork',
+  ]),
+  saves: new Set(['draw_save', 'defensive_resource']),
+};
+
+export function motifKeyMatchesCategory(motifKey: string, category: PuzzleCategoryFilter): boolean {
+  if (category === 'all') return true;
+  if (category === 'blunders' && motifKey.startsWith('blunder_')) return true;
+  if (category === 'advanced' && motifKey.startsWith('adv_')) return true;
+  const fam = getThemeFamily(motifKey);
+  return CATEGORY_FAMILIES[category].has(fam);
+}
+
+export function puzzleMatchesCategory(puzzle: Puzzle, category: PuzzleCategoryFilter): boolean {
+  if (category === 'all') return true;
+  if (category === 'mates' && puzzle.metrics.isMate) return true;
+  if (category === 'saves' && (puzzle.goal === 'draw-save' || puzzle.metrics.isDrawSave)) return true;
+  return motifKeyMatchesCategory(puzzle.motifKey, category);
+}
+
+export function getMotifKeysForCategory(
+  difficulty: Difficulty,
+  category: PuzzleCategoryFilter
+): string[] {
+  if (category === 'all') {
+    return ACTIVE_MOTIFS_BY_DIFFICULTY[difficulty].map((m) => m.key);
+  }
+  const inTier = ACTIVE_MOTIFS_BY_DIFFICULTY[difficulty]
+    .filter((m) => motifKeyMatchesCategory(m.key, category))
+    .map((m) => m.key);
+  if (inTier.length > 0) return inTier;
+  // Cross-tier fallback so categories like "Saves" or "Advanced" always work on every tab
+  const allMatching: string[] = [];
+  for (const d of ['easy', 'medium', 'hard'] as const) {
+    for (const m of ACTIVE_MOTIFS_BY_DIFFICULTY[d]) {
+      if (motifKeyMatchesCategory(m.key, category)) allMatching.push(m.key);
+    }
+  }
+  return allMatching;
+}
+
 /**
  * Generates a strictly verified, deduplicated puzzle matching the requested difficulty
  * using a motif-balanced shuffle bag + recent-motif cooldown scheduler.
@@ -440,18 +574,30 @@ export function generatePuzzleForDifficulty(
   seenHashes: Set<string>,
   maxAttempts = 80,
   scheduler?: MotifSchedulerState,
-  forcedMotifKey?: string
+  forcedMotifKey?: string,
+  category?: PuzzleCategoryFilter
 ): GenerationBatchResult {
   const activeScheduler = scheduler ?? createMotifScheduler();
   const overflow: Puzzle[] = [];
+  const activeCategory = category && category !== 'all' ? category : undefined;
+  const categoryKeys = activeCategory ? getMotifKeysForCategory(targetDifficulty, activeCategory) : [];
+  const hasCategoryFilter = Boolean(activeCategory && categoryKeys.length > 0);
+  const pickCategoryKey = (): string =>
+    categoryKeys[Math.floor(Math.random() * categoryKeys.length)];
 
-  let currentSlot = forcedMotifKey ?? nextMotifFromBag(activeScheduler, targetDifficulty);
+  let currentSlot = forcedMotifKey
+    ? forcedMotifKey
+    : hasCategoryFilter
+      ? pickCategoryKey()
+      : nextMotifFromBag(activeScheduler, targetDifficulty);
   let slotRetries = 0;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const maxSlotRetries = currentSlot === 'self_play' ? 5 : 2;
     if (!forcedMotifKey && slotRetries >= maxSlotRetries) {
-      currentSlot = nextMotifFromBag(activeScheduler, targetDifficulty);
+      currentSlot = hasCategoryFilter
+        ? pickCategoryKey()
+        : nextMotifFromBag(activeScheduler, targetDifficulty);
       slotRetries = 0;
     }
     slotRetries++;
@@ -488,6 +634,8 @@ export function generatePuzzleForDifficulty(
       if (!seenHashes.has(hash)) {
         puzzle = validateAndBuildPuzzle({
           fen: cand.fen,
+          preSetupFen: cand.preSetupFen,
+          setupUci: cand.setupUci,
           motifHint: cand.motifHint,
           motifKey: cand.motifKey,
           source: 'synthesizer',
@@ -510,7 +658,12 @@ export function generatePuzzleForDifficulty(
       return { requested: puzzle, overflow };
     }
 
-    if (puzzle.difficulty === targetDifficulty) {
+    if (hasCategoryFilter && activeCategory && puzzleMatchesCategory(puzzle, activeCategory)) {
+      recordMotifUsed(activeScheduler, puzzle.difficulty, puzzle.motifKey);
+      return { requested: puzzle, overflow };
+    }
+
+    if (!hasCategoryFilter && puzzle.difficulty === targetDifficulty) {
       const recent = activeScheduler.recentMotifs[targetDifficulty];
       const recentFamilies = activeScheduler.recentFamilies?.[targetDifficulty] ?? [];
       const effectiveWindow =

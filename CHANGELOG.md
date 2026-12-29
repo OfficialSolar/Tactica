@@ -4,6 +4,24 @@ All notable changes to Tactica are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-12-29
+
+### Added
+- **Expanded offline puzzle engine (147 active motifs):**
+  - **13 Common Human Blunder templates** (`blunderMotifs.ts`) with animated opponent blunder setup moves (`preSetupFen` + `setupUci`): greedy captures, premature queen raids, weakened king diagonals, wrong recaptures, opening traps, pins/skewers, knight fork blindspots, back-rank/luft oversights, and endgame blunders.
+  - **14 Harder-to-See Tactical Patterns** (`advancedMotifs.ts`): Zwischenzug, Desperado, Quiet forcing threats, X-ray attacks/defense, Overloaded defenders, Cross-pins, Interference, Decoy forks/skewers, Clearance, Discovered attack chains, Pawn breakthroughs, Underpromotions (stalemate avoidance & knight fork), and Defensive counter-resources.
+  - **Plausible human blunder mining:** Upgraded self-play mining across Easy, Medium, and Hard with opening-book seeds and tempting-blunder selection (no trivial 1-move hangs on Medium/Hard).
+- **Practice category filter:** Filter puzzles by `All`, `Blunders`, `Advanced`, `Forks`, `Pins`, `Mates`, `Endgames`, or `Saves` on both desktop and mobile.
+- **Daily Puzzle Goal & Streak tracker:** Default 10 puzzles/day (configurable to `5 / 10 / 15 / 20 / 30` in Settings), persisted locally and in JSON backups, with progress bar and daily goal streak badge.
+- **Post-solve coaching blurbs:** Concise 1-sentence tactical takeaways shown **after** solving or revealing the solution (including setup blunder SAN context like `After ...Qxe4??, ...`). Hints remain minimal.
+- **6 new interactive Opening lessons** (8 → 14 total): Scotch Game, Vienna Game, English Opening, Scandinavian Defense, Slav Defense, and Nimzo-Indian Defense.
+- **Branded Windows installer, updater & uninstaller:** Dark slate & emerald NSIS MUI2 theme with custom sidebar/header art, automatic skip of setup pages on upgrades/re-runs with auto-relaunch, and matching uninstaller.
+
+### Changed
+- Scaled puzzle motif and family cooldown windows to match the expanded 147-motif catalog.
+- Preserved specific motif labels (`Opening Trap`, `Greedy Capture`, `Weak Diagonal`, `Zwischenzug`, `Desperado`, `X-Ray Attack`, `Overloaded Defender`, `Cross-Pin`, `Interference`, `Pawn Breakthrough`, `Defensive Resource`, `Quiet Threat`, `Trapped Piece`).
+- Noted planned open-licensed replacement of `public/assets/aistudio/` assets for `v0.1.4` in `THIRD_PARTY_NOTICES.md`.
+
 ## [0.1.2] - 2026-12-28
 
 ### Added

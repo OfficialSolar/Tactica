@@ -77,14 +77,6 @@ function randInt(min: number, max: number): number {
   return Math.floor(Math.random() * (max - min + 1)) + min;
 }
 
-function shuffleInPlace<T>(arr: T[]): T[] {
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
-
 /**
  * Checks whether a candidate opponent move looks superficially "safe" (doesn't blatantly
  * move a piece onto a square attacked by a lower-value attacker without recapture value).
@@ -108,15 +100,69 @@ function isPlausibleMove(fast: FastBoard, move: number): boolean {
   return false;
 }
 
+/**
+ * Scores how superficially tempting a candidate move looks to a human player:
+ * captures, checks, kingside pawn pushes, piece development, and retreats score higher.
+ */
+function temptingnessScore(fast: FastBoard, move: number): number {
+  const from = moveFrom(move);
+  const to = moveTo(move);
+  const flags = moveFlags(move);
+  const movedType = Math.abs(fast.board[from]);
+  const capturedType = (flags & FLAG_EP) !== 0 ? PAWN : Math.abs(fast.board[to]);
+  const fromRank = from >> 3;
+  const toRank = to >> 3;
+  const toFile = to & 7;
+  const us = fast.turn;
+  const opp = -us;
+
+  let score = 0;
+  // Captures are the #1 human blunder magnet
+  if ((flags & FLAG_CAPTURE) !== 0) {
+    score += 40 + Math.min(35, Math.round(PIECE_VALUES[capturedType] / 25));
+  }
+  // Pawn pushes near the own king (f3/g3/h3 or f6/g6/h6) are classic weaknesses
+  if (movedType === PAWN && toFile >= 5) {
+    const ownKingRank = us === 1 ? 7 : 0;
+    if (Math.abs(toRank - ownKingRank) <= 3) score += 26;
+  }
+  // Developing moves off the back rank
+  const backRank = us === 1 ? 7 : 0;
+  if (movedType >= 2 && movedType <= 3 && fromRank === backRank) {
+    score += 22;
+  }
+  // Active queen or rook sorties / retreats
+  if (movedType === 4 || movedType === 5) {
+    score += 12;
+  }
+
+  if (!fast.makeMove(move)) return -999;
+  const givesCheck = fast.inCheck(fast.turn);
+  const destAttacked = fast.isSquareAttacked(to, opp);
+  const destDefended = fast.isSquareAttacked(to, us);
+  fast.unmakeMove();
+
+  if (givesCheck) score += 32;
+  if (!destAttacked) score += 20;
+  else if (destDefended && movedType <= 3) score += 10;
+  else if (PIECE_VALUES[movedType] >= 500 && !((flags & FLAG_CAPTURE) !== 0 && PIECE_VALUES[capturedType] >= PIECE_VALUES[movedType])) {
+    // Blatantly putting a Rook/Queen en prise for nothing feels less human
+    score -= 35;
+  }
+
+  // Add slight jitter so mined puzzles stay varied
+  return score + Math.random() * 18;
+}
+
 function runSinglePlayout(targetDifficulty: Difficulty): MinedCandidate | null {
   const chess = new Chess();
 
   const roll = Math.random();
   let isLeanSeed = false;
   if (targetDifficulty === 'easy') {
-    if (roll < 0.45 && OPENING_LINE_SEQUENCES.length > 0) {
+    if (roll < 0.5 && OPENING_LINE_SEQUENCES.length > 0) {
       const line = pick(OPENING_LINE_SEQUENCES);
-      const stopAt = randInt(Math.min(5, line.length), line.length);
+      const stopAt = randInt(Math.min(4, line.length), line.length);
       for (let i = 0; i < stopAt; i++) {
         try {
           if (!chess.move(line[i])) break;
@@ -124,13 +170,31 @@ function runSinglePlayout(targetDifficulty: Difficulty): MinedCandidate | null {
           break;
         }
       }
-    } else if (roll < 0.7) {
+    } else if (roll < 0.75) {
       chess.load(pick(SHARP_MIDDLEGAME_SEEDS));
     } else {
       chess.load(pick(LEAN_TACTICAL_SEEDS));
       isLeanSeed = true;
     }
   } else if (targetDifficulty === 'medium') {
+    if (roll < 0.25 && OPENING_LINE_SEQUENCES.length > 0) {
+      const line = pick(OPENING_LINE_SEQUENCES);
+      const stopAt = randInt(Math.min(6, line.length), line.length);
+      for (let i = 0; i < stopAt; i++) {
+        try {
+          if (!chess.move(line[i])) break;
+        } catch {
+          break;
+        }
+      }
+    } else if (roll < 0.45) {
+      chess.load(pick(SHARP_MIDDLEGAME_SEEDS));
+    } else {
+      chess.load(pick(LEAN_TACTICAL_SEEDS));
+      isLeanSeed = true;
+    }
+  } else {
+    // Hard: favor lean high-tension middlegames & endgames, with real opening seeds mixed in
     if (roll < 0.15 && OPENING_LINE_SEQUENCES.length > 0) {
       const line = pick(OPENING_LINE_SEQUENCES);
       const stopAt = randInt(Math.min(6, line.length), line.length);
@@ -142,24 +206,6 @@ function runSinglePlayout(targetDifficulty: Difficulty): MinedCandidate | null {
         }
       }
     } else if (roll < 0.3) {
-      chess.load(pick(SHARP_MIDDLEGAME_SEEDS));
-    } else {
-      chess.load(pick(LEAN_TACTICAL_SEEDS));
-      isLeanSeed = true;
-    }
-  } else {
-    // Hard: heavily favor lean high-tension middlegames & endgames for fast multi-move combos
-    if (roll < 0.1 && OPENING_LINE_SEQUENCES.length > 0) {
-      const line = pick(OPENING_LINE_SEQUENCES);
-      const stopAt = randInt(Math.min(6, line.length), line.length);
-      for (let i = 0; i < stopAt; i++) {
-        try {
-          if (!chess.move(line[i])) break;
-        } catch {
-          break;
-        }
-      }
-    } else if (roll < 0.2) {
       chess.load(pick(SHARP_MIDDLEGAME_SEEDS));
     } else {
       chess.load(pick(LEAN_TACTICAL_SEEDS));
@@ -206,18 +252,12 @@ function runSinglePlayout(targetDifficulty: Difficulty): MinedCandidate | null {
 
   const preFen = fast.toFen();
 
-  let candidates: number[];
-  if (targetDifficulty === 'easy') {
-    candidates = shuffleInPlace([...legalMoves]).slice(0, isLeanSeed ? 12 : 8);
-  } else {
-    const plausible = shuffleInPlace(legalMoves.filter((m) => isPlausibleMove(fast, m)));
-    const other = shuffleInPlace(legalMoves.filter((m) => !plausible.includes(m)));
-    const maxScan = isLeanSeed ? 14 : 9;
-    candidates = [
-      ...plausible.slice(0, Math.ceil(maxScan * 0.8)),
-      ...other.slice(0, 3),
-    ].slice(0, maxScan);
-  }
+  // Rank candidate opponent blunders by human temptingness (captures, checks, king-pawn pushes, development)
+  const scored = legalMoves
+    .map((m) => ({ move: m, score: temptingnessScore(fast, m) }))
+    .sort((a, b) => b.score - a.score);
+  const maxScan = isLeanSeed ? 14 : 10;
+  const candidates = scored.slice(0, maxScan).map((entry) => entry.move);
 
   const fastPost = new FastBoard();
   const minGap = targetDifficulty === 'hard' ? 260 : 255;
@@ -240,7 +280,7 @@ function runSinglePlayout(targetDifficulty: Difficulty): MinedCandidate | null {
       const preSecond = preProbe.secondBestMove.score;
       const preSpike =
         (preBest >= MATE_THRESHOLD && preSecond < MATE_THRESHOLD) ||
-        (preBest >= 230 && preBest - preSecond >= 190);
+        (preBest >= 300 && preBest - preSecond >= 210);
       if (!preSpike) continue;
     }
 
@@ -251,9 +291,10 @@ function runSinglePlayout(targetDifficulty: Difficulty): MinedCandidate | null {
     const second = probe.secondBestMove.score;
     const gap = best - second;
 
+    // Require a clear human blunder (>= 350cp or forced mate) with a unique tactical refutation
     const isSharpSpike =
       (best >= MATE_THRESHOLD && second < MATE_THRESHOLD) ||
-      (best >= 285 && gap >= minGap);
+      (best >= 350 && gap >= minGap);
 
     if (!isSharpSpike) continue;
 
@@ -278,7 +319,7 @@ function runSinglePlayout(targetDifficulty: Difficulty): MinedCandidate | null {
       destAttackedByOpp &&
       PIECE_VALUES[movedType] > PIECE_VALUES[capturedType] + 100 &&
       (!destDefendedBySolver || PIECE_VALUES[movedType] >= 500);
-    // Any non-check, non-sacrifice capture of a >= 300cp piece resolves material on Move 1 (Easy)
+    // Filter out trivial 1-move "hangs a piece straight to a lower piece/pawn" blunders for Medium/Hard
     const move1PocketsMaterial =
       isCapture && !givesCheck && !isSacrifice && PIECE_VALUES[capturedType] >= 300;
 

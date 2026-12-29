@@ -1,8 +1,10 @@
 import { Difficulty, PuzzleGoal } from '../types/chess';
-import { transformUci } from './chessUtils';
+import { transformFen, transformUci } from './chessUtils';
 
 export interface CandidatePosition {
   fen: string;
+  preSetupFen?: string;
+  setupUci?: string;
   motifHint: string;
   motifKey: string;
   searchDepth: number;
@@ -134,25 +136,41 @@ export function finalizeBuilder(
     expectedFirstMoveUcis?: string[];
     allowStartingDeficit?: boolean;
     goal?: PuzzleGoal;
+    preSetupFen?: string;
+    setupUci?: string;
+    preSetupBuilder?: BoardBuilder;
+    allowFlip?: boolean;
   }
 ): CandidatePosition {
   let mirrored = false;
   if (allowMirror && Math.random() < 0.5) {
     b.mirrorHorizontal();
+    opts?.preSetupBuilder?.mirrorHorizontal();
     mirrored = true;
   }
   let turn: 'w' | 'b' = 'w';
   let flipped = false;
-  if (Math.random() < 0.5) {
+  if ((opts?.allowFlip ?? true) && Math.random() < 0.5) {
     b.flipColors();
+    opts?.preSetupBuilder?.flipColors();
     turn = 'b';
     flipped = true;
   }
   const transformedUcis = opts?.expectedFirstMoveUcis?.map((u) =>
     transformUci(u, mirrored, flipped)
   );
+  const transformedSetupUci = opts?.setupUci
+    ? transformUci(opts.setupUci, mirrored, flipped)
+    : undefined;
+  const transformedPreSetupFen = opts?.preSetupBuilder
+    ? opts.preSetupBuilder.toFen(turn === 'w' ? 'b' : 'w')
+    : opts?.preSetupFen
+      ? transformFen(opts.preSetupFen, mirrored, flipped)
+      : undefined;
   return {
     fen: b.toFen(turn),
+    preSetupFen: transformedPreSetupFen,
+    setupUci: transformedSetupUci,
     motifHint,
     motifKey,
     searchDepth,
