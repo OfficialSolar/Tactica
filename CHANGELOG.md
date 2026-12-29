@@ -4,6 +4,28 @@ All notable changes to Tactica are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.6] - 2026-12-29
+
+### Added
+- **7 new SVG chess piece sets:** Added **Libra**, **Pixel**, **Caliente**, **Maestro**, **Merida**, **Staunty**, and **Tatiana** alongside **Default**, with a 4-column **Piece Set** preview grid in Settings, persistence in local storage and JSON backups, and attributions in `THIRD_PARTY_NOTICES.md`.
+- **Draggable, animated segmented controls (`SlidingSegmentedControl`):** Every segmented bar in the app now features a smooth sliding thumb that follows your cursor/finger when held and dragged — including Difficulty, Deck (`All / Saved / Missed`), Play As, Time Control, **`Analyze / Edit Board / Import`**, **`Lite / Full`**, Board Editor **`White / Black`**, Rush **`3 Minutes / 5 Minutes`**, Stats **`Stats / History`**, Settings **`Light / Dark`**, **Board Size**, and **Daily Puzzle Goal**.
+- **Analysis `Import` panel (`PGN` / `FEN`):** Renamed the `PGN` sub-tab to **`Import`**, added a **`PGN / FEN`** format toggle, renamed **`.pgn`** to **`Export`** (supports `.pgn` and `.fen`), locked the textarea (`resize-none`), and added automatic PGN/FEN detection on load.
+- **Minimal Discord-style Windows NSIS installer:** Clean header/sidebar art with no ellipses, a minimal emerald **`Install`** button and close `×` on fresh installs only, and zero-click auto-relaunch on upgrades/updates.
+- **One-time daily goal streak toast:** Displays `"{x} Day Streak!"` once per calendar day when reaching your daily goal and fades away automatically (replacing the permanent streak pill).
+
+### Changed
+- **Removed `Review` queue & deck bubbles:** Simplified puzzle decks to clean text-only **`All` / `Saved` / `Missed`** tabs with no badges or dots. Saving a puzzle only bookmarks it under **Saved**.
+- **Direct `Analyze` share action:** Renamed `"Copy Analysis Link"` to **`"Analyze"`** in the Share menu across Puzzles, Play, and Analysis so it opens the current position straight inside the **Analyze** tab.
+- **Removed puzzle drag hint text** (`"Drag or click a piece · Right-drag for arrows"`) for a cleaner panel.
+- **Instant Light ↔ Dark theme switch** with 2-frame transition suppression so colors snap cleanly without lag.
+- **Toggle switch squash-and-stretch animation** on click.
+- **Sleeker board arrows** that appear only after placing (no live right-drag preview arrow).
+- **Shorter, quieter Learn sounds** (`lessonPass` / `lessonFail`).
+
+### Fixed
+- **Zero outer scrollbar scaling:** Viewport-aware `ResizeObserver` layout and `lg:h-dvh lg:overflow-hidden` ensure desktop never shows an outer scrollbar, with uniform slim arrowless scrollbars inside drawers and panels.
+- **Analysis bottom action bar wrap:** Kept `Undo`, `Flip`, `Reset`, `FEN`, and **Share** neatly aligned on a single row.
+
 ## [0.1.5] - 2026-12-29
 
 ### Fixed
