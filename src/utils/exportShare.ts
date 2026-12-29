@@ -42,7 +42,7 @@ const UNICODE_PIECES: Record<'w' | 'b', Record<'p' | 'n' | 'b' | 'r' | 'q' | 'k'
   b: { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' },
 };
 
-const BROWN_TILESET_URL = assetUrl('assets/aistudio/brown_tileset.png_7c285af8.png');
+const BROWN_TILESET_URL = assetUrl('assets/board/brown_tileset.png');
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {

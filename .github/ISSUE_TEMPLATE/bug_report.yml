@@ -1,0 +1,77 @@
+name: Bug Report
+description: Report a bug, unexpected behavior, or bad puzzle in Tactica.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: App Version
+      description: Version shown in Settings or the GitHub Release you installed.
+      placeholder: e.g. v0.1.3
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows (NSIS .exe)
+        - Windows (MSI)
+        - macOS (Apple Silicon .dmg)
+        - Web / PWA
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Puzzles
+        - Play / Bot
+        - Analyze
+        - Learn
+        - Audio / UI
+        - Installer / Updater
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Describe what you did, what happened, and what you expected instead.
+      placeholder: |
+        1. Go to ...
+        2. Click ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: input
+    id: fen
+    attributes:
+      label: FEN (optional)
+      description: If this happened on a specific board position, paste the FEN (Share/Export → Copy FEN).
+      placeholder: rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1
+    validations:
+      required: false
+
+  - type: input
+    id: moves
+    attributes:
+      label: Solution Line / Move Played (optional)
+      description: For puzzle or engine issues, share the expected line or the move you played.
+      placeholder: e.g. Played 1. Rxe4, expected 1. Nf6+
+    validations:
+      required: false
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Additional Context (optional)
+      description: Screenshots, console errors, or Stockfish variant (Lite vs. Full).
+    validations:
+      required: false

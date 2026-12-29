@@ -16,20 +16,20 @@ export function assetUrl(relativePath: string): string {
 
 export const PIECE_SPRITES: Record<'w' | 'b', Record<'p' | 'n' | 'b' | 'r' | 'q' | 'k', string>> = {
   w: {
-    k: assetUrl('assets/aistudio/White_King.png_ba1e0c4e.png'),
-    q: assetUrl('assets/aistudio/White_Queen.png_f61f8b19.png'),
-    r: assetUrl('assets/aistudio/White_Rook.png_a65e688c.png'),
-    b: assetUrl('assets/aistudio/White_Bishop.png_4545ec79.png'),
-    n: assetUrl('assets/aistudio/White_Knight.png_ac893e1b.png'),
-    p: assetUrl('assets/aistudio/White_Pawn.png_fa95a806.png'),
+    k: assetUrl('assets/pieces/White_King.png'),
+    q: assetUrl('assets/pieces/White_Queen.png'),
+    r: assetUrl('assets/pieces/White_Rook.png'),
+    b: assetUrl('assets/pieces/White_Bishop.png'),
+    n: assetUrl('assets/pieces/White_Knight.png'),
+    p: assetUrl('assets/pieces/White_Pawn.png'),
   },
   b: {
-    k: assetUrl('assets/aistudio/Black_King.png_2e615dc7.png'),
-    q: assetUrl('assets/aistudio/Black_Queen.png_a22d929f.png'),
-    r: assetUrl('assets/aistudio/Black_Rook.png_d25adb17.png'),
-    b: assetUrl('assets/aistudio/Black_Bishop.png_36290da7.png'),
-    n: assetUrl('assets/aistudio/Black_Knight.png_97314ab4.png'),
-    p: assetUrl('assets/aistudio/Black_Pawn.png_7b3948cf.png'),
+    k: assetUrl('assets/pieces/Black_King.png'),
+    q: assetUrl('assets/pieces/Black_Queen.png'),
+    r: assetUrl('assets/pieces/Black_Rook.png'),
+    b: assetUrl('assets/pieces/Black_Bishop.png'),
+    n: assetUrl('assets/pieces/Black_Knight.png'),
+    p: assetUrl('assets/pieces/Black_Pawn.png'),
   },
 };
 

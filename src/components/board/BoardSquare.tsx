@@ -13,7 +13,7 @@ const SQUARE_MARK_BG: Record<BoardMarkColor, string> = {
 };
 
 const BASE_URL = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
-const BROWN_TILESET_URL = `${BASE_URL.endsWith('/') ? BASE_URL : `${BASE_URL}/`}assets/aistudio/brown_tileset.png_7c285af8.png`;
+const BROWN_TILESET_URL = `${BASE_URL.endsWith('/') ? BASE_URL : `${BASE_URL}/`}assets/board/brown_tileset.png`;
 
 const BROWN_LIGHT_STYLE: React.CSSProperties = {
   backgroundImage: `url(${BROWN_TILESET_URL})`,
