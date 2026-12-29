@@ -8,6 +8,7 @@ import {
   MAX_STARTING_MATERIAL_ADV_CP,
   MAX_STARTING_MATERIAL_DEF_CP,
   MIN_TERMINATION_GAIN_CP,
+  hasRealisticPieceDistribution,
   normalizeFenHash,
   opponentAllRepliesForceDraw,
 } from './validator';
@@ -95,7 +96,11 @@ export function auditPuzzleInvariants(puzzle: Puzzle): string[] {
   const errors: string[] = [];
   const isDrawSave = puzzle.goal === 'draw-save';
 
-  // 4. Starting material balance
+  // 4. Starting material balance & piece distribution realism
+  const realism = hasRealisticPieceDistribution(puzzle.fen);
+  if (!realism.ok) {
+    errors.push(`Unrealistic position: ${realism.reason}`);
+  }
   const startFast = new FastBoard(puzzle.fen);
   const startMat = startFast.materialBalance();
   if (startMat > MAX_STARTING_MATERIAL_ADV_CP) {

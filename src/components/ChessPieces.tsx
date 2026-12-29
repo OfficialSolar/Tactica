@@ -16,20 +16,20 @@ export function assetUrl(relativePath: string): string {
 
 export const PIECE_SPRITES: Record<'w' | 'b', Record<'p' | 'n' | 'b' | 'r' | 'q' | 'k', string>> = {
   w: {
-    k: assetUrl('assets/pieces/White_King.png'),
-    q: assetUrl('assets/pieces/White_Queen.png'),
-    r: assetUrl('assets/pieces/White_Rook.png'),
-    b: assetUrl('assets/pieces/White_Bishop.png'),
-    n: assetUrl('assets/pieces/White_Knight.png'),
-    p: assetUrl('assets/pieces/White_Pawn.png'),
+    k: assetUrl('assets/pieces/White_King.svg'),
+    q: assetUrl('assets/pieces/White_Queen.svg'),
+    r: assetUrl('assets/pieces/White_Rook.svg'),
+    b: assetUrl('assets/pieces/White_Bishop.svg'),
+    n: assetUrl('assets/pieces/White_Knight.svg'),
+    p: assetUrl('assets/pieces/White_Pawn.svg'),
   },
   b: {
-    k: assetUrl('assets/pieces/Black_King.png'),
-    q: assetUrl('assets/pieces/Black_Queen.png'),
-    r: assetUrl('assets/pieces/Black_Rook.png'),
-    b: assetUrl('assets/pieces/Black_Bishop.png'),
-    n: assetUrl('assets/pieces/Black_Knight.png'),
-    p: assetUrl('assets/pieces/Black_Pawn.png'),
+    k: assetUrl('assets/pieces/Black_King.svg'),
+    q: assetUrl('assets/pieces/Black_Queen.svg'),
+    r: assetUrl('assets/pieces/Black_Rook.svg'),
+    b: assetUrl('assets/pieces/Black_Bishop.svg'),
+    n: assetUrl('assets/pieces/Black_Knight.svg'),
+    p: assetUrl('assets/pieces/Black_Pawn.svg'),
   },
 };
 
@@ -49,8 +49,8 @@ const blockNativeInteraction = (e: React.SyntheticEvent) => {
 };
 
 /**
- * Renders the local tirth3575 2D Chess Asset Pack PNG sprites with automatic
- * vector SVG fallback so no piece ever renders broken.
+ * Renders the local crisp vector SVG chess piece assets with an inline
+ * Staunton SVG fallback so no piece ever renders broken.
  */
 export const ChessPiece: React.FC<ChessPieceProps> = React.memo(
   ({ color, type, className, disableShadow = false }) => {

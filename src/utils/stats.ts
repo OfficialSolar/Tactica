@@ -1,4 +1,5 @@
 import {
+  BoardScaleMode,
   BoardStyle,
   ChallengeBestScores,
   DailyGoalOption,
@@ -451,9 +452,15 @@ export function savePremovesEnabled(enabled: boolean): void {
 }
 
 const BOARD_SCALE_KEY = 'tactica_board_scale_v1';
+const BOARD_SCALE_MODE_KEY = 'tactica_board_scale_mode_v1';
+const SHOW_DAILY_GOAL_KEY = 'tactica_show_daily_goal_v1';
+
 export const DEFAULT_BOARD_SCALE = 100;
 export const MIN_BOARD_SCALE = 75;
 export const MAX_BOARD_SCALE = 125;
+
+export const BOARD_SCALE_MODES: readonly BoardScaleMode[] = ['auto', 'compact', 'balanced', 'max'];
+export const DEFAULT_BOARD_SCALE_MODE: BoardScaleMode = 'auto';
 
 export function sanitizeBoardScale(val: unknown): number {
   if (typeof val !== 'number' || !Number.isFinite(val)) return DEFAULT_BOARD_SCALE;
@@ -478,6 +485,64 @@ export function saveBoardScale(scale: number): void {
   }
 }
 
+export function sanitizeBoardScaleMode(val: unknown): BoardScaleMode {
+  if (val === 'auto' || val === 'compact' || val === 'balanced' || val === 'max') {
+    return val;
+  }
+  // Backward-compatible migration from legacy numeric boardScale values
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    if (val <= 87) return 'compact';
+    if (val >= 112) return 'max';
+    if (Math.abs(val - 100) < 1) return 'auto';
+    return 'balanced';
+  }
+  return DEFAULT_BOARD_SCALE_MODE;
+}
+
+export function loadBoardScaleMode(): BoardScaleMode {
+  try {
+    const raw = localStorage.getItem(BOARD_SCALE_MODE_KEY);
+    if (raw) {
+      return sanitizeBoardScaleMode(raw);
+    }
+    const legacy = localStorage.getItem(BOARD_SCALE_KEY);
+    if (legacy) {
+      const n = Number(legacy);
+      if (Number.isFinite(n)) {
+        return sanitizeBoardScaleMode(n);
+      }
+    }
+  } catch {
+    // Ignore
+  }
+  return DEFAULT_BOARD_SCALE_MODE;
+}
+
+export function saveBoardScaleMode(mode: BoardScaleMode): void {
+  try {
+    localStorage.setItem(BOARD_SCALE_MODE_KEY, sanitizeBoardScaleMode(mode));
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadShowDailyGoal(): boolean {
+  try {
+    const raw = localStorage.getItem(SHOW_DAILY_GOAL_KEY);
+    return raw === null ? true : raw === 'true';
+  } catch {
+    return true;
+  }
+}
+
+export function saveShowDailyGoal(show: boolean): void {
+  try {
+    localStorage.setItem(SHOW_DAILY_GOAL_KEY, show ? 'true' : 'false');
+  } catch {
+    // Ignore
+  }
+}
+
 export interface BackupPreferences {
   theme: 'light' | 'dark';
   boardStyle: BoardStyle;
@@ -488,6 +553,8 @@ export interface BackupPreferences {
   autoQueen?: boolean;
   premovesEnabled?: boolean;
   boardScale?: number;
+  boardScaleMode?: BoardScaleMode;
+  showDailyGoal?: boolean;
 }
 
 export interface BackupPayload {
@@ -653,6 +720,16 @@ export function createBackupPayload(
         preferences.boardScale !== undefined
           ? sanitizeBoardScale(preferences.boardScale)
           : loadBoardScale(),
+      boardScaleMode:
+        preferences.boardScaleMode !== undefined
+          ? sanitizeBoardScaleMode(preferences.boardScaleMode)
+          : preferences.boardScale !== undefined
+            ? sanitizeBoardScaleMode(preferences.boardScale)
+            : loadBoardScaleMode(),
+      showDailyGoal:
+        typeof preferences.showDailyGoal === 'boolean'
+          ? preferences.showDailyGoal
+          : loadShowDailyGoal(),
     },
     ...(savedGames ? { savedGames: sanitizeGameArchive(savedGames) } : {}),
     ...(learnProgress ? { learnProgress: sanitizeLearnProgress(learnProgress) } : {}),
@@ -762,6 +839,16 @@ export function parseAndSanitizeBackup(rawJson: string): BackupPayload {
         rawPrefs.boardScale !== undefined
           ? sanitizeBoardScale(rawPrefs.boardScale)
           : loadBoardScale(),
+      boardScaleMode:
+        rawPrefs.boardScaleMode !== undefined
+          ? sanitizeBoardScaleMode(rawPrefs.boardScaleMode)
+          : rawPrefs.boardScale !== undefined
+            ? sanitizeBoardScaleMode(rawPrefs.boardScale)
+            : loadBoardScaleMode(),
+      showDailyGoal:
+        typeof rawPrefs.showDailyGoal === 'boolean'
+          ? rawPrefs.showDailyGoal
+          : loadShowDailyGoal(),
     },
     ...(obj.savedGames !== undefined ? { savedGames: sanitizeGameArchive(obj.savedGames) } : {}),
     ...(obj.learnProgress !== undefined

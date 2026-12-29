@@ -1,6 +1,6 @@
 [package]
 name = "tactica"
-version = "0.1.3"
+version = "0.1.4"
 description = "Offline procedural chess puzzle trainer, bot games, and Stockfish 19 analysis."
 authors = ["OfficialSolar"]
 edition = "2021"

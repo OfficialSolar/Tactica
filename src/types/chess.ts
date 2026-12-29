@@ -133,6 +133,8 @@ export interface PuzzleMetrics {
 
 export type BoardStyle = 'green' | 'brown' | 'blue';
 
+export type BoardScaleMode = 'auto' | 'compact' | 'balanced' | 'max';
+
 export interface VolumeSettings {
   muted: boolean;
   master: number; // 0..1
@@ -275,6 +277,7 @@ export type WorkerRequest =
       wrongMoveUci: string;
       requestId: string;
     }
+  | { type: 'PRELOAD_CATEGORY'; difficulty: Difficulty; category?: PuzzleCategoryFilter }
   | { type: 'TOP_UP_QUEUES'; targetDifficulty?: Difficulty }
   | { type: 'RESET_SEEN' };
 

@@ -1192,7 +1192,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
     : 'Calculating...';
 
   return (
-    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,calc(100dvh-210px),var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
+    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
       {/* Left Column: Mobile top engine line + Centered animated BoardStage + Mobile 1-row controls */}
       <div className="w-full min-w-0 flex flex-col items-center">
         {/* Mobile slim single-line top engine bar */}
@@ -1201,7 +1201,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
             type="button"
             disabled={positionMeta.isTerminal || !topLine || topLine.pvUci.length === 0}
             onClick={() => !positionMeta.isTerminal && topLine && handlePlayEngineLine(topLine)}
-            className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px),var(--tactica-board-max,656px))] mx-auto mb-1.5 h-9 px-2.5 rounded-xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#242B35] flex items-center gap-2 text-left disabled:cursor-default cursor-pointer"
+            className="lg:hidden w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mb-1.5 h-9 px-2.5 rounded-xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#242B35] flex items-center gap-2 text-left disabled:cursor-default cursor-pointer"
           >
             <span
               className={`min-w-[44px] px-1.5 text-center py-0.5 rounded text-[11px] font-mono font-semibold tabular-nums shrink-0 ${
@@ -1233,7 +1233,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
           const resultBadge =
             tree.headers.Result && tree.headers.Result !== '*' ? tree.headers.Result : null;
           return (
-            <div className="w-full max-w-[min(100%,calc(100dvh-210px),var(--tactica-board-max,656px))] mx-auto mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-[#111827] dark:text-[#F0F3F7] px-0.5 select-none">
+            <div className="w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-[#111827] dark:text-[#F0F3F7] px-0.5 select-none">
               <div className="flex items-center gap-2 min-w-0">
                 <span
                   aria-hidden="true"
@@ -1297,7 +1297,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
           const nameFor = (side: Side) =>
             side === 'w' ? tree.headers.White || 'White' : tree.headers.Black || 'Black';
           return (
-            <div className="w-full max-w-[min(100%,calc(100dvh-210px),var(--tactica-board-max,656px))] mx-auto mt-1.5 flex items-center gap-2 text-xs font-medium text-[#111827] dark:text-[#F0F3F7] px-0.5 select-none">
+            <div className="w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mt-1.5 flex items-center gap-2 text-xs font-medium text-[#111827] dark:text-[#F0F3F7] px-0.5 select-none">
               <span
                 aria-hidden="true"
                 className={`w-3 h-3 rounded-[2px] border shrink-0 ${
@@ -1310,7 +1310,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
         })()}
 
         {/* Mobile compact 1-row control bar directly beneath the board */}
-        <div className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px))] mx-auto mt-2 grid grid-cols-7 gap-1">
+        <div className="lg:hidden w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mt-2 grid grid-cols-7 gap-1">
           <button
             type="button"
             onClick={goStart}

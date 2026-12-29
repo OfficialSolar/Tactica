@@ -18,6 +18,7 @@ interface BoardStageProps {
   transitionSeq?: number;
   className?: string;
   boardMaxWidthClass?: string;
+  solvedGlow?: boolean;
 }
 
 /**
@@ -35,7 +36,8 @@ export const BoardStage: React.FC<BoardStageProps> = ({
   transitionHint = 'none',
   transitionSeq = 0,
   className = '',
-  boardMaxWidthClass = 'max-w-[min(100%,calc(100dvh-210px),var(--tactica-board-max,656px))]',
+  boardMaxWidthClass = 'max-w-[min(100%,var(--tactica-board-max,656px))]',
+  solvedGlow = false,
 }) => {
   const [slotOpen, setSlotOpen] = useState<boolean>(() => {
     if (!isActive) return showEvalBar;
@@ -107,7 +109,13 @@ export const BoardStage: React.FC<BoardStageProps> = ({
 
       {/* Strictly square chessboard container */}
       <div className="flex-1 min-w-0 max-w-full flex flex-col">
-        <div className="relative w-full aspect-square">{children}</div>
+        <div
+          className={`relative w-full aspect-square rounded-lg shadow-[0_14px_40px_-14px_rgba(15,23,42,0.28)] dark:shadow-[0_18px_48px_-14px_rgba(0,0,0,0.68)] transition-shadow duration-300 ${
+            solvedGlow ? 'animate-solve-glow' : ''
+          }`}
+        >
+          {children}
+        </div>
       </div>
     </div>
   );

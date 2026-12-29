@@ -221,10 +221,8 @@ function tacMedStalemateSwindle(): CandidatePosition {
   b.set(1, 7, 'p'); // h7
   b.set(0, pick([1, 2, 3]), 'r'); // b8/c8/d8 -> ONLY legal reply is ...Rxe8!
   b.set(4, 6, 'q'); // g4 (guards g1, g2, threatens Qg2#)
-  b.set(5, 5, 'p'); // f3 (blocks f2 and guards g2)
   b.set(5, 7, 'p'); // h3 (blocks h2)
   b.set(7, 7, 'K'); // h1
-  b.set(6, 5, 'P'); // f2 (immobilized)
   b.set(6, 7, 'P'); // h2 (immobilized)
   const rr = pick([7, 6, 5]); // e1, e2, e3 -> 1. Re8+!
   b.set(rr, 4, 'R');
@@ -535,9 +533,7 @@ function tacHardUnderpromoFork(): CandidatePosition {
   b.set(6, 7, 'P'); // h2
   b.set(6, 0, 'P'); // a2
   b.set(6, 1, 'P'); // b2
-  b.set(6, 2, 'P'); // c2
-  b.set(5, 0, 'P'); // a3
-  b.set(5, 1, 'P'); // b3 (after 2. Nxg7, White is N + 7P vs B = +400cp with ZERO alternate forks!)
+  b.set(6, 2, 'P'); // c2 (distinct files — no doubled pawns, no d2/e7 Zwischenzug!)
   return finalizeBuilder(b, 'Underpromotion', 'tac_h_underpromo_fork', 6, 2, true, {
     expectedFirstMoveUcis: ['e7e8n'],
     allowStartingDeficit: true,
@@ -556,10 +552,8 @@ function tacHardDoubleRookStalemate(): CandidatePosition {
   b.set(1, 7, 'p'); // h7
   b.set(0, pick([1, 2]), 'r'); // b8 or c8
   b.set(4, 6, 'q'); // g4 (threatens Qg2# & traps Kh1)
-  b.set(5, 5, 'p'); // f3 (blocks f2, guards g2)
   b.set(5, 7, 'p'); // h3 (blocks h2)
   b.set(7, 7, 'K'); // h1
-  b.set(6, 5, 'P'); // f2
   b.set(6, 7, 'P'); // h2
   const r1Rank = pick([5, 6, 7]); // d3/d2/d1 -> 1. Rd8+!
   const r2Rank = pick([5, 6]); // e3/e2 -> 2. Re8+!

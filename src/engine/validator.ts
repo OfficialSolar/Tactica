@@ -109,6 +109,85 @@ export function isStrictlyLegalPosition(fen: string): { valid: boolean; chess?: 
 }
 
 /**
+ * Rejects impossible or highly unrealistic game positions in puzzles:
+ * - Same-color bishops for either side (impossible without underpromotion to bishop)
+ * - Extra non-pawn pieces beyond starting counts (Q>1, R>2, N>2, B>2)
+ * - Tripled pawns on a single file
+ * - Two or more doubled pawn files for the same side
+ * - Doubled pawn stacks requiring more captures than the opponent is missing pieces
+ */
+export function hasRealisticPieceDistribution(fen: string): { ok: boolean; reason?: string } {
+  let chess: Chess;
+  try {
+    chess = new Chess(fen);
+  } catch {
+    return { ok: false, reason: 'invalid fen' };
+  }
+
+  const board = chess.board();
+  const counts: Record<'w' | 'b', { p: number; n: number; b: number; r: number; q: number; k: number }> = {
+    w: { p: 0, n: 0, b: 0, r: 0, q: 0, k: 0 },
+    b: { p: 0, n: 0, b: 0, r: 0, q: 0, k: 0 },
+  };
+  const bishops: Record<'w' | 'b', { light: number; dark: number }> = {
+    w: { light: 0, dark: 0 },
+    b: { light: 0, dark: 0 },
+  };
+  const pawnsByFile: Record<'w' | 'b', number[]> = {
+    w: Array(8).fill(0),
+    b: Array(8).fill(0),
+  };
+
+  for (let r = 0; r < 8; r++) {
+    for (let f = 0; f < 8; f++) {
+      const sq = board[r][f];
+      if (!sq) continue;
+      counts[sq.color][sq.type]++;
+      if (sq.type === 'p') {
+        pawnsByFile[sq.color][f]++;
+      } else if (sq.type === 'b') {
+        if ((r + f) % 2 === 0) bishops[sq.color].light++;
+        else bishops[sq.color].dark++;
+      }
+    }
+  }
+
+  for (const c of ['w', 'b'] as const) {
+    const label = c === 'w' ? 'White' : 'Black';
+    if (bishops[c].light > 1 || bishops[c].dark > 1 || counts[c].b > 2) {
+      return { ok: false, reason: `${label} has duplicate same-color bishops` };
+    }
+    if (counts[c].q > 1) return { ok: false, reason: `${label} has multiple queens` };
+    if (counts[c].r > 2) return { ok: false, reason: `${label} has extra promoted rook` };
+    if (counts[c].n > 2) return { ok: false, reason: `${label} has extra promoted knight` };
+
+    let doubledFiles = 0;
+    let extraSameFilePawns = 0;
+    for (let f = 0; f < 8; f++) {
+      const n = pawnsByFile[c][f];
+      if (n >= 3) return { ok: false, reason: `${label} has tripled pawns on file ${String.fromCharCode(97 + f)}` };
+      if (n === 2) {
+        doubledFiles++;
+        extraSameFilePawns++;
+      }
+    }
+    if (doubledFiles >= 2) {
+      return { ok: false, reason: `${label} has ${doubledFiles} doubled pawn files` };
+    }
+
+    const opp = c === 'w' ? 'b' : 'w';
+    const oppTotal =
+      counts[opp].p + counts[opp].n + counts[opp].b + counts[opp].r + counts[opp].q + counts[opp].k;
+    const oppCaptured = 16 - oppTotal;
+    if (extraSameFilePawns > oppCaptured) {
+      return { ok: false, reason: `${label} pawn stack impossible without more captures` };
+    }
+  }
+
+  return { ok: true };
+}
+
+/**
  * Checks uniqueness of the #1 best move over the #2 legal move:
  * - For forced checkmates: #2 must NOT force mate, OR #1 must force a strictly faster checkmate.
  * - For non-mates: #1 must beat #2 by at least MIN_UNIQUENESS_GAP_CP (250cp).
@@ -438,6 +517,9 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
   const legality = isStrictlyLegalPosition(opts.fen);
   if (!legality.valid || !legality.chess) return null;
 
+  const realism = hasRealisticPieceDistribution(opts.fen);
+  if (!realism.ok) return null;
+
   const startChess = legality.chess;
   const solverTurn = startChess.turn() as Side;
   const goal: PuzzleGoal = opts.goal ?? 'win';
@@ -466,7 +548,7 @@ export function validateAndBuildPuzzle(opts: ValidateCandidateOptions): Puzzle |
   // Validate optional setup move metadata
   let setupMove: PuzzleMove | undefined;
   let preSetupFen: string | undefined;
-  if (opts.preSetupFen && opts.setupUci) {
+  if (opts.preSetupFen && opts.setupUci && hasRealisticPieceDistribution(opts.preSetupFen).ok) {
     try {
       const preChess = new Chess(opts.preSetupFen);
       const applied = applyUci(preChess, opts.setupUci);

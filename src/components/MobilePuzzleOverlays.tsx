@@ -28,6 +28,7 @@ import { getPostSolveCoachingBlurb } from '../data/motifBlurbs';
 import { getDailyProgress } from '../utils/stats';
 import { DifficultyBadge } from './DifficultyBadge';
 import { PlayPhase } from './ControlPanel';
+import { PuzzleTypeDropdown } from './PuzzleTypeDropdown';
 import { ShareExportMenu } from './ShareExportMenu';
 
 interface ActiveDrill {
@@ -58,6 +59,7 @@ interface MobilePuzzleTopStripProps {
   puzzle: Puzzle | null;
   phase: PlayPhase;
   stats: SessionStats;
+  showDailyGoal: boolean;
 }
 
 const MODE_OPTIONS: Array<{ value: DifficultyMode; short: string; label: string }> = [
@@ -65,17 +67,6 @@ const MODE_OPTIONS: Array<{ value: DifficultyMode; short: string; label: string 
   { value: 'medium', short: 'Med', label: 'Medium' },
   { value: 'hard', short: 'Hard', label: 'Hard' },
   { value: 'adaptive', short: 'Auto', label: 'Adaptive' },
-];
-
-const CATEGORY_OPTIONS: Array<{ value: PuzzleCategoryFilter; label: string }> = [
-  { value: 'all', label: 'All' },
-  { value: 'blunders', label: 'Blunders' },
-  { value: 'advanced', label: 'Advanced' },
-  { value: 'forks', label: 'Forks' },
-  { value: 'pins', label: 'Pins' },
-  { value: 'mates', label: 'Mates' },
-  { value: 'endgames', label: 'Endgames' },
-  { value: 'saves', label: 'Saves' },
 ];
 
 export const MobilePuzzleTopStrip: React.FC<MobilePuzzleTopStripProps> = ({
@@ -100,25 +91,26 @@ export const MobilePuzzleTopStrip: React.FC<MobilePuzzleTopStripProps> = ({
   puzzle,
   phase,
   stats,
+  showDailyGoal,
 }) => {
   const daily = getDailyProgress(stats);
-  const turnLabel = puzzle
+  const turnLabelShort = puzzle
     ? puzzle.turn === 'w'
-      ? 'White to move'
-      : 'Black to move'
+      ? 'White'
+      : 'Black'
     : deckEmpty && deckFilter !== 'all'
     ? deckFilter === 'review'
-      ? 'All caught up'
+      ? 'Caught up'
       : deckFilter === 'saved'
-      ? 'No saved puzzles'
-      : 'No missed puzzles'
+      ? 'No saved'
+      : 'No missed'
     : 'Loading...';
 
   return (
-    <div className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px),var(--tactica-board-max,656px))] mx-auto mb-2 flex flex-col gap-1.5">
+    <div className="lg:hidden w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mb-2 flex flex-col gap-1.5">
       {/* Row 1: Turn indicator + Daily Goal + Streak + Difficulty badge (right-aligned so Elo tooltip never clips) */}
-      <div className="flex items-center justify-between gap-2 px-0.5 min-h-[28px]">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center justify-between gap-1.5 px-0.5 min-h-[32px]">
+        <div className="flex items-center gap-1.5 min-w-0">
           <span
             aria-hidden="true"
             className={`w-3 h-3 rounded-[3px] border shrink-0 ${
@@ -127,36 +119,33 @@ export const MobilePuzzleTopStrip: React.FC<MobilePuzzleTopStripProps> = ({
                 : 'bg-white border-slate-400'
             }`}
           />
-          <span className="text-[13px] font-semibold tracking-tight text-[#111827] dark:text-[#F0F3F7] truncate">
-            {phase === 'loading' ? 'Loading puzzle...' : turnLabel}
+          <span className="text-[13px] font-semibold tracking-tight text-[#111827] dark:text-[#F0F3F7] whitespace-nowrap">
+            {phase === 'loading' ? 'Loading...' : turnLabelShort}
           </span>
-          {puzzle?.goal === 'draw-save' && phase !== 'loading' && (
-            <span className="text-[11px] text-[#525866] dark:text-[#8B949E] truncate hidden xs:inline">
-              · Saving move
-            </span>
-          )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <span
-            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[11px] font-mono font-semibold tabular-nums ${
-              daily.completedToday
-                ? 'bg-emerald-500/15 text-[#2F6F4E] dark:bg-emerald-400/20 dark:text-emerald-300'
-                : 'bg-[#ECEEEB] dark:bg-[#1F2630] text-[#525866] dark:text-[#9CA3AF]'
-            }`}
-            title={
-              daily.streak > 0
-                ? `Daily goal: ${daily.solvedToday}/${daily.goal} · ${daily.streak}d streak`
-                : `Daily goal: ${daily.solvedToday}/${daily.goal}`
-            }
-          >
-            {daily.completedToday && <CheckCircle2 className="w-3 h-3 shrink-0" />}
-            <span>
-              {daily.solvedToday}/{daily.goal}
+        <div className="flex items-center gap-1 shrink-0">
+          {showDailyGoal && (
+            <span
+              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[11px] font-mono font-semibold tabular-nums transition-colors ${
+                daily.completedToday
+                  ? 'bg-emerald-500/15 text-[#2F6F4E] dark:bg-emerald-400/20 dark:text-emerald-300'
+                  : 'bg-[#ECEEEB] dark:bg-[#1F2630] text-[#525866] dark:text-[#9CA3AF]'
+              }`}
+              title={
+                daily.streak > 0
+                  ? `Daily goal: ${daily.solvedToday}/${daily.goal} · ${daily.streak}d streak`
+                  : `Daily goal: ${daily.solvedToday}/${daily.goal}`
+              }
+            >
+              {daily.completedToday && <CheckCircle2 className="w-3 h-3 shrink-0" />}
+              <span>
+                {daily.solvedToday}/{daily.goal}
+              </span>
             </span>
-          </span>
+          )}
           <span
-            className="inline-flex items-center gap-1 text-xs font-semibold tabular-nums text-[#374151] dark:text-[#C9D1D9]"
+            className="inline-flex items-center gap-0.5 px-1 text-xs font-semibold tabular-nums text-[#374151] dark:text-[#C9D1D9]"
             title="Current streak"
           >
             <Flame className="w-3.5 h-3.5 text-amber-500" />
@@ -241,75 +230,56 @@ export const MobilePuzzleTopStrip: React.FC<MobilePuzzleTopStripProps> = ({
             })}
           </div>
 
-          <div
-            role="radiogroup"
-            aria-label="Puzzle deck filter"
-            className="grid grid-cols-4 p-0.5 rounded-xl bg-[#ECEEEB]/80 dark:bg-[#161B22] border border-[#E4E7EC]/80 dark:border-[#242B35]"
-          >
-            {([
-              { value: 'all', label: 'All', count: null, highlight: false },
-              { value: 'review', label: 'Review', count: dueReviewCount, highlight: dueReviewCount > 0 },
-              { value: 'saved', label: 'Saved', count: savedCount, highlight: false },
-              { value: 'missed', label: 'Missed', count: missedCount, highlight: false },
-            ] as const).map((item) => {
-              const active = deckFilter === item.value;
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => onDeckFilterChange(item.value)}
-                  className={`h-9 px-1 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-1 ${
-                    active
-                      ? 'bg-white dark:bg-[#242B35] text-[#111827] dark:text-[#F0F3F7] shadow-xs font-semibold'
-                      : 'text-[#525866] dark:text-[#8B949E]'
-                  }`}
-                >
-                  <span>{item.label}</span>
-                  {item.count !== null && item.count > 0 && (
-                    <span
-                      className={`text-[10px] font-mono tabular-nums px-1 rounded-full ${
-                        item.highlight
-                          ? 'bg-[#2F6F4E]/15 text-[#2F6F4E] dark:bg-emerald-400/20 dark:text-emerald-300 font-semibold'
-                          : 'opacity-75'
-                      }`}
-                    >
-                      {item.count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {deckFilter === 'all' && (
+          <div className="flex items-center gap-1.5">
             <div
               role="radiogroup"
-              aria-label="Puzzle category filter"
-              className="flex items-center gap-1 overflow-x-auto pb-0.5 no-scrollbar"
+              aria-label="Puzzle deck filter"
+              className="flex-1 min-w-0 grid grid-cols-4 p-0.5 rounded-xl bg-[#ECEEEB]/80 dark:bg-[#161B22] border border-[#E4E7EC]/80 dark:border-[#242B35]"
             >
-              {CATEGORY_OPTIONS.map((opt) => {
-                const active = categoryFilter === opt.value;
+              {([
+                { value: 'all', label: 'All', count: null, highlight: false },
+                { value: 'review', label: 'Rev', count: dueReviewCount, highlight: dueReviewCount > 0 },
+                { value: 'saved', label: 'Save', count: savedCount, highlight: false },
+                { value: 'missed', label: 'Miss', count: missedCount, highlight: false },
+              ] as const).map((item) => {
+                const active = deckFilter === item.value;
                 return (
                   <button
-                    key={opt.value}
+                    key={item.value}
                     type="button"
                     role="radio"
                     aria-checked={active}
-                    onClick={() => onCategoryFilterChange(opt.value)}
-                    className={`h-7 px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer border ${
+                    onClick={() => onDeckFilterChange(item.value)}
+                    className={`h-8 px-1 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-0.5 ${
                       active
-                        ? 'bg-[#2F6F4E] text-white border-[#2F6F4E] dark:bg-emerald-600 dark:border-emerald-500'
-                        : 'bg-white dark:bg-[#161B22] border-[#E4E7EC] dark:border-[#242B35] text-[#525866] dark:text-[#8B949E]'
+                        ? 'bg-white dark:bg-[#242B35] text-[#111827] dark:text-[#F0F3F7] shadow-xs font-semibold'
+                        : 'text-[#525866] dark:text-[#8B949E]'
                     }`}
                   >
-                    {opt.label}
+                    <span>{item.label}</span>
+                    {item.count !== null && item.count > 0 && (
+                      <span
+                        className={`text-[9px] font-mono tabular-nums px-1 rounded-full ${
+                          item.highlight
+                            ? 'bg-[#2F6F4E]/15 text-[#2F6F4E] dark:bg-emerald-400/20 dark:text-emerald-300 font-semibold'
+                            : 'opacity-70'
+                        }`}
+                      >
+                        {item.count}
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </div>
-          )}
+
+            <PuzzleTypeDropdown
+              value={categoryFilter}
+              onChange={onCategoryFilterChange}
+              compact
+              align="right"
+            />
+          </div>
         </div>
       )}
     </div>
@@ -360,7 +330,7 @@ export const MobilePuzzleDock: React.FC<MobilePuzzleDockProps> = ({
 
   if (deckEmpty && deckFilter !== 'all' && onDeckFilterChange) {
     return (
-      <div className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px))] mx-auto mt-2.5">
+      <div className="lg:hidden w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mt-2.5">
         <button
           type="button"
           onClick={() => onDeckFilterChange('all')}
@@ -374,7 +344,7 @@ export const MobilePuzzleDock: React.FC<MobilePuzzleDockProps> = ({
   }
 
   return (
-    <div className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px))] mx-auto mt-2.5 grid grid-cols-4 gap-1.5">
+    <div className="lg:hidden w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mt-2.5 grid grid-cols-4 gap-1.5">
       <button
         type="button"
         onClick={onHint}

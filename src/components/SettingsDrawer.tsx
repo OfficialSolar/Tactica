@@ -15,14 +15,12 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { BoardStyle, DailyGoalOption, VolumeSettings } from '../types/chess';
+import { BoardScaleMode, BoardStyle, DailyGoalOption, VolumeSettings } from '../types/chess';
 import { DEFAULT_VOLUME_SETTINGS, SoundCategory, soundEngine } from '../utils/sound';
 import { isHapticsSupported } from '../utils/haptics';
 import {
+  BOARD_SCALE_MODES,
   DAILY_GOAL_OPTIONS,
-  DEFAULT_BOARD_SCALE,
-  MAX_BOARD_SCALE,
-  MIN_BOARD_SCALE,
 } from '../utils/stats';
 import {
   EngineCacheInfo,
@@ -45,7 +43,8 @@ interface SettingsDrawerProps {
   open: boolean;
   theme: 'light' | 'dark';
   boardStyle: BoardStyle;
-  boardScale: number;
+  boardScaleMode: BoardScaleMode;
+  showDailyGoal: boolean;
   dailyGoal: DailyGoalOption;
   volumeSettings: VolumeSettings;
   hapticsEnabled: boolean;
@@ -55,7 +54,8 @@ interface SettingsDrawerProps {
   onClose: () => void;
   onThemeChange: (theme: 'light' | 'dark') => void;
   onBoardStyleChange: (style: BoardStyle) => void;
-  onBoardScaleChange: (scale: number) => void;
+  onBoardScaleModeChange: (mode: BoardScaleMode) => void;
+  onShowDailyGoalChange: (show: boolean) => void;
   onDailyGoalChange: (goal: DailyGoalOption) => void;
   onVolumeChange: (next: VolumeSettings) => void;
   onHapticsChange: (enabled: boolean) => void;
@@ -92,7 +92,8 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
   open,
   theme,
   boardStyle,
-  boardScale,
+  boardScaleMode,
+  showDailyGoal,
   dailyGoal,
   volumeSettings,
   hapticsEnabled,
@@ -102,7 +103,8 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
   onClose,
   onThemeChange,
   onBoardStyleChange,
-  onBoardScaleChange,
+  onBoardScaleModeChange,
+  onShowDailyGoalChange,
   onDailyGoalChange,
   onVolumeChange,
   onHapticsChange,
@@ -412,40 +414,48 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
               })}
             </div>
 
-            {/* Board Size Slider (Board only, 75% - 125%) */}
-            <div className="pt-2.5 border-t border-[#ECEEEB] dark:border-[#242B35] space-y-1.5">
+            {/* Board Size Preset (Viewport-aware auto-fill scaling) */}
+            <div className="pt-2.5 border-t border-[#ECEEEB] dark:border-[#242B35] space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <label
-                  htmlFor="board-scale-slider"
-                  className="font-medium text-[#111827] dark:text-[#E6EDF3]"
-                >
+                <span className="font-medium text-[#111827] dark:text-[#E6EDF3]">
                   Board Size
-                </label>
-                <div className="flex items-center gap-2">
-                  {boardScale !== DEFAULT_BOARD_SCALE && (
-                    <button
-                      type="button"
-                      onClick={() => onBoardScaleChange(DEFAULT_BOARD_SCALE)}
-                      className="text-[11px] font-medium text-[#2F6F4E] dark:text-emerald-400 hover:underline cursor-pointer"
-                    >
-                      Reset
-                    </button>
-                  )}
-                  <span className="w-9 text-right font-mono text-[11px] tabular-nums text-[#525866] dark:text-[#8B949E]">
-                    {boardScale}%
-                  </span>
-                </div>
+                </span>
+                <span className="text-[11px] text-[#525866] dark:text-[#8B949E]">
+                  {boardScaleMode === 'auto'
+                    ? 'Fills viewport'
+                    : boardScaleMode === 'compact'
+                      ? 'Compact fit'
+                      : boardScaleMode === 'balanced'
+                        ? 'Balanced fit'
+                        : 'Maximum fit'}
+                </span>
               </div>
-              <input
-                id="board-scale-slider"
-                type="range"
-                min={MIN_BOARD_SCALE}
-                max={MAX_BOARD_SCALE}
-                step={5}
-                value={boardScale}
-                onChange={(e) => onBoardScaleChange(Number(e.target.value))}
-                className="w-full h-1.5 rounded-full bg-[#E4E7EC] dark:bg-[#262C36] accent-[#2F6F4E] dark:accent-emerald-400 cursor-pointer"
-              />
+              <div
+                role="radiogroup"
+                aria-label="Board size mode"
+                className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#F1F3F2] dark:bg-[#0E1116]"
+              >
+                {BOARD_SCALE_MODES.map((opt) => {
+                  const active = boardScaleMode === opt;
+                  const label = opt.charAt(0).toUpperCase() + opt.slice(1);
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => onBoardScaleModeChange(opt)}
+                      className={`py-1.5 text-xs font-medium rounded-lg transition-all cursor-pointer ${
+                        active
+                          ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs font-semibold'
+                          : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="pt-2.5 border-t border-[#ECEEEB] dark:border-[#242B35] space-y-2.5">
@@ -487,8 +497,30 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
                   Queue one or more moves ahead during Bot games while waiting for the bot to move.
                 </p>
               </div>
+            </div>
+          </section>
 
-              <div className="pt-2 border-t border-[#ECEEEB] dark:border-[#242B35] space-y-2">
+          <div className="h-px bg-[#E9ECEF] dark:bg-[#262C36]" />
+
+          {/* Practice Goals (Daily Goal & Streak toggle) */}
+          <section className="space-y-3">
+            <h3 className="text-xs font-medium text-[#525866] dark:text-[#8B949E]">
+              Practice Goals
+            </h3>
+            <div>
+              <ToggleSwitch
+                label="Show Daily Goal & Streak"
+                checked={showDailyGoal}
+                onChange={() => onShowDailyGoalChange(!showDailyGoal)}
+                compact
+              />
+              <p className="text-[11px] text-[#6B7280] dark:text-[#8B949E] px-1 mt-0.5 leading-snug">
+                Show daily progress bar and streak badge. Turning this off hides them without resetting saved stats.
+              </p>
+            </div>
+
+            {showDailyGoal && (
+              <div className="pt-2 border-t border-[#ECEEEB] dark:border-[#242B35] space-y-2 animate-dropdown-in">
                 <div className="flex items-center justify-between text-xs px-0.5">
                   <span className="font-medium text-[#111827] dark:text-[#E6EDF3]">
                     Daily Puzzle Goal
@@ -523,7 +555,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
                   })}
                 </div>
               </div>
-            </div>
+            )}
           </section>
 
           <div className="h-px bg-[#E9ECEF] dark:bg-[#262C36]" />

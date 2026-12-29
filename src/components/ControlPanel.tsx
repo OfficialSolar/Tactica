@@ -29,6 +29,7 @@ import { getPostSolveCoachingBlurb } from '../data/motifBlurbs';
 import { formatNextReviewTime } from '../utils/puzzleLibrary';
 import { getDailyProgress } from '../utils/stats';
 import { DifficultyBadge } from './DifficultyBadge';
+import { PuzzleTypeDropdown } from './PuzzleTypeDropdown';
 import { ShareExportMenu } from './ShareExportMenu';
 
 export type PlayPhase =
@@ -80,6 +81,7 @@ interface ControlPanelProps {
   onRefutationScrub: (ply: number) => void;
   hintStage: 0 | 1 | 2;
   stats: SessionStats;
+  showDailyGoal: boolean;
   onHint: () => void;
   onRetry: () => void;
   onShowSolution: () => void;
@@ -91,17 +93,6 @@ const MODES: Array<{ value: DifficultyMode; label: string }> = [
   { value: 'medium', label: 'Medium' },
   { value: 'hard', label: 'Hard' },
   { value: 'adaptive', label: 'Adaptive' },
-];
-
-const CATEGORY_OPTIONS: Array<{ value: PuzzleCategoryFilter; label: string }> = [
-  { value: 'all', label: 'All' },
-  { value: 'blunders', label: 'Blunders' },
-  { value: 'advanced', label: 'Advanced' },
-  { value: 'forks', label: 'Forks' },
-  { value: 'pins', label: 'Pins' },
-  { value: 'mates', label: 'Mates' },
-  { value: 'endgames', label: 'Endgames' },
-  { value: 'saves', label: 'Saves' },
 ];
 
 export const ControlPanel = React.memo<ControlPanelProps>(({
@@ -142,6 +133,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
   onRefutationScrub,
   hintStage,
   stats,
+  showDailyGoal,
   onHint,
   onRetry,
   onShowSolution,
@@ -186,11 +178,16 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
     ? [activeRefutation.wrongMove, ...activeRefutation.replyLine]
     : [];
 
+  const activeModeIndex = Math.max(
+    0,
+    MODES.findIndex((m) => m.value === mode)
+  );
+
   return (
-    <aside className="flex flex-col bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#262C36] rounded-xl p-5 sm:p-6">
-      {/* 1. Weakness Drill Banner OR Difficulty Mode Selector */}
+    <aside className="flex flex-col bg-white/95 dark:bg-[#141920]/95 backdrop-blur-sm border border-[#E4E7EC] dark:border-[#262C36] rounded-2xl shadow-[0_12px_32px_-16px_rgba(15,23,42,0.14)] dark:shadow-[0_18px_42px_-20px_rgba(0,0,0,0.65)] p-4 sm:p-5">
+      {/* 1. Weakness Drill Banner OR Compact 2-Row Difficulty + Deck + Type Selector */}
       {activeDrill ? (
-        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#2F6F4E]/10 dark:bg-emerald-400/12 text-[#1F4F37] dark:text-emerald-200">
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#2F6F4E]/10 dark:bg-emerald-400/12 text-[#1F4F37] dark:text-emerald-200 animate-subtle-pop">
           <div className="min-w-0">
             <div className="text-[11px] opacity-80">Weakness Drill</div>
             <div className="text-xs font-semibold truncate">{activeDrill.label}</div>
@@ -208,20 +205,18 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
           </button>
         </div>
       ) : (
-        <div>
-          <div className="flex items-center justify-between text-xs font-medium text-[#525866] dark:text-[#8B949E] mb-2">
-            <span>Difficulty</span>
-            {mode === 'adaptive' && (
-              <span className="font-mono text-[11px] tabular-nums text-[#6B7280] dark:text-[#8B949E]">
-                Matched to {stats.elo} Elo
-              </span>
-            )}
-          </div>
+        <div className="space-y-2">
+          {/* Row 1: Difficulty segmented control with smooth sliding indicator */}
           <div
             role="tablist"
             aria-label="Puzzle difficulty mode"
-            className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#F1F3F2] dark:bg-[#0E1116]"
+            className="relative grid grid-cols-4 p-1 rounded-xl bg-[#F1F3F2] dark:bg-[#0E1116] border border-[#E9ECEF]/80 dark:border-[#1E242E]"
           >
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/4)] rounded-lg bg-white dark:bg-[#212833] shadow-xs ring-1 ring-black/5 dark:ring-white/6 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              style={{ transform: `translate3d(${activeModeIndex * 100}%, 0, 0)` }}
+            />
             {MODES.map((m) => {
               const active = mode === m.value;
               return (
@@ -234,9 +229,9 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
                     e.currentTarget.blur();
                     onModeChange(m.value);
                   }}
-                  className={`py-2 px-2 text-xs font-medium rounded-md transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50 ${
+                  className={`relative z-10 py-1.5 px-1.5 text-xs font-medium rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50 ${
                     active
-                      ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
+                      ? 'text-[#111827] dark:text-[#F0F3F7] font-semibold'
                       : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
                   }`}
                 >
@@ -246,81 +241,61 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
             })}
           </div>
 
-          <div
-            role="tablist"
-            aria-label="Puzzle deck filter"
-            className="mt-2.5 grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#F1F3F2] dark:bg-[#0E1116]"
-          >
-            {([
-              { value: 'all', label: 'All', count: null, highlight: false },
-              { value: 'review', label: 'Review', count: dueReviewCount, highlight: dueReviewCount > 0 },
-              { value: 'saved', label: 'Saved', count: savedCount, highlight: false },
-              { value: 'missed', label: 'Missed', count: missedCount, highlight: false },
-            ] as const).map((item) => {
-              const active = deckFilter === item.value;
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onDeckFilterChange(item.value);
-                  }}
-                  className={`py-1.5 px-1 text-[11px] font-medium rounded-md transition-all duration-150 whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50 ${
-                    active
-                      ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
-                      : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
-                  }`}
-                >
-                  <span>{item.label}</span>
-                  {item.count !== null && item.count > 0 && (
-                    <span
-                      className={`text-[10px] font-mono tabular-nums px-1 rounded-full ${
-                        item.highlight
-                          ? 'bg-[#2F6F4E]/15 text-[#2F6F4E] dark:bg-emerald-400/20 dark:text-emerald-300 font-semibold'
-                          : 'opacity-75'
-                      }`}
-                    >
-                      {item.count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {deckFilter === 'all' && (
+          {/* Row 2: Compact Deck tabs + Puzzle Type dropdown */}
+          <div className="flex items-center gap-1.5">
             <div
-              role="radiogroup"
-              aria-label="Puzzle category filter"
-              className="mt-2.5 flex flex-wrap gap-1.5"
+              role="tablist"
+              aria-label="Puzzle deck filter"
+              className="flex-1 min-w-0 grid grid-cols-4 gap-0.5 p-0.5 rounded-lg bg-[#F1F3F2] dark:bg-[#0E1116] border border-[#E9ECEF]/80 dark:border-[#1E242E]"
             >
-              {CATEGORY_OPTIONS.map((opt) => {
-                const active = categoryFilter === opt.value;
+              {([
+                { value: 'all', label: 'All', count: null, highlight: false },
+                { value: 'review', label: 'Rev', title: 'Review', count: dueReviewCount, highlight: dueReviewCount > 0 },
+                { value: 'saved', label: 'Save', title: 'Saved', count: savedCount, highlight: false },
+                { value: 'missed', label: 'Miss', title: 'Missed', count: missedCount, highlight: false },
+              ] as const).map((item) => {
+                const active = deckFilter === item.value;
                 return (
                   <button
-                    key={opt.value}
+                    key={item.value}
                     type="button"
-                    role="radio"
-                    aria-checked={active}
+                    role="tab"
+                    title={'title' in item ? item.title : item.label}
+                    aria-label={'title' in item ? item.title : item.label}
+                    aria-selected={active}
                     onClick={(e) => {
                       e.currentTarget.blur();
-                      onCategoryFilterChange(opt.value);
+                      onDeckFilterChange(item.value);
                     }}
-                    className={`px-2.5 py-1 text-[11px] font-medium rounded-full border transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50 ${
+                    className={`h-[30px] px-1 text-[11px] font-medium rounded-md transition-all duration-150 whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50 ${
                       active
-                        ? 'bg-[#2F6F4E] text-white border-[#2F6F4E] dark:bg-emerald-600 dark:border-emerald-500'
-                        : 'bg-[#F6F7F5] dark:bg-[#0E1116] border-[#E4E7EC] dark:border-[#262C36] text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7] hover:border-[#C5CBD3] dark:hover:border-[#3D444D]'
+                        ? 'bg-white dark:bg-[#212833] text-[#111827] dark:text-[#F0F3F7] shadow-xs font-semibold'
+                        : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
                     }`}
                   >
-                    {opt.label}
+                    <span>{item.label}</span>
+                    {item.count !== null && item.count > 0 && (
+                      <span
+                        className={`text-[9px] font-mono tabular-nums px-1 rounded-full ${
+                          item.highlight
+                            ? 'bg-[#2F6F4E]/15 text-[#2F6F4E] dark:bg-emerald-400/20 dark:text-emerald-300 font-semibold'
+                            : 'opacity-70'
+                        }`}
+                      >
+                        {item.count}
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </div>
-          )}
+
+            <PuzzleTypeDropdown
+              value={categoryFilter}
+              onChange={onCategoryFilterChange}
+              align="right"
+            />
+          </div>
         </div>
       )}
 
@@ -533,7 +508,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
             lastPuzzleEloDelta !== null &&
             lastPuzzleEloDelta !== 0 && (
               <span
-                className={`text-xs font-mono font-semibold tabular-nums shrink-0 ${
+                className={`text-xs font-mono font-semibold tabular-nums shrink-0 animate-elo-pop ${
                   lastPuzzleEloDelta > 0
                     ? 'text-emerald-700 dark:text-emerald-300'
                     : 'text-rose-700 dark:text-rose-300'
@@ -796,30 +771,32 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
           </div>
         </div>
 
-        <div className="pt-2.5 border-t border-[#E9ECEF] dark:border-[#262C36] space-y-1.5">
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="font-medium text-[#525866] dark:text-[#8B949E] inline-flex items-center gap-1">
-              {daily.completedToday && (
-                <CheckCircle2 className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-emerald-400 shrink-0" />
+        {showDailyGoal && (
+          <div className="pt-2.5 border-t border-[#E9ECEF] dark:border-[#262C36] space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-medium text-[#525866] dark:text-[#8B949E] inline-flex items-center gap-1">
+                {daily.completedToday && (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-emerald-400 shrink-0 animate-subtle-pop" />
+                )}
+                <span className="font-mono tabular-nums text-[#111827] dark:text-[#F0F3F7] font-semibold">
+                  {daily.solvedToday}/{daily.goal}
+                </span>
+                <span>today</span>
+              </span>
+              {daily.streak > 0 && (
+                <span className="font-mono tabular-nums px-1.5 py-0.5 rounded-full bg-emerald-500/12 text-[#2F6F4E] dark:bg-emerald-400/15 dark:text-emerald-300 font-semibold animate-subtle-pop">
+                  {daily.streak}d goal streak
+                </span>
               )}
-              <span className="font-mono tabular-nums text-[#111827] dark:text-[#F0F3F7] font-semibold">
-                {daily.solvedToday}/{daily.goal}
-              </span>
-              <span>today</span>
-            </span>
-            {daily.streak > 0 && (
-              <span className="font-mono tabular-nums px-1.5 py-0.5 rounded-full bg-emerald-500/12 text-[#2F6F4E] dark:bg-emerald-400/15 dark:text-emerald-300 font-semibold">
-                {daily.streak}d goal streak
-              </span>
-            )}
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-[#ECEEEB] dark:bg-[#21262D] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[#2F6F4E] dark:bg-emerald-500 transition-[width] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                style={{ width: `${dailyPct}%` }}
+              />
+            </div>
           </div>
-          <div className="w-full h-1.5 rounded-full bg-[#ECEEEB] dark:bg-[#21262D] overflow-hidden">
-            <div
-              className="h-full rounded-full bg-[#2F6F4E] dark:bg-emerald-500 transition-[width] duration-200"
-              style={{ width: `${dailyPct}%` }}
-            />
-          </div>
-        </div>
+        )}
       </div>
     </aside>
   );

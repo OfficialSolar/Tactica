@@ -178,18 +178,18 @@ function advHardQuietThreat(): CandidatePosition {
   b.set(1, 5, 'p'); // f7
   b.set(1, 7, 'p'); // h7
   b.set(2, 5, 'P'); // f6 (supports Qg7#!)
-  b.set(7, 6, 'K'); // g1
-  b.set(6, 5, 'P'); // f2
-  b.set(5, 6, 'P'); // g3 (blocks h2-g3 dual!)
-  b.set(4, 6, 'P'); // g4 (blocks h3-g4 dual!)
+  b.set(7, 7, 'K'); // h1
+  b.set(6, 7, 'P'); // h2 (distinct files — zero doubled pawns!)
+  b.set(5, 6, 'P'); // g3
   b.set(6, 0, 'P'); // a2
+  b.set(6, 1, 'P'); // b2
   b.set(1, 0, 'p'); // a7
   b.set(1, 1, 'p'); // b7
 
   b.set(0, rFile, 'r'); // a8 or b8 (equal Rook)
-  b.set(7, 3, 'R'); // d1 (equal Rook)
+  b.set(7, 6, 'R'); // g1 (supports g-file, keeps Qh6! uniquely winning)
   b.set(2, 1, 'q'); // b6 (far from kingside and off h2-b8 diagonal!)
-  b.set(5, 7, 'Q'); // h3 -> 1. Qh6! (quiet, no Qg3/Qg4/Qg5 dual!)
+  b.set(5, 7, 'Q'); // h3 -> 1. Qh6! (quiet threat)
 
   return finalizeBuilder(b, 'Quiet Threat', 'adv_h_quiet_threat', 6, 2, true, {
     expectedFirstMoveUcis: ['h3h6'],
@@ -283,15 +283,14 @@ function advHardInterference(): CandidatePosition {
   const b = new BoardBuilder();
   const rRank = pick([2, 3]); // e6 or e5 -> 1. Re7! (blocks Be5 dual when on e5!)
   b.set(0, 0, 'r'); // a8
-  b.set(2, 0, 'p'); // a6 (balances material within ±180cp!)
+  b.set(2, 0, 'p'); // a6 (balances material evenly!)
   b.set(2, 1, 'p'); // b6
-  b.set(3, 0, 'p'); // a5
   b.set(0, 5, 'b'); // f8 (covers e7; Bxe7 allows Qxg7#!)
   b.set(0, 7, 'k'); // h8
   b.set(1, 0, 'q'); // a7 (defends g7 along rank 7!)
   b.set(1, 6, 'p'); // g7 (pinned by Bb2!)
   b.set(1, 7, 'p'); // h7
-  b.set(2, 3, 'B'); // d6 (supports e7!)
+  b.set(2, 3, 'P'); // d6 (supports e7 without creating a duplicate dark-squared bishop!)
   b.set(2, 7, 'Q'); // h6 (threatens Qxg7#!)
   b.set(rRank, 4, 'R'); // e6 or e5 -> 1. Re7!
   b.set(5, 7, 'P'); // h3

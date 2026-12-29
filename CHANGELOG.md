@@ -4,6 +4,23 @@ All notable changes to Tactica are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.4] - 2026-12-29
+
+### Added
+- **Unified Windows custom titlebar (Tauri v2):** Frameless window with drag region and theme-matched minimize/maximize/close controls integrated straight into `AppHeader`.
+- **New glowing emerald split-rook logo (`icon.svg`):** Displayed in `AppHeader` and regenerated across all favicons, PWA icons, Tauri `.ico`/`.icns`/`.png`/Android/iOS icons, and NSIS installer/updater bitmaps (`scripts/generate-brand-icons.py`).
+- **Vector SVG chess pieces & solid board tilesets:** Replaced all 12 PNG piece sprites with multi-layer vector-traced SVGs matching the original outlines and shading, replaced the brown wood-grain PNG with a clean solid flat `brown_tileset.svg`, and added a matching `blue_tileset.svg` so boards and pieces stay razor-sharp at any monitor size.
+- **Procedural Web Audio sound engine:** Replaced all 33 external MP3 files with original synthesized Staunton wood clicks, captures, check pings, and harmonic solve chords (clearing all unverified media assets in `THIRD_PARTY_NOTICES.md`).
+- **Intelligent viewport-aware board scaling:** Replaced the `75%–125%` (`820px` cap) slider with **Auto / Compact / Balanced / Max** presets that fill large monitors (27" 1440p/4K) while keeping sidebars comfortable.
+- **Compact puzzle type dropdown (`Type: All ▾`):** Collapsed the stacked filter rows into a sleek 2-row header with sliding difficulty indicator pill.
+- **Show Daily Goal & Streak toggle:** Added under **Settings → Practice Goals** to hide daily progress bars/badges without resetting saved stats.
+- **Category-aware puzzle preloading:** Added per-`(difficulty, category)` preload queues (`PRELOAD_CATEGORY`) and anti-flash loading delays for near-instant **Next Puzzle** transitions.
+- **Cohesive animations:** Added dropdown pop-in, mode cross-fades, check pulse rings, legal-target pops, drag lift shadow, emerald solve glow, Elo delta pop, and smooth progress bar fill (respecting `prefers-reduced-motion`).
+
+### Fixed
+- Prevented unrealistic/impossible puzzle positions (duplicate same-color bishops, extra promoted pieces, tripled pawns, multiple doubled pawn files per side, and impossible pawn stacks) via strict `hasRealisticPieceDistribution` validation and `addSurroundingNoise` guards, and updated 5 hardcoded motif templates.
+- Fixed mobile (`390px`) header overflow clipping the Settings button and `"White to move"` turn label truncation.
+
 ## [0.1.3] - 2026-12-29
 
 ### Added

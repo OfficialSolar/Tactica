@@ -42,7 +42,8 @@ const UNICODE_PIECES: Record<'w' | 'b', Record<'p' | 'n' | 'b' | 'r' | 'q' | 'k'
   b: { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' },
 };
 
-const BROWN_TILESET_URL = assetUrl('assets/board/brown_tileset.png');
+const BROWN_TILESET_URL = assetUrl('assets/board/brown_tileset.svg');
+const BLUE_TILESET_URL = assetUrl('assets/board/blue_tileset.svg');
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -193,8 +194,12 @@ export async function renderCleanBoardSnapshot(options: BoardSnapshotOptions): P
   if (!ctx) throw new Error('Could not initialize canvas 2D context.');
 
   const palette = BOARD_PALETTE[options.boardStyle] ?? BOARD_PALETTE.green;
-  const brownTileset =
-    options.boardStyle === 'brown' ? await loadImage(BROWN_TILESET_URL) : null;
+  const tileset =
+    options.boardStyle === 'brown'
+      ? await loadImage(BROWN_TILESET_URL)
+      : options.boardStyle === 'blue'
+      ? await loadImage(BLUE_TILESET_URL)
+      : null;
 
   ctx.save();
   drawRoundedRect(ctx, 0, 0, size, size, radius);
@@ -235,14 +240,16 @@ export async function renderCleanBoardSnapshot(options: BoardSnapshotOptions): P
       const x = colIdx * sq;
       const y = rowIdx * sq;
 
-      if (brownTileset) {
-        const halfW = brownTileset.naturalWidth / 2;
+      if (tileset) {
+        const tilesetW = tileset.naturalWidth || 200;
+        const tilesetH = tileset.naturalHeight || 100;
+        const halfW = tilesetW / 2;
         ctx.drawImage(
-          brownTileset,
+          tileset,
           isLight ? 0 : halfW,
           0,
           halfW,
-          brownTileset.naturalHeight,
+          tilesetH,
           x,
           y,
           sq,

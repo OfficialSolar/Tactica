@@ -891,7 +891,7 @@ export const LessonRunner: React.FC<LessonRunnerProps> = ({
       : null;
 
   return (
-    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,calc(100dvh-210px),var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
+    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
       {/* Left: Centered BoardStage */}
       <div className="w-full min-w-0 flex flex-col items-center">
         <BoardStage

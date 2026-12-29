@@ -83,13 +83,20 @@ export class BoardBuilder {
       !avoidRanks.has(r) &&
       !avoidFiles.has(f);
 
+    const hasPawnOnFile = (f: number, piece: 'P' | 'p') => {
+      for (let r = 0; r < 8; r++) {
+        if (this.grid[r][f] === piece) return true;
+      }
+      return false;
+    };
+
     const pawnCount = opts.extraPawns ?? 0;
     for (let i = 0; i < pawnCount; i++) {
       const f = randInt(0, 7);
       const rWhite = randInt(4, 6);
       const rBlack = randInt(1, 3);
-      if (isFree(rWhite, f)) this.grid[rWhite][f] = 'P';
-      if (isFree(rBlack, f)) this.grid[rBlack][f] = 'p';
+      if (isFree(rWhite, f) && !hasPawnOnFile(f, 'P')) this.grid[rWhite][f] = 'P';
+      if (isFree(rBlack, f) && !hasPawnOnFile(f, 'p')) this.grid[rBlack][f] = 'p';
     }
   }
 

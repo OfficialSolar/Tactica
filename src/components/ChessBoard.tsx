@@ -1455,7 +1455,7 @@ export const ChessBoard = React.memo<ChessBoardProps>(({
       {dragState?.isDragging && (
         <div
           ref={floatingPieceRef}
-          className="pointer-events-none fixed top-0 left-0 z-50"
+          className="pointer-events-none fixed top-0 left-0 z-50 drop-shadow-[0_12px_18px_rgba(0,0,0,0.34)]"
           style={{
             width: dragState.squareSize,
             height: dragState.squareSize,

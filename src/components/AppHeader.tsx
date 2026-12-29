@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BarChart3, Check, ChevronDown, Settings } from 'lucide-react';
 import { AppMode } from '../types/chess';
+import { WindowControls } from './WindowControls';
 
 interface AppHeaderProps {
   appMode: AppMode;
@@ -33,6 +34,9 @@ const NAV_GROUPS: Array<{
     ],
   },
 ];
+
+const BASE_URL = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
+const LOGO_ICON_URL = `${BASE_URL.endsWith('/') ? BASE_URL : `${BASE_URL}/`}icon.svg`;
 
 export const AppHeader = React.memo<AppHeaderProps>(
   ({ appMode, elo, onSelectMode, onOpenStats, onOpenSettings }) => {
@@ -101,18 +105,40 @@ export const AppHeader = React.memo<AppHeaderProps>(
     );
 
     return (
-      <header className="relative z-40 w-full border-b border-[#E4E7EC]/80 dark:border-[#21262D] bg-white/85 dark:bg-[#0E1116]/90 backdrop-blur-sm">
-        <div className="max-w-[1120px] mx-auto px-3 sm:px-6 h-12 sm:h-14 flex items-center justify-between gap-2 sm:gap-6">
-          {/* Zone 1: Brand Wordmark */}
-          <span className="text-base sm:text-lg font-semibold tracking-tight text-[#111827] dark:text-[#F0F3F7] whitespace-nowrap shrink-0">
-            Tactica
-          </span>
+      <header
+        data-tauri-drag-region
+        className="relative z-40 w-full border-b border-[#E4E7EC]/80 dark:border-[#21262D]/90 bg-white/85 dark:bg-[#0E1116]/90 backdrop-blur-md select-none"
+      >
+        <div
+          data-tauri-drag-region
+          className="w-full max-w-[1440px] mx-auto px-3 sm:px-6 h-11 sm:h-12 flex items-center justify-between gap-2 sm:gap-5"
+        >
+          {/* Zone 1: Brand Emblem + Wordmark */}
+          <div
+            data-tauri-drag-region
+            className="inline-flex items-center gap-2 shrink-0 min-w-0"
+            title="Tactica"
+          >
+            <img
+              src={LOGO_ICON_URL}
+              alt="Tactica"
+              draggable={false}
+              data-tauri-drag-region
+              className="w-6 h-6 sm:w-[26px] sm:h-[26px] rounded-[7px] shrink-0 shadow-[0_0_12px_rgba(77,252,153,0.18)] ring-1 ring-emerald-400/25"
+            />
+            <span
+              data-tauri-drag-region
+              className="hidden sm:inline text-[15px] font-semibold tracking-tight text-[#111827] dark:text-[#F0F3F7] whitespace-nowrap"
+            >
+              Tactica
+            </span>
+          </div>
 
           {/* Zone 2: Grouped Primary Mode Navigation (Play ▾, Puzzle ▾, Learn, Analyze) */}
           <nav
             ref={navRef}
             aria-label="Training modes"
-            className="flex items-center gap-3 sm:gap-7 h-full overflow-visible"
+            className="flex items-center gap-2.5 sm:gap-6 h-full overflow-visible"
           >
             {NAV_GROUPS.map((group) => {
               const groupActive = group.items.some((i) => i.value === appMode);
@@ -137,7 +163,7 @@ export const AppHeader = React.memo<AppHeaderProps>(
                       if (isOpen) closeMenuImmediate();
                       else openMenuImmediate(group.id);
                     }}
-                    className={`relative h-full inline-flex items-center gap-0.5 sm:gap-1 text-[13px] sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:text-[#2F6F4E] dark:focus-visible:text-emerald-400 ${
+                    className={`relative h-full inline-flex items-center gap-0.5 sm:gap-1 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:text-[#2F6F4E] dark:focus-visible:text-emerald-400 ${
                       groupActive || isOpen
                         ? 'text-[#111827] dark:text-[#F0F3F7]'
                         : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
@@ -145,14 +171,14 @@ export const AppHeader = React.memo<AppHeaderProps>(
                   >
                     <span>{group.label}</span>
                     <ChevronDown
-                      className={`w-3.5 h-3.5 opacity-70 transition-transform duration-150 ${
+                      className={`w-3.5 h-3.5 opacity-65 transition-transform duration-150 ${
                         isOpen ? 'rotate-180' : ''
                       }`}
                     />
                     {groupActive && (
                       <span
                         aria-hidden="true"
-                        className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#2F6F4E] dark:bg-emerald-400 rounded-full"
+                        className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#2F6F4E] dark:bg-emerald-400 rounded-full transition-all duration-200"
                       />
                     )}
                   </button>
@@ -164,10 +190,10 @@ export const AppHeader = React.memo<AppHeaderProps>(
                       className={`absolute top-full pt-1.5 z-50 ${
                         group.id === 'play'
                           ? 'left-0 sm:left-1/2 sm:-translate-x-1/2'
-                          : 'right-0 sm:right-auto sm:left-1/2 sm:-translate-x-1/2'
+                          : 'left-1/2 -translate-x-1/2'
                       }`}
                     >
-                      <div className="min-w-[200px] sm:min-w-[216px] max-w-[calc(100vw-20px)] rounded-xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#242B35] shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.55)] p-1.5">
+                      <div className="min-w-[200px] sm:min-w-[216px] max-w-[calc(100vw-20px)] rounded-xl bg-white/95 dark:bg-[#161B22]/95 backdrop-blur-md border border-[#E4E7EC] dark:border-[#2A313C] shadow-[0_14px_36px_-10px_rgba(15,23,42,0.22)] dark:shadow-[0_16px_40px_-8px_rgba(0,0,0,0.6)] p-1.5 animate-dropdown-in">
                         {group.items.map((item) => {
                           const active = appMode === item.value;
                           return (
@@ -179,8 +205,8 @@ export const AppHeader = React.memo<AppHeaderProps>(
                               onClick={() => selectModeFromMenu(item.value)}
                               className={`w-full flex items-start justify-between gap-3 px-3 py-2 rounded-lg text-left transition-colors cursor-pointer ${
                                 active
-                                  ? 'bg-[#2F6F4E]/8 dark:bg-emerald-500/10'
-                                  : 'hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630]'
+                                  ? 'bg-[#2F6F4E]/8 dark:bg-emerald-500/12'
+                                  : 'hover:bg-[#F3F4F2] dark:hover:bg-[#21262D]'
                               }`}
                             >
                               <div className="min-w-0">
@@ -217,7 +243,7 @@ export const AppHeader = React.memo<AppHeaderProps>(
                 e.currentTarget.blur();
                 selectModeFromMenu('learn');
               }}
-              className={`relative h-full inline-flex items-center text-[13px] sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:text-[#2F6F4E] dark:focus-visible:text-emerald-400 ${
+              className={`relative h-full inline-flex items-center text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:text-[#2F6F4E] dark:focus-visible:text-emerald-400 ${
                 appMode === 'learn'
                   ? 'text-[#111827] dark:text-[#F0F3F7]'
                   : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
@@ -227,7 +253,7 @@ export const AppHeader = React.memo<AppHeaderProps>(
               {appMode === 'learn' && (
                 <span
                   aria-hidden="true"
-                  className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#2F6F4E] dark:bg-emerald-400 rounded-full"
+                  className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#2F6F4E] dark:bg-emerald-400 rounded-full transition-all duration-200"
                 />
               )}
             </button>
@@ -239,7 +265,7 @@ export const AppHeader = React.memo<AppHeaderProps>(
                 e.currentTarget.blur();
                 selectModeFromMenu('analysis');
               }}
-              className={`relative h-full inline-flex items-center text-[13px] sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:text-[#2F6F4E] dark:focus-visible:text-emerald-400 ${
+              className={`relative h-full inline-flex items-center text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:text-[#2F6F4E] dark:focus-visible:text-emerald-400 ${
                 appMode === 'analysis'
                   ? 'text-[#111827] dark:text-[#F0F3F7]'
                   : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
@@ -249,14 +275,14 @@ export const AppHeader = React.memo<AppHeaderProps>(
               {appMode === 'analysis' && (
                 <span
                   aria-hidden="true"
-                  className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#2F6F4E] dark:bg-emerald-400 rounded-full"
+                  className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#2F6F4E] dark:bg-emerald-400 rounded-full transition-all duration-200"
                 />
               )}
             </button>
           </nav>
 
-          {/* Zone 3: Stats Drawer Trigger + Settings Button */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          {/* Zone 3: Stats Trigger + Settings Button + Unified Windows Titlebar Controls */}
+          <div className="flex items-center gap-0.5 sm:gap-1 h-full shrink-0">
             <button
               type="button"
               onClick={(e) => {
@@ -264,9 +290,9 @@ export const AppHeader = React.memo<AppHeaderProps>(
                 onOpenStats();
               }}
               aria-label="Open progress and Elo statistics"
-              className="h-9 px-2 sm:px-2.5 inline-flex items-center gap-1 sm:gap-1.5 rounded-lg text-xs font-semibold tabular-nums text-[#374151] dark:text-[#C9D1D9] hover:text-[#111827] dark:hover:text-[#F0F3F7] hover:bg-[#ECEEEB] dark:hover:bg-[#1C2128] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50"
+              className="h-8 px-1.5 sm:px-2.5 inline-flex items-center gap-1 sm:gap-1.5 rounded-lg text-xs font-semibold tabular-nums text-[#374151] dark:text-[#C9D1D9] hover:text-[#111827] dark:hover:text-[#F0F3F7] hover:bg-[#ECEEEB] dark:hover:bg-[#1C2128] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50"
             >
-              <BarChart3 className="w-4 h-4 text-[#2F6F4E] dark:text-emerald-400 shrink-0" />
+              <BarChart3 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#2F6F4E] dark:text-emerald-400 shrink-0" />
               <span>{elo}</span>
               <span className="hidden sm:inline font-normal text-[#6B7280] dark:text-[#8B949E]">
                 Elo
@@ -281,10 +307,12 @@ export const AppHeader = React.memo<AppHeaderProps>(
               }}
               aria-label="Open settings"
               title="Settings"
-              className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7] hover:bg-[#ECEEEB] dark:hover:bg-[#1C2128] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50"
+              className="w-8 h-8 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-lg text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7] hover:bg-[#ECEEEB] dark:hover:bg-[#1C2128] transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50"
             >
               <Settings className="w-4 h-4" />
             </button>
+
+            <WindowControls />
           </div>
         </div>
       </header>

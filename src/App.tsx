@@ -2,6 +2,7 @@ import { lazy, Suspense, useState, useEffect, useRef, useCallback, useMemo } fro
 import { Chess } from 'chess.js';
 import {
   AppMode,
+  BoardScaleMode,
   BoardStyle,
   DailyGoalOption,
   Difficulty,
@@ -55,11 +56,12 @@ import {
   exportBackupJson,
   getDailyProgress,
   loadAutoQueen,
-  loadBoardScale,
+  loadBoardScaleMode,
   loadBoardStyle,
   loadConfirmPromotion,
   loadDifficultyMode,
   loadPremovesEnabled,
+  loadShowDailyGoal,
   loadStats,
   loadTheme,
   loadVolumeSettings,
@@ -67,11 +69,12 @@ import {
   recordChallengeBestScore,
   recordPuzzleOutcome,
   saveAutoQueen,
-  saveBoardScale,
+  saveBoardScaleMode,
   saveBoardStyle,
   saveConfirmPromotion,
   saveDifficultyMode,
   savePremovesEnabled,
+  saveShowDailyGoal,
   saveStats,
   saveTheme,
   saveVolumeSettings,
@@ -96,8 +99,8 @@ const LearnWorkspace = lazy(() =>
 
 function WorkspaceSkeleton() {
   return (
-    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,calc(100dvh-210px),var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center animate-pulse">
-      <div className="w-full max-w-[min(100%,calc(100dvh-210px),var(--tactica-board-max,656px))] mx-auto">
+    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center animate-pulse">
+      <div className="w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto">
         <div className="aspect-square w-full rounded-xl bg-[#E4E7EC]/75 dark:bg-[#1C2128]" />
       </div>
       <div className="hidden lg:block w-full h-[420px] rounded-xl bg-[#E4E7EC]/60 dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#21262D]" />
@@ -150,7 +153,8 @@ export default function App() {
   const [confirmPromotion, setConfirmPromotion] = useState<boolean>(() => loadConfirmPromotion());
   const [autoQueen, setAutoQueen] = useState<boolean>(() => loadAutoQueen());
   const [premovesEnabled, setPremovesEnabled] = useState<boolean>(() => loadPremovesEnabled());
-  const [boardScale, setBoardScale] = useState<number>(() => loadBoardScale());
+  const [boardScaleMode, setBoardScaleMode] = useState<BoardScaleMode>(() => loadBoardScaleMode());
+  const [showDailyGoal, setShowDailyGoal] = useState<boolean>(() => loadShowDailyGoal());
   const [deckFilter, setDeckFilter] = useState<PuzzleDeckFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<PuzzleCategoryFilter>('all');
   const {
@@ -186,14 +190,48 @@ export default function App() {
     syncHapticsState(hapticsEnabled, volumeSettings.muted);
   }, [hapticsEnabled, volumeSettings.muted]);
 
+  // Intelligent viewport-aware board scaling (fills 27" monitors effortlessly while keeping sidebar + header comfortable)
   useEffect(() => {
-    const px = Math.round((656 * boardScale) / 100);
-    document.documentElement.style.setProperty('--tactica-board-max', `${px}px`);
-  }, [boardScale]);
+    const computeBoardMax = () => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const isDesktop = vw >= 1024;
+      const headerH = vw >= 640 ? 48 : 44;
+      const verticalPad = isDesktop
+        ? boardScaleMode === 'max'
+          ? 44
+          : 72
+        : 224;
+      const availH = Math.max(280, vh - headerH - verticalPad);
+      const availW = isDesktop ? Math.max(320, vw - 48 - 380 - 32) : Math.max(280, vw - 20);
+      const baseFit = Math.min(availH, availW);
+      const factor =
+        boardScaleMode === 'compact'
+          ? 0.78
+          : boardScaleMode === 'balanced'
+            ? 0.9
+            : 1.0;
+      const px = Math.round(Math.max(280, Math.min(1400, baseFit * factor)));
+      document.documentElement.style.setProperty('--tactica-board-max', `${px}px`);
+    };
 
-  const handleBoardScaleChange = useCallback((nextScale: number) => {
-    setBoardScale(nextScale);
-    saveBoardScale(nextScale);
+    computeBoardMax();
+    window.addEventListener('resize', computeBoardMax);
+    window.addEventListener('orientationchange', computeBoardMax);
+    return () => {
+      window.removeEventListener('resize', computeBoardMax);
+      window.removeEventListener('orientationchange', computeBoardMax);
+    };
+  }, [boardScaleMode]);
+
+  const handleBoardScaleModeChange = useCallback((nextMode: BoardScaleMode) => {
+    setBoardScaleMode(nextMode);
+    saveBoardScaleMode(nextMode);
+  }, []);
+
+  const handleShowDailyGoalChange = useCallback((show: boolean) => {
+    setShowDailyGoal(show);
+    saveShowDailyGoal(show);
   }, []);
 
   const handleHapticsChange = useCallback((enabled: boolean) => {
@@ -356,7 +394,8 @@ export default function App() {
           confirmPromotion,
           autoQueen,
           premovesEnabled,
-          boardScale,
+          boardScaleMode,
+          showDailyGoal,
         },
         savedGames,
         learnProgress,
@@ -371,7 +410,8 @@ export default function App() {
       confirmPromotion,
       autoQueen,
       premovesEnabled,
-      boardScale,
+      boardScaleMode,
+      showDailyGoal,
       savedGames,
       learnProgress,
       puzzleLibraryRef,
@@ -409,9 +449,13 @@ export default function App() {
         setPremovesEnabled(backup.preferences.premovesEnabled);
         savePremovesEnabled(backup.preferences.premovesEnabled);
       }
-      if (typeof backup.preferences.boardScale === 'number') {
-        setBoardScale(backup.preferences.boardScale);
-        saveBoardScale(backup.preferences.boardScale);
+      if (backup.preferences.boardScaleMode) {
+        setBoardScaleMode(backup.preferences.boardScaleMode);
+        saveBoardScaleMode(backup.preferences.boardScaleMode);
+      }
+      if (typeof backup.preferences.showDailyGoal === 'boolean') {
+        setShowDailyGoal(backup.preferences.showDailyGoal);
+        saveShowDailyGoal(backup.preferences.showDailyGoal);
       }
       if (backup.savedGames) {
         savedGamesRef.current = backup.savedGames;
@@ -681,13 +725,19 @@ export default function App() {
       const requestId = `req-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       activeRequestIdRef.current = requestId;
 
-      setPhase('loading');
-      setStatusMessage('Generating verified puzzle...');
       setFeedback(null);
       setHintStage(0);
       setLastWrongAttempt(null);
       setActiveRefutation(null);
       setIsAnalyzingRefutation(false);
+
+      // Delay loading spinner briefly so instant preloaded queue hits swap with zero flash
+      scheduleTimer(() => {
+        if (activeRequestIdRef.current === requestId) {
+          setPhase('loading');
+          setStatusMessage('Generating verified puzzle...');
+        }
+      }, 90);
 
       const effectiveCategory =
         forcedMotifKey || appModeRef.current !== 'practice'
@@ -703,8 +753,21 @@ export default function App() {
       };
       worker.postMessage(req);
     },
-    [clearAllTimers]
+    [clearAllTimers, scheduleTimer]
   );
+
+  // Keep the worker's category-aware preload queue warm for the active Practice filter
+  useEffect(() => {
+    const worker = workerRef.current;
+    if (!worker || appMode !== 'practice') return;
+    const targetDifficulty = resolveTargetDifficulty(mode, statsRef.current.elo);
+    const req: WorkerRequest = {
+      type: 'PRELOAD_CATEGORY',
+      difficulty: targetDifficulty,
+      category: categoryFilter !== 'all' ? categoryFilter : undefined,
+    };
+    worker.postMessage(req);
+  }, [appMode, mode, categoryFilter, resolveTargetDifficulty]);
 
   // Select a puzzle from a completed Rush/Survival run for post-run review
   const handleSelectReviewPuzzle = useCallback(
@@ -1933,7 +1996,7 @@ export default function App() {
         )}
 
         {appMode !== 'analysis' && appMode !== 'local' && appMode !== 'bot' && appMode !== 'learn' && (
-          <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,calc(100dvh-210px),var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
+          <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center animate-mode-fade">
             {/* Left Column: Mobile strip + Mathematically Centered BoardStage + Mobile dock */}
             <div className="w-full min-w-0 flex flex-col items-center">
               {appMode === 'practice' ? (
@@ -1959,6 +2022,7 @@ export default function App() {
                   puzzle={puzzle}
                   phase={phase}
                   stats={stats}
+                  showDailyGoal={showDailyGoal}
                 />
               ) : (
                 <MobileChallengeTopStrip
@@ -1978,6 +2042,7 @@ export default function App() {
                 isActive={true}
                 transitionHint={evalBarTransition.hint}
                 transitionSeq={evalBarTransition.seq}
+                solvedGlow={phase === 'solved'}
               >
                 <ChessBoard
                   fen={boardDisplay.fen}
@@ -2105,6 +2170,7 @@ export default function App() {
                   onRefutationScrub={setRefutationPly}
                   hintStage={hintStage}
                   stats={stats}
+                  showDailyGoal={showDailyGoal}
                   onHint={handleHint}
                   onRetry={handleRetry}
                   onShowSolution={handleShowSolution}
@@ -2153,12 +2219,13 @@ export default function App() {
         onClearSavedGames={handleClearSavedGames}
       />
 
-      {/* Slide-Over Settings Drawer (Theme, Board Style, Volume Mixer, Haptics, Data & Backup) */}
+      {/* Slide-Over Settings Drawer (Theme, Board Style, Scaling, Goals, Volume Mixer, Haptics, Data & Backup) */}
       <SettingsDrawer
         open={settingsDrawerOpen}
         theme={theme}
         boardStyle={boardStyle}
-        boardScale={boardScale}
+        boardScaleMode={boardScaleMode}
+        showDailyGoal={showDailyGoal}
         dailyGoal={getDailyProgress(stats).goal}
         volumeSettings={volumeSettings}
         hapticsEnabled={hapticsEnabled}
@@ -2168,7 +2235,8 @@ export default function App() {
         onClose={onCloseSettings}
         onThemeChange={setTheme}
         onBoardStyleChange={handleBoardStyleChange}
-        onBoardScaleChange={handleBoardScaleChange}
+        onBoardScaleModeChange={handleBoardScaleModeChange}
+        onShowDailyGoalChange={handleShowDailyGoalChange}
         onDailyGoalChange={handleDailyGoalChange}
         onVolumeChange={setVolumeSettings}
         onHapticsChange={handleHapticsChange}

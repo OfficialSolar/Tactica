@@ -67,7 +67,7 @@ export const MobileChallengeTopStrip: React.FC<
 }) => {
   if (challengePhase !== 'active') {
     return (
-      <div className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px))] mx-auto mb-2 flex items-center justify-between px-0.5 min-h-[28px]">
+      <div className="lg:hidden w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mb-2 flex items-center justify-between px-0.5 min-h-[28px]">
         <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[#111827] dark:text-[#F0F3F7]">
           {mode === 'rush' ? (
             <Clock className="w-4 h-4 text-[#2F6F4E] dark:text-emerald-400" />
@@ -88,7 +88,7 @@ export const MobileChallengeTopStrip: React.FC<
   const isUrgent = mode === 'rush' && timeRemainingSec <= 15;
 
   return (
-    <div className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px))] mx-auto mb-2 flex items-center justify-between gap-2 px-1 min-h-[40px]">
+    <div className="lg:hidden w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mb-2 flex items-center justify-between gap-2 px-1 min-h-[40px]">
       {/* Left: Score + Turn/Badge */}
       <div className="flex items-center gap-2.5 min-w-0">
         <div className="flex items-baseline gap-1">
@@ -177,7 +177,7 @@ export const MobileChallengePopups: React.FC<MobileChallengeProps> = ({
         : stats.bestScores.survival;
 
     return (
-      <div className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px))] mx-auto mt-2.5 animate-sheet-up">
+      <div className="lg:hidden w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mt-2.5 animate-sheet-up">
         <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#2A323E] shadow-sm p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
@@ -238,7 +238,7 @@ export const MobileChallengePopups: React.FC<MobileChallengeProps> = ({
   if (challengePhase === 'summary') {
     const activeReview = reviewIndex !== null ? runHistory[reviewIndex] : null;
     return (
-      <div className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px))] mx-auto mt-2.5 animate-sheet-up">
+      <div className="lg:hidden w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mt-2.5 animate-sheet-up">
         <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#2A323E] shadow-sm p-3.5 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div>

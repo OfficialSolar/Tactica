@@ -13,7 +13,9 @@ const SQUARE_MARK_BG: Record<BoardMarkColor, string> = {
 };
 
 const BASE_URL = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
-const BROWN_TILESET_URL = `${BASE_URL.endsWith('/') ? BASE_URL : `${BASE_URL}/`}assets/board/brown_tileset.png`;
+const ASSETS_BOARD_URL = `${BASE_URL.endsWith('/') ? BASE_URL : `${BASE_URL}/`}assets/board/`;
+const BROWN_TILESET_URL = `${ASSETS_BOARD_URL}brown_tileset.svg`;
+const BLUE_TILESET_URL = `${ASSETS_BOARD_URL}blue_tileset.svg`;
 
 const BROWN_LIGHT_STYLE: React.CSSProperties = {
   backgroundImage: `url(${BROWN_TILESET_URL})`,
@@ -24,6 +26,20 @@ const BROWN_LIGHT_STYLE: React.CSSProperties = {
 
 const BROWN_DARK_STYLE: React.CSSProperties = {
   backgroundImage: `url(${BROWN_TILESET_URL})`,
+  backgroundSize: '200% 100%',
+  backgroundPosition: '100% 0%',
+  backgroundRepeat: 'no-repeat',
+};
+
+const BLUE_LIGHT_STYLE: React.CSSProperties = {
+  backgroundImage: `url(${BLUE_TILESET_URL})`,
+  backgroundSize: '200% 100%',
+  backgroundPosition: '0% 0%',
+  backgroundRepeat: 'no-repeat',
+};
+
+const BLUE_DARK_STYLE: React.CSSProperties = {
+  backgroundImage: `url(${BLUE_TILESET_URL})`,
   backgroundSize: '200% 100%',
   backgroundPosition: '100% 0%',
   backgroundRepeat: 'no-repeat',
@@ -111,6 +127,10 @@ export const BoardSquare: React.FC<BoardSquareProps> = React.memo(
         ? isLight
           ? BROWN_LIGHT_STYLE
           : BROWN_DARK_STYLE
+        : boardStyle === 'blue'
+        ? isLight
+          ? BLUE_LIGHT_STYLE
+          : BLUE_DARK_STYLE
         : undefined;
 
     const coordColor =
@@ -180,10 +200,10 @@ export const BoardSquare: React.FC<BoardSquareProps> = React.memo(
         {/* King in check glow */}
         {isCheckedKing && (
           <div
-            className="pointer-events-none absolute inset-0"
+            className="pointer-events-none absolute inset-0 animate-check-pulse"
             style={{
               background:
-                'radial-gradient(circle, rgba(220,38,38,0.68) 0%, rgba(220,38,38,0.28) 55%, transparent 78%)',
+                'radial-gradient(circle, rgba(220,38,38,0.72) 0%, rgba(220,38,38,0.3) 55%, transparent 78%)',
             }}
           />
         )}
@@ -191,14 +211,14 @@ export const BoardSquare: React.FC<BoardSquareProps> = React.memo(
         {/* Coordinates */}
         {showRankLabel && (
           <span
-            className={`pointer-events-none absolute top-0.5 left-1 text-[10px] sm:text-[11px] font-semibold leading-none ${coordColor}`}
+            className={`pointer-events-none absolute top-0.5 left-1 text-[10px] sm:text-[11px] font-bold tracking-tight leading-none opacity-90 ${coordColor}`}
           >
             {rankLabel}
           </span>
         )}
         {showFileLabel && (
           <span
-            className={`pointer-events-none absolute bottom-0.5 right-1 text-[10px] sm:text-[11px] font-semibold leading-none ${coordColor}`}
+            className={`pointer-events-none absolute bottom-0.5 right-1 text-[10px] sm:text-[11px] font-bold tracking-tight leading-none opacity-90 ${coordColor}`}
           >
             {fileLabel}
           </span>
@@ -208,7 +228,7 @@ export const BoardSquare: React.FC<BoardSquareProps> = React.memo(
         {premoveStepBadge !== null && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute top-0.5 right-0.5 z-20 min-w-[16px] h-4 px-1 rounded-full bg-[#0284C7] dark:bg-sky-500 text-white text-[9px] font-mono font-bold tabular-nums flex items-center justify-center shadow-xs"
+            className="pointer-events-none absolute top-0.5 right-0.5 z-20 min-w-[16px] h-4 px-1 rounded-full bg-[#0284C7] dark:bg-sky-500 text-white text-[9px] font-mono font-bold tabular-nums flex items-center justify-center shadow-xs animate-subtle-pop"
           >
             {premoveStepBadge}
           </span>
@@ -217,14 +237,14 @@ export const BoardSquare: React.FC<BoardSquareProps> = React.memo(
         {/* Chess piece (masked via opacity-0 while flying on the floating overlay layer) */}
         {piece && !isBeingDragged && (
           <div
-            className={`pointer-events-none absolute inset-0 z-10 flex items-center justify-center ${
+            className={`pointer-events-none absolute inset-0 z-10 flex items-center justify-center transition-transform duration-150 ${
               isMaskedForFlight ? 'opacity-0' : 'opacity-100'
             }`}
           >
             <ChessPiece
               color={piece.color}
               type={piece.type}
-              className="w-[86%] h-[86%] pointer-events-none"
+              className="w-[87%] h-[87%] pointer-events-none"
             />
           </div>
         )}
@@ -232,16 +252,16 @@ export const BoardSquare: React.FC<BoardSquareProps> = React.memo(
         {/* Legal / premove target indicator */}
         {hasLegalTarget && !isLegalCapture && (
           <span
-            className={`pointer-events-none relative z-20 w-[28%] h-[28%] rounded-full ${
-              isPremoveTarget ? 'bg-[#0284C7]/48 dark:bg-sky-400/55' : 'bg-black/22 dark:bg-black/32'
+            className={`pointer-events-none relative z-20 w-[28%] h-[28%] rounded-full animate-subtle-pop ${
+              isPremoveTarget ? 'bg-[#0284C7]/50 dark:bg-sky-400/58' : 'bg-black/22 dark:bg-black/32'
             }`}
           />
         )}
         {hasLegalTarget && isLegalCapture && (
           <span
-            className={`pointer-events-none absolute inset-[6%] z-20 rounded-full border-[4px] sm:border-[5px] ${
+            className={`pointer-events-none absolute inset-[6%] z-20 rounded-full border-[4px] sm:border-[5px] animate-subtle-pop ${
               isPremoveTarget
-                ? 'border-[#0284C7]/55 dark:border-sky-400/60'
+                ? 'border-[#0284C7]/58 dark:border-sky-400/62'
                 : 'border-black/24 dark:border-black/34'
             }`}
           />

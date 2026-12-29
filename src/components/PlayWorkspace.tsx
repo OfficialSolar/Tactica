@@ -1508,11 +1508,11 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
   );
 
   return (
-    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,calc(100dvh-210px),var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
+    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
       {/* Left Column: Mobile player bars + Centered animated BoardStage + Mobile action bar */}
       <div className="w-full min-w-0 flex flex-col items-center">
         {status !== 'setup' && (
-          <div className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px))] mx-auto mb-1.5 space-y-1">
+          <div className="lg:hidden w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mb-1.5 space-y-1">
             {status === 'playing' && liveAids.engine && (() => {
               const top = engineLines[0] ?? null;
               const scoreStr = top ? formatEvalScore(top.scoreCp, top.mateIn) : '—';
@@ -1629,13 +1629,13 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
         </BoardStage>
 
         {mode === 'bot' && status === 'playing' && premoveQueue.length > 0 && (
-          <div className="w-full max-w-[min(100%,calc(100dvh-210px),var(--tactica-board-max,656px))] mx-auto mt-1.5">
+          <div className="w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mt-1.5">
             <PremoveQueueBanner queue={premoveQueue} onClear={clearPremoves} />
           </div>
         )}
 
         {status !== 'setup' && (
-          <div className="lg:hidden w-full max-w-[min(100%,calc(100dvh-210px))] mx-auto mt-1.5 space-y-1.5">
+          <div className="lg:hidden w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mt-1.5 space-y-1.5">
             {renderMobilePlayerBar(orientation)}
 
             {/* Mobile Action Bar: active controls during play, Rematch/Analyze/Settings/Summary after game ends */}
