@@ -178,7 +178,7 @@ export const StatsDrawer = React.memo<StatsDrawerProps>(({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+        <div className="flex-1 overflow-y-auto px-6 py-4 flex flex-col gap-6">
           {activeTab === 'stats' ? (
             <>
           {/* 1. Personal Puzzle Elo + Sparkline */}
@@ -188,7 +188,7 @@ export const StatsDrawer = React.memo<StatsDrawerProps>(({
                 <div className="text-xs text-[#525866] dark:text-[#8B949E]">
                   Personal Puzzle Elo
                 </div>
-                <div className="mt-1 flex items-baseline gap-2.5 tabular-nums">
+                <div className="mt-1 flex items-baseline gap-3 tabular-nums">
                   <span className="text-3xl font-semibold tracking-tight text-[#111827] dark:text-[#F0F3F7]">
                     {stats.elo}
                   </span>
@@ -376,7 +376,7 @@ export const StatsDrawer = React.memo<StatsDrawerProps>(({
                 Solve a few puzzles in Practice mode to uncover your weakest tactical motifs and unlock targeted drills.
               </p>
             ) : (
-              <div className="space-y-3">
+              <div className="flex flex-col gap-3">
                 {weakestMotifs.map((entry) => {
                   const isDrilling = activeDrillMotifKey === entry.motifKey;
                   return (
@@ -413,7 +413,7 @@ export const StatsDrawer = React.memo<StatsDrawerProps>(({
                           onStartWeaknessDrill(entry.motifKey, entry.label, entry.difficulty);
                           onClose();
                         }}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50 ${
+                        className={`inline-flex items-center gap-1 px-3 py-2 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50 ${
                           isDrilling
                             ? 'bg-[#2F6F4E] text-white dark:bg-emerald-600'
                             : 'border border-[#E4E7EC] dark:border-[#30363D] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D]'
@@ -430,9 +430,9 @@ export const StatsDrawer = React.memo<StatsDrawerProps>(({
           </section>
             </>
           ) : (
-            <section className="space-y-4">
+            <section className="flex flex-col gap-4">
               {savedGames.length === 0 ? (
-                <div className="py-10 text-center space-y-1.5">
+                <div className="py-10 text-center flex flex-col gap-2">
                   <p className="text-sm font-medium text-[#111827] dark:text-[#F0F3F7]">
                     No saved games yet
                   </p>
@@ -450,7 +450,7 @@ export const StatsDrawer = React.memo<StatsDrawerProps>(({
                       type="button"
                       onClick={clearConfirm.trigger}
                       onBlur={clearConfirm.disarm}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
+                      className={`px-3 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
                         clearConfirm.armed
                           ? 'border-rose-500/50 bg-rose-500/12 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20'
                           : 'border-[#E4E7EC] dark:border-[#30363D] text-[#525866] dark:text-[#8B949E] hover:text-rose-700 dark:hover:text-rose-300 hover:border-rose-500/35'
@@ -485,7 +485,7 @@ export const StatsDrawer = React.memo<StatsDrawerProps>(({
                       ].filter(Boolean);
 
                       return (
-                        <div key={game.id} className="py-3 first:pt-1 space-y-1.5">
+                        <div key={game.id} className="py-3 first:pt-1 flex flex-col gap-2">
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0 flex-1">
                               <div className="flex items-baseline gap-2 flex-wrap">
@@ -506,14 +506,14 @@ export const StatsDrawer = React.memo<StatsDrawerProps>(({
                               )}
                             </div>
 
-                            <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                            <div className="flex items-center gap-1 shrink-0 pt-1">
                               <button
                                 type="button"
                                 onClick={() => {
                                   onOpenSavedGameInAnalysis(game.pgn);
                                   onClose();
                                 }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[#E4E7EC] dark:border-[#30363D] text-[11px] font-medium text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] transition-colors cursor-pointer whitespace-nowrap"
+                                className="inline-flex items-center gap-1 px-3 py-2 rounded-md border border-[#E4E7EC] dark:border-[#30363D] text-[11px] font-medium text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] transition-colors cursor-pointer whitespace-nowrap"
                               >
                                 <ExternalLink className="w-3 h-3" />
                                 <span>Analyze</span>

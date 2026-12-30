@@ -88,7 +88,7 @@ export const ChallengePanel = React.memo<ChallengePanelProps>(({
   const reviewedItem = reviewIndex !== null ? runHistory[reviewIndex] ?? null : null;
 
   return (
-    <aside className="flex flex-col bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#262C36] rounded-xl p-5 sm:p-6">
+    <aside className="flex flex-col bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#262C36] rounded-xl p-4 sm:p-6">
       {/* READY STATE */}
       {challengePhase === 'ready' && (
         <div>
@@ -148,7 +148,7 @@ export const ChallengePanel = React.memo<ChallengePanelProps>(({
               e.currentTarget.blur();
               onStartRun();
             }}
-            className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-semibold bg-[#2F6F4E] hover:bg-[#275D41] dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/60"
+            className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-lg text-sm font-semibold bg-[#2F6F4E] hover:bg-[#275D41] dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/60"
           >
             <Play className="w-4 h-4 fill-current" />
             <span>Start {mode === 'rush' ? 'Rush' : 'Survival'}</span>
@@ -202,7 +202,7 @@ export const ChallengePanel = React.memo<ChallengePanelProps>(({
                   {livesLeft} {livesLeft === 1 ? 'life' : 'lives'} left
                 </div>
                 <div
-                  className="mt-1.5 flex items-center justify-end gap-1.5"
+                  className="mt-1.5 flex items-center justify-end gap-2"
                   aria-label={`${strikes} of ${maxStrikes} strikes used`}
                 >
                   {Array.from({ length: maxStrikes }).map((_, idx) => {
@@ -250,7 +250,7 @@ export const ChallengePanel = React.memo<ChallengePanelProps>(({
                   </p>
                 </>
               ) : (
-                <div className="space-y-1.5">
+                <div className="flex flex-col gap-2">
                   <div className="h-5 w-32 rounded bg-slate-200 dark:bg-slate-800 animate-pulse" />
                   <div className="h-3.5 w-24 rounded bg-slate-100 dark:bg-slate-800/70 animate-pulse" />
                 </div>
@@ -268,7 +268,7 @@ export const ChallengePanel = React.memo<ChallengePanelProps>(({
           {/* Compact Run Progress Strip */}
           {runHistory.length > 0 && (
             <div className="mt-4 pt-3 border-t border-[#E9ECEF] dark:border-[#262C36]">
-              <div className="flex items-center flex-wrap gap-1.5">
+              <div className="flex items-center flex-wrap gap-2">
                 {runHistory.slice(-18).map((item, idx) => (
                   <span
                     key={`${item.puzzle.id}-${idx}`}
@@ -313,7 +313,7 @@ export const ChallengePanel = React.memo<ChallengePanelProps>(({
               <div className="text-xs font-medium text-[#525866] dark:text-[#8B949E]">
                 {mode === 'rush' ? `Rush (${rushDuration === 180 ? '3m' : '5m'}) Complete` : 'Survival Complete'}
               </div>
-              <div className="mt-1 flex items-baseline gap-2.5 tabular-nums">
+              <div className="mt-1 flex items-baseline gap-3 tabular-nums">
                 <span className="text-3xl font-semibold tracking-tight text-[#111827] dark:text-[#F0F3F7]">
                   {score}
                 </span>
@@ -347,7 +347,7 @@ export const ChallengePanel = React.memo<ChallengePanelProps>(({
               e.currentTarget.blur();
               onStartRun();
             }}
-            className="mt-4 w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-semibold bg-[#2F6F4E] hover:bg-[#275D41] dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/60"
+            className="mt-4 w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-lg text-sm font-semibold bg-[#2F6F4E] hover:bg-[#275D41] dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/60"
           >
             <RotateCcw className="w-4 h-4" />
             <span>Play Again</span>
@@ -361,7 +361,7 @@ export const ChallengePanel = React.memo<ChallengePanelProps>(({
                 <span>Click any item</span>
               </div>
 
-              <div className="max-h-[168px] overflow-y-auto space-y-1 pr-1">
+              <div className="max-h-[168px] overflow-y-auto flex flex-col gap-1 pr-1">
                 {runHistory.map((item, idx) => {
                   const selected = reviewIndex === idx;
                   return (
@@ -369,7 +369,7 @@ export const ChallengePanel = React.memo<ChallengePanelProps>(({
                       key={`${item.puzzle.id}-${idx}`}
                       type="button"
                       onClick={() => onSelectReviewPuzzle(idx)}
-                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors cursor-pointer ${
+                      className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs text-left transition-colors cursor-pointer ${
                         selected
                           ? 'bg-[#F1F3F2] dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] font-medium'
                           : 'text-[#525866] dark:text-[#8B949E] hover:bg-[#F6F7F5] dark:hover:bg-[#1C2128]'
@@ -399,7 +399,7 @@ export const ChallengePanel = React.memo<ChallengePanelProps>(({
                     <span className="font-medium text-[#111827] dark:text-[#F0F3F7] truncate">
                       {reviewedItem.puzzle.motif} · {reviewedItem.puzzle.depthLabel}
                     </span>
-                    <div className="inline-flex items-center gap-0.5 shrink-0">
+                    <div className="inline-flex items-center gap-1 shrink-0">
                       <button
                         type="button"
                         onClick={() => onReviewScrub(0)}
@@ -447,7 +447,7 @@ export const ChallengePanel = React.memo<ChallengePanelProps>(({
                           key={`${m.uci}-${mIdx}`}
                           type="button"
                           onClick={() => onReviewScrub(plyNum)}
-                          className={`px-1 py-0.5 rounded transition-colors cursor-pointer ${
+                          className={`px-1 py-1 rounded transition-colors cursor-pointer ${
                             isCurrent
                               ? 'bg-[#2F6F4E]/15 text-[#2F6F4E] dark:bg-emerald-400/20 dark:text-emerald-300 font-semibold'
                               : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'

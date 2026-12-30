@@ -39,7 +39,13 @@ export const AID_ANALYSIS_DEPTH = 15;
 
 export function buildPgn(
   history: GameHistoryEntry[],
-  headers: { White: string; Black: string; Result: string; Event: string }
+  headers: {
+    White: string;
+    Black: string;
+    Result: string;
+    Event: string;
+    FEN?: string;
+  }
 ): string {
   const lines = [
     `[Event "${headers.Event}"]`,
@@ -47,10 +53,28 @@ export function buildPgn(
     `[Black "${headers.Black}"]`,
     `[Result "${headers.Result}"]`,
   ];
+  let startMoveNum = 1;
+  let startTurn: Side = 'w';
+  if (headers.FEN) {
+    lines.push('[SetUp "1"]');
+    lines.push(`[FEN "${headers.FEN}"]`);
+    const parts = headers.FEN.trim().split(/\s+/);
+    if (parts[1] === 'b') startTurn = 'b';
+    const parsedNum = parseInt(parts[5] ?? '1', 10);
+    if (Number.isFinite(parsedNum) && parsedNum >= 1) startMoveNum = parsedNum;
+  }
   const tokens: string[] = [];
   for (let i = 0; i < history.length; i++) {
-    if (i % 2 === 0) tokens.push(`${Math.floor(i / 2) + 1}. ${history[i].move.san}`);
-    else tokens.push(history[i].move.san);
+    const isBlackStartOffset = startTurn === 'b' ? 1 : 0;
+    const plyOffset = i + isBlackStartOffset;
+    const moveNum = startMoveNum + Math.floor(plyOffset / 2);
+    if (i === 0 && startTurn === 'b') {
+      tokens.push(`${moveNum}... ${history[i].move.san}`);
+    } else if (plyOffset % 2 === 0) {
+      tokens.push(`${moveNum}. ${history[i].move.san}`);
+    } else {
+      tokens.push(history[i].move.san);
+    }
   }
   if (headers.Result !== '*') tokens.push(headers.Result);
   return `${lines.join('\n')}\n\n${tokens.join(' ')}`.trim();

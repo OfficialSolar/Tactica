@@ -68,6 +68,7 @@ import {
   loadShowDailyGoal,
   loadStats,
   loadTheme,
+  loadVictoryAnimations,
   loadVolumeSettings,
   markDailyStreakNotifiedToday,
   parseAndSanitizeBackup,
@@ -83,6 +84,7 @@ import {
   saveShowDailyGoal,
   saveStats,
   saveTheme,
+  saveVictoryAnimations,
   saveVolumeSettings,
   setDailyGoal,
 } from './utils/stats';
@@ -159,6 +161,7 @@ export default function App() {
   const [confirmPromotion, setConfirmPromotion] = useState<boolean>(() => loadConfirmPromotion());
   const [autoQueen, setAutoQueen] = useState<boolean>(() => loadAutoQueen());
   const [premovesEnabled, setPremovesEnabled] = useState<boolean>(() => loadPremovesEnabled());
+  const [victoryAnimations, setVictoryAnimations] = useState<boolean>(() => loadVictoryAnimations());
   const [boardScaleMode, setBoardScaleMode] = useState<BoardScaleMode>(() => loadBoardScaleMode());
   const [showDailyGoal, setShowDailyGoal] = useState<boolean>(() => loadShowDailyGoal());
   const [deckFilter, setDeckFilter] = useState<PuzzleDeckFilter>('all');
@@ -188,6 +191,9 @@ export default function App() {
   const [settingsDrawerOpen, setSettingsDrawerOpen] = useState<boolean>(false);
   const [pendingAnalysisPgn, setPendingAnalysisPgn] = useState<string | null>(null);
   const [pendingAnalysisFen, setPendingAnalysisFen] = useState<string | null>(null);
+  const [pendingBotFen, setPendingBotFen] = useState<string | null>(null);
+  const [analysisResetNonce, setAnalysisResetNonce] = useState<number>(0);
+  const [learnResetNonce, setLearnResetNonce] = useState<number>(0);
   const [learnProgress, setLearnProgress] = useState<LearnProgressState>(() => loadLearnProgress());
 
   useEffect(() => {
@@ -279,6 +285,11 @@ export default function App() {
   const handlePremovesChange = useCallback((enabled: boolean) => {
     setPremovesEnabled(enabled);
     savePremovesEnabled(enabled);
+  }, []);
+
+  const handleVictoryAnimationsChange = useCallback((enabled: boolean) => {
+    setVictoryAnimations(enabled);
+    saveVictoryAnimations(enabled);
   }, []);
 
   const handleDailyGoalChange = useCallback((goal: DailyGoalOption) => {
@@ -422,6 +433,7 @@ export default function App() {
           confirmPromotion,
           autoQueen,
           premovesEnabled,
+          victoryAnimations,
           boardScaleMode,
           showDailyGoal,
         },
@@ -439,6 +451,7 @@ export default function App() {
       confirmPromotion,
       autoQueen,
       premovesEnabled,
+      victoryAnimations,
       boardScaleMode,
       showDailyGoal,
       savedGames,
@@ -481,6 +494,10 @@ export default function App() {
       if (typeof backup.preferences.premovesEnabled === 'boolean') {
         setPremovesEnabled(backup.preferences.premovesEnabled);
         savePremovesEnabled(backup.preferences.premovesEnabled);
+      }
+      if (typeof backup.preferences.victoryAnimations === 'boolean') {
+        setVictoryAnimations(backup.preferences.victoryAnimations);
+        saveVictoryAnimations(backup.preferences.victoryAnimations);
       }
       if (backup.preferences.boardScaleMode) {
         setBoardScaleMode(backup.preferences.boardScaleMode);
@@ -1038,6 +1055,34 @@ export default function App() {
       setAppMode('analysis');
     },
     [transitionEvalBarForMode, clearAllTimers]
+  );
+
+  const handlePlayFromFen = useCallback(
+    (fen: string) => {
+      transitionEvalBarForMode('bot');
+      clearAllTimers();
+      activeRequestIdRef.current = '';
+      setPendingBotFen(fen);
+      setAppMode('bot');
+    },
+    [transitionEvalBarForMode, clearAllTimers]
+  );
+
+  const onInitialBotFenConsumed = useCallback(() => {
+    setPendingBotFen(null);
+  }, []);
+
+  const handleResetTab = useCallback(
+    (tab: 'puzzle' | 'learn' | 'analysis') => {
+      if (tab === 'puzzle') {
+        handleAppModeChange('practice');
+      } else if (tab === 'learn') {
+        setLearnResetNonce((n) => n + 1);
+      } else if (tab === 'analysis') {
+        setAnalysisResetNonce((n) => n + 1);
+      }
+    },
+    [handleAppModeChange]
   );
 
   // Start a Rush or Survival run
@@ -1941,6 +1986,7 @@ export default function App() {
         appMode={appMode}
         elo={stats.elo}
         onSelectMode={handleAppModeChange}
+        onResetTab={handleResetTab}
         onOpenStats={handleOpenStats}
         onOpenSettings={handleOpenSettings}
       />
@@ -1948,7 +1994,7 @@ export default function App() {
       {/* Main Centered Two-Column Workspace (hidden mounted tabs preserve active games & analysis) */}
       <main
         ref={mainRef}
-        className="flex-1 lg:min-h-0 lg:overflow-hidden w-full max-w-[min(96vw,calc(var(--tactica-board-max,656px)+464px))] mx-auto px-2.5 sm:px-6 pt-2.5 pb-4 sm:py-4 lg:py-4 flex items-start justify-center"
+        className="flex-1 lg:min-h-0 lg:overflow-hidden w-full max-w-[min(96vw,calc(var(--tactica-board-max,656px)+464px))] mx-auto px-4 sm:px-6 pt-3 pb-4 sm:py-4 flex items-start justify-center"
       >
         {mountedTabs.analysis && (
           <div className={appMode === 'analysis' ? 'w-full' : 'hidden'}>
@@ -1958,6 +2004,7 @@ export default function App() {
                 confirmPromotion={confirmPromotion}
                 autoQueen={autoQueen}
                 isActive={appMode === 'analysis'}
+                resetNonce={analysisResetNonce}
                 evalBarTransitionHint={appMode === 'analysis' ? evalBarTransition.hint : 'none'}
                 evalBarTransitionSeq={evalBarTransition.seq}
                 onEvalBarStateChange={onAnalysisEvalBarChange}
@@ -1965,6 +2012,7 @@ export default function App() {
                 onInitialPgnConsumed={onInitialPgnConsumed}
                 initialFen={pendingAnalysisFen}
                 onInitialFenConsumed={onInitialFenConsumed}
+                onPlayFromFen={handlePlayFromFen}
               />
             </Suspense>
           </div>
@@ -1979,6 +2027,7 @@ export default function App() {
                 confirmPromotion={confirmPromotion}
                 autoQueen={autoQueen}
                 premovesEnabled={premovesEnabled}
+                victoryAnimations={victoryAnimations}
                 isActive={appMode === 'local'}
                 evalBarTransitionHint={appMode === 'local' ? evalBarTransition.hint : 'none'}
                 evalBarTransitionSeq={evalBarTransition.seq}
@@ -1999,12 +2048,15 @@ export default function App() {
                 confirmPromotion={confirmPromotion}
                 autoQueen={autoQueen}
                 premovesEnabled={premovesEnabled}
+                victoryAnimations={victoryAnimations}
                 isActive={appMode === 'bot'}
                 evalBarTransitionHint={appMode === 'bot' ? evalBarTransition.hint : 'none'}
                 evalBarTransitionSeq={evalBarTransition.seq}
                 onEvalBarStateChange={onBotEvalBarChange}
                 onGameFinished={handleGameFinished}
                 onOpenInAnalysis={handleOpenInAnalysis}
+                initialFen={pendingBotFen}
+                onInitialFenConsumed={onInitialBotFenConsumed}
               />
             </Suspense>
           </div>
@@ -2018,6 +2070,7 @@ export default function App() {
                 confirmPromotion={confirmPromotion}
                 autoQueen={autoQueen}
                 isActive={appMode === 'learn' && !settingsDrawerOpen && !statsDrawerOpen}
+                resetNonce={learnResetNonce}
                 stats={stats}
                 progress={learnProgress}
                 onProgressChange={setLearnProgress}
@@ -2178,6 +2231,7 @@ export default function App() {
                   onDeckFilterChange={handleDeckFilterChange}
                   onToggleBookmark={handleToggleBookmark}
                   onOpenInAnalysis={handleOpenInAnalysis}
+                  onPlayFromFen={handlePlayFromFen}
                   boardStyle={boardStyle}
                   boardFen={boardFen ?? ''}
                   orientation={puzzle?.turn ?? 'w'}
@@ -2265,6 +2319,7 @@ export default function App() {
         confirmPromotion={confirmPromotion}
         autoQueen={autoQueen}
         premovesEnabled={premovesEnabled}
+        victoryAnimations={victoryAnimations}
         onClose={onCloseSettings}
         onThemeChange={setTheme}
         onBoardStyleChange={handleBoardStyleChange}
@@ -2277,6 +2332,7 @@ export default function App() {
         onConfirmPromotionChange={handleConfirmPromotionChange}
         onAutoQueenChange={handleAutoQueenChange}
         onPremovesChange={handlePremovesChange}
+        onVictoryAnimationsChange={handleVictoryAnimationsChange}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
         updater={desktopUpdater}

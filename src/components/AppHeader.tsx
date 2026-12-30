@@ -7,6 +7,7 @@ interface AppHeaderProps {
   appMode: AppMode;
   elo: number;
   onSelectMode: (mode: AppMode) => void;
+  onResetTab?: (tab: 'puzzle' | 'learn' | 'analysis') => void;
   onOpenStats: () => void;
   onOpenSettings: () => void;
 }
@@ -39,7 +40,7 @@ const BASE_URL = (import.meta as unknown as { env?: { BASE_URL?: string } }).env
 const LOGO_ICON_URL = `${BASE_URL.endsWith('/') ? BASE_URL : `${BASE_URL}/`}icon.svg`;
 
 export const AppHeader = React.memo<AppHeaderProps>(
-  ({ appMode, elo, onSelectMode, onOpenStats, onOpenSettings }) => {
+  ({ appMode, elo, onSelectMode, onResetTab, onOpenStats, onOpenSettings }) => {
     const [openMenu, setOpenMenu] = useState<'play' | 'puzzle' | null>(null);
     const navRef = useRef<HTMLElement | null>(null);
     const menuCloseTimerRef = useRef<number | null>(null);
@@ -111,7 +112,7 @@ export const AppHeader = React.memo<AppHeaderProps>(
       >
         <div
           data-tauri-drag-region
-          className="w-full max-w-[1440px] mx-auto px-3 sm:px-6 h-11 sm:h-12 flex items-center justify-between gap-2 sm:gap-5"
+          className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 h-12 flex items-center justify-between gap-2 sm:gap-4"
         >
           {/* Zone 1: Brand Emblem + Wordmark */}
           <div
@@ -138,7 +139,7 @@ export const AppHeader = React.memo<AppHeaderProps>(
           <nav
             ref={navRef}
             aria-label="Training modes"
-            className="flex items-center gap-2.5 sm:gap-6 h-full overflow-visible"
+            className="flex items-center gap-3 sm:gap-6 h-full overflow-visible"
           >
             {NAV_GROUPS.map((group) => {
               const groupActive = group.items.some((i) => i.value === appMode);
@@ -160,10 +161,17 @@ export const AppHeader = React.memo<AppHeaderProps>(
                     aria-expanded={isOpen}
                     onClick={(e) => {
                       e.currentTarget.blur();
+                      // Clicking Puzzle while already in Rush/Survival jumps straight to Practice
+                      if (group.id === 'puzzle' && (appMode === 'rush' || appMode === 'survival')) {
+                        closeMenuImmediate();
+                        if (onResetTab) onResetTab('puzzle');
+                        else onSelectMode('practice');
+                        return;
+                      }
                       if (isOpen) closeMenuImmediate();
                       else openMenuImmediate(group.id);
                     }}
-                    className={`relative h-full inline-flex items-center gap-0.5 sm:gap-1 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:text-[#2F6F4E] dark:focus-visible:text-emerald-400 ${
+                    className={`relative h-full inline-flex items-center gap-1 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:text-[#2F6F4E] dark:focus-visible:text-emerald-400 ${
                       groupActive || isOpen
                         ? 'text-[#111827] dark:text-[#F0F3F7]'
                         : 'text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
@@ -241,7 +249,12 @@ export const AppHeader = React.memo<AppHeaderProps>(
               aria-current={appMode === 'learn' ? 'page' : undefined}
               onClick={(e) => {
                 e.currentTarget.blur();
-                selectModeFromMenu('learn');
+                if (appMode === 'learn' && onResetTab) {
+                  closeMenuImmediate();
+                  onResetTab('learn');
+                } else {
+                  selectModeFromMenu('learn');
+                }
               }}
               className={`relative h-full inline-flex items-center text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:text-[#2F6F4E] dark:focus-visible:text-emerald-400 ${
                 appMode === 'learn'
@@ -263,7 +276,12 @@ export const AppHeader = React.memo<AppHeaderProps>(
               aria-current={appMode === 'analysis' ? 'page' : undefined}
               onClick={(e) => {
                 e.currentTarget.blur();
-                selectModeFromMenu('analysis');
+                if (appMode === 'analysis' && onResetTab) {
+                  closeMenuImmediate();
+                  onResetTab('analysis');
+                } else {
+                  selectModeFromMenu('analysis');
+                }
               }}
               className={`relative h-full inline-flex items-center text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:text-[#2F6F4E] dark:focus-visible:text-emerald-400 ${
                 appMode === 'analysis'

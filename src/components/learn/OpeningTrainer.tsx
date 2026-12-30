@@ -15,6 +15,7 @@ import { ALL_OPENINGS, buildOpeningPgn } from '../../data/learnCurriculum';
 import { soundEngine } from '../../utils/sound';
 import { BoardStage } from '../BoardStage';
 import { ChessBoard } from '../ChessBoard';
+import { SlidingSegmentedControl } from '../SlidingSegmentedControl';
 
 interface OpeningTrainerProps {
   initialOpening: OpeningLineLesson;
@@ -226,14 +227,12 @@ export const OpeningTrainer: React.FC<OpeningTrainerProps> = ({
     [mode, drillDone, currentTurn, selectedOpening, ply, currentFrame.fen, schedule]
   );
 
-  // Active annotation shown in Learn mode
+  // Active annotation shown in Learn mode (strictly matches the current board position)
   const activeAnnotation =
     mode === 'learn' && ply > 0 ? selectedOpening.moves[ply - 1] : null;
-  const upcomingAnnotation =
-    mode === 'learn' && ply < selectedOpening.moves.length ? selectedOpening.moves[ply] : null;
 
   return (
-    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
+    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-6 items-start justify-center">
       {/* Left: Centered BoardStage */}
       <div className="w-full min-w-0 flex flex-col items-center">
         <BoardStage showEvalBar={false} isActive={true}>
@@ -252,16 +251,8 @@ export const OpeningTrainer: React.FC<OpeningTrainerProps> = ({
             feedback={feedback}
             hintFrom={hintCoords.from}
             hintTo={hintCoords.to}
-            engineArrows={
-              mode === 'learn'
-                ? upcomingAnnotation?.arrows ?? activeAnnotation?.arrows
-                : undefined
-            }
-            squareHighlights={
-              mode === 'learn'
-                ? upcomingAnnotation?.squareHighlights ?? activeAnnotation?.squareHighlights
-                : undefined
-            }
+            engineArrows={mode === 'learn' ? activeAnnotation?.arrows : undefined}
+            squareHighlights={mode === 'learn' ? activeAnnotation?.squareHighlights : undefined}
             shaking={shaking}
             onMoveAttempt={handleDrillMove}
           />
@@ -269,60 +260,47 @@ export const OpeningTrainer: React.FC<OpeningTrainerProps> = ({
       </div>
 
       {/* Right: Repertoire Selector + Coach Panel */}
-      <aside className="w-full rounded-xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#262C36] shadow-xs p-5 space-y-4">
+      <aside className="w-full rounded-xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#262C36] shadow-xs p-4 flex flex-col gap-4">
         <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#ECEEEB] dark:border-[#242B35]">
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-1 text-xs font-medium text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7] cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7] rounded-lg cursor-pointer"
           >
-            <ChevronLeft className="w-3.5 h-3.5" />
+            <ChevronLeft className="w-4 h-4 shrink-0" />
             <span>Back</span>
           </button>
 
           <button
             type="button"
             onClick={() => onOpenInAnalysis(buildOpeningPgn(selectedOpening))}
-            className="inline-flex items-center gap-1 text-xs font-medium text-[#2F6F4E] dark:text-emerald-400 hover:underline cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-[#2F6F4E] dark:text-emerald-400 hover:underline rounded-lg cursor-pointer"
           >
-            <ExternalLink className="w-3.5 h-3.5" />
+            <ExternalLink className="w-4 h-4 shrink-0" />
             <span>Open in Analysis</span>
           </button>
         </div>
 
         {/* Mode Switch: Learn | Drill */}
-        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#F1F3F2] dark:bg-[#0E1116]">
-          <button
-            type="button"
-            onClick={() => resetSession(selectedOpening, 'learn')}
-            className={`py-1.5 text-xs font-medium rounded-lg transition-all cursor-pointer ${
-              mode === 'learn'
-                ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
-                : 'text-[#525866] dark:text-[#8B949E]'
-            }`}
-          >
-            Learn Mode
-          </button>
-          <button
-            type="button"
-            onClick={() => resetSession(selectedOpening, 'drill')}
-            className={`py-1.5 text-xs font-medium rounded-lg transition-all cursor-pointer ${
-              mode === 'drill'
-                ? 'bg-white dark:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] shadow-xs'
-                : 'text-[#525866] dark:text-[#8B949E]'
-            }`}
-          >
-            Drill Mode
-          </button>
-        </div>
+        <SlidingSegmentedControl<'learn' | 'drill'>
+          ariaLabel="Opening trainer mode"
+          role="tablist"
+          size="sm"
+          value={mode}
+          onChange={(nextMode) => resetSession(selectedOpening, nextMode)}
+          options={[
+            { value: 'learn', label: 'Learn Mode' },
+            { value: 'drill', label: 'Drill Mode' },
+          ]}
+        />
 
         {/* Opening Line Header */}
-        <div className="space-y-1">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-semibold tracking-tight text-[#111827] dark:text-[#F0F3F7]">
+        <div className="flex flex-col gap-1 min-w-0">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <h2 className="text-base font-semibold tracking-tight text-[#111827] dark:text-[#F0F3F7] truncate min-w-0">
               {selectedOpening.openingName}
             </h2>
-            <span className="text-[11px] font-medium text-[#6B7280] dark:text-[#8B949E]">
+            <span className="text-[11px] font-medium text-[#6B7280] dark:text-[#8B949E] shrink-0">
               {selectedOpening.side === 'w' ? 'White' : 'Black'}
             </span>
           </div>
@@ -333,7 +311,7 @@ export const OpeningTrainer: React.FC<OpeningTrainerProps> = ({
 
         {/* Learn Walkthrough Explanation */}
         {mode === 'learn' && (
-          <div className="space-y-3">
+          <div className="flex flex-col gap-3">
             <div className="p-3 rounded-lg bg-[#F6F7F5] dark:bg-[#0E1116] border border-[#ECEEEB] dark:border-[#242B35] text-xs leading-relaxed text-[#374151] dark:text-[#C9D1D9] min-h-[72px]">
               {activeAnnotation ? (
                 <>
@@ -394,9 +372,9 @@ export const OpeningTrainer: React.FC<OpeningTrainerProps> = ({
 
         {/* Drill Mode Feedback */}
         {mode === 'drill' && (
-          <div className="space-y-3">
+          <div className="flex flex-col gap-3">
             {drillDone ? (
-              <div className="p-3.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 space-y-2 text-center">
+              <div className="p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/25 flex flex-col gap-2 text-center">
                 <div className="flex items-center justify-center gap-1 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
                   <CheckCircle2 className="w-4 h-4" />
                   <span>Line Complete!</span>
@@ -431,7 +409,7 @@ export const OpeningTrainer: React.FC<OpeningTrainerProps> = ({
                       setShowHint(true);
                       setDrillHints((h) => h + 1);
                     }}
-                    className="h-9 rounded-lg border border-[#E4E7EC] dark:border-[#30363D] disabled:opacity-45 text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="h-9 rounded-lg border border-[#E4E7EC] dark:border-[#30363D] disabled:opacity-45 text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Lightbulb className="w-3.5 h-3.5 text-amber-500" />
                     <span>Hint</span>
@@ -439,7 +417,7 @@ export const OpeningTrainer: React.FC<OpeningTrainerProps> = ({
                   <button
                     type="button"
                     onClick={() => resetSession(selectedOpening, 'drill')}
-                    className="h-9 rounded-lg border border-[#E4E7EC] dark:border-[#30363D] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="h-9 rounded-lg border border-[#E4E7EC] dark:border-[#30363D] text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>Restart</span>
@@ -451,26 +429,25 @@ export const OpeningTrainer: React.FC<OpeningTrainerProps> = ({
         )}
 
         {/* Repertoire List with Side Filter */}
-        <div className="pt-3 border-t border-[#ECEEEB] dark:border-[#242B35] space-y-2">
+        <div className="pt-3 border-t border-[#ECEEEB] dark:border-[#242B35] flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-medium text-[#6B7280] dark:text-[#8B949E]">
               Repertoire Lines
             </span>
-            <div className="flex items-center gap-1 text-[11px]">
-              {(['all', 'w', 'b'] as const).map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => setSideFilter(s)}
-                  className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
-                    sideFilter === s
-                      ? 'bg-[#111827] dark:bg-[#F0F3F7] text-white dark:text-[#0E1116] font-medium'
-                      : 'text-[#6B7280] dark:text-[#8B949E] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630]'
-                  }`}
-                >
-                  {s === 'all' ? 'All' : s === 'w' ? 'White' : 'Black'}
-                </button>
-              ))}
+            <div className="w-[156px] shrink-0">
+              <SlidingSegmentedControl<'all' | Side>
+                ariaLabel="Filter opening repertoire by side"
+                role="radiogroup"
+                size="sm"
+                textClassName="text-[11px]"
+                value={sideFilter}
+                onChange={setSideFilter}
+                options={[
+                  { value: 'all', label: 'All' },
+                  { value: 'w', label: 'White' },
+                  { value: 'b', label: 'Black' },
+                ]}
+              />
             </div>
           </div>
 
@@ -483,7 +460,7 @@ export const OpeningTrainer: React.FC<OpeningTrainerProps> = ({
                   key={op.id}
                   type="button"
                   onClick={() => resetSession(op, mode)}
-                  className={`w-full py-2 px-1.5 text-left flex items-center justify-between gap-2 rounded-md transition-colors cursor-pointer ${
+                  className={`w-full py-2 px-2 text-left flex items-center justify-between gap-2 rounded-md transition-colors cursor-pointer ${
                     active
                       ? 'bg-[#2F6F4E]/8 dark:bg-emerald-500/12'
                       : 'hover:bg-[#F6F7F5] dark:hover:bg-[#1F2630]'
@@ -503,7 +480,7 @@ export const OpeningTrainer: React.FC<OpeningTrainerProps> = ({
                       {op.side === 'w' ? 'White' : 'Black'} · {op.variationName}
                     </div>
                   </div>
-                  <div className="flex items-center gap-0.5 shrink-0">
+                  <div className="flex items-center gap-1 shrink-0">
                     {[1, 2, 3].map((n) => (
                       <Star
                         key={n}

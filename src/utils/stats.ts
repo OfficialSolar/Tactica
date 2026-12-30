@@ -596,6 +596,25 @@ export function saveShowDailyGoal(show: boolean): void {
   }
 }
 
+const VICTORY_ANIMATIONS_KEY = 'tactica_victory_animations_v1';
+
+export function loadVictoryAnimations(): boolean {
+  try {
+    const raw = localStorage.getItem(VICTORY_ANIMATIONS_KEY);
+    return raw === null ? true : raw === 'true';
+  } catch {
+    return true;
+  }
+}
+
+export function saveVictoryAnimations(enabled: boolean): void {
+  try {
+    localStorage.setItem(VICTORY_ANIMATIONS_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Ignore
+  }
+}
+
 export interface BackupPreferences {
   theme: 'light' | 'dark';
   boardStyle: BoardStyle;
@@ -609,6 +628,7 @@ export interface BackupPreferences {
   boardScale?: number;
   boardScaleMode?: BoardScaleMode;
   showDailyGoal?: boolean;
+  victoryAnimations?: boolean;
 }
 
 export interface BackupPayload {
@@ -788,6 +808,10 @@ export function createBackupPayload(
         typeof preferences.showDailyGoal === 'boolean'
           ? preferences.showDailyGoal
           : loadShowDailyGoal(),
+      victoryAnimations:
+        typeof preferences.victoryAnimations === 'boolean'
+          ? preferences.victoryAnimations
+          : loadVictoryAnimations(),
     },
     ...(savedGames ? { savedGames: sanitizeGameArchive(savedGames) } : {}),
     ...(learnProgress ? { learnProgress: sanitizeLearnProgress(learnProgress) } : {}),
@@ -909,6 +933,10 @@ export function parseAndSanitizeBackup(rawJson: string): BackupPayload {
         typeof rawPrefs.showDailyGoal === 'boolean'
           ? rawPrefs.showDailyGoal
           : loadShowDailyGoal(),
+      victoryAnimations:
+        typeof rawPrefs.victoryAnimations === 'boolean'
+          ? rawPrefs.victoryAnimations
+          : loadVictoryAnimations(),
     },
     ...(obj.savedGames !== undefined ? { savedGames: sanitizeGameArchive(obj.savedGames) } : {}),
     ...(obj.learnProgress !== undefined

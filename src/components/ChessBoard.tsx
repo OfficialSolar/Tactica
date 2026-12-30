@@ -82,6 +82,7 @@ interface ChessBoardProps {
   onSquareClick?: (sq: string) => void;
   moveBadge?: { square: string; classification: MoveClassification } | null;
   shaking?: boolean;
+  celebration?: 'win' | 'mate' | null;
   isActive?: boolean;
   onMoveAttempt: (from: string, to: string, promotion?: PromotionPiece) => void;
   // Multi-move premove support (Bot & Local games)
@@ -148,6 +149,7 @@ export const ChessBoard = React.memo<ChessBoardProps>(({
   onSquareClick,
   moveBadge,
   shaking,
+  celebration = null,
   isActive = true,
   onMoveAttempt,
   premoveSide = null,
@@ -1269,7 +1271,9 @@ export const ChessBoard = React.memo<ChessBoardProps>(({
         role="grid"
         aria-label={editorMode ? 'Chess board editor' : 'Interactive chessboard'}
         onContextMenu={(e) => e.preventDefault()}
-        className="relative grid grid-cols-8 grid-rows-8 w-full h-full rounded-xl overflow-hidden touch-none select-none ring-1 ring-black/12 dark:ring-white/12 shadow-[0_10px_30px_-14px_rgba(15,23,42,0.22)] dark:shadow-[0_12px_32px_-12px_rgba(0,0,0,0.65)]"
+        className={`relative grid grid-cols-8 grid-rows-8 w-full h-full rounded-xl overflow-hidden touch-none select-none ring-1 ring-black/12 dark:ring-white/12 shadow-[0_10px_30px_-14px_rgba(15,23,42,0.22)] dark:shadow-[0_12px_32px_-12px_rgba(0,0,0,0.65)] ${
+          celebration ? 'animate-checkmate-celebration' : ''
+        }`}
       >
         {visualRows.map((rankIdx, visualRow) =>
           visualCols.map((fileIdx, visualCol) => {

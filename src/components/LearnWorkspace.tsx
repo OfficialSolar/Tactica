@@ -35,6 +35,7 @@ interface LearnWorkspaceProps {
   confirmPromotion?: boolean;
   autoQueen?: boolean;
   isActive?: boolean;
+  resetNonce?: number;
   stats: SessionStats;
   progress: LearnProgressState;
   onProgressChange: React.Dispatch<React.SetStateAction<LearnProgressState>>;
@@ -47,6 +48,7 @@ const LearnWorkspaceInner: React.FC<LearnWorkspaceProps> = ({
   confirmPromotion = false,
   autoQueen = false,
   isActive = true,
+  resetNonce = 0,
   stats,
   progress,
   onProgressChange,
@@ -57,6 +59,15 @@ const LearnWorkspaceInner: React.FC<LearnWorkspaceProps> = ({
   const [selectedTrack, setSelectedTrack] = useState<LearnTrackId | null>(null);
   const initialProgressRef = useRef(progress);
   const didSkipInitialSaveRef = useRef(false);
+  const prevResetNonceRef = useRef(resetNonce);
+
+  useEffect(() => {
+    if (resetNonce !== prevResetNonceRef.current) {
+      prevResetNonceRef.current = resetNonce;
+      setView({ kind: 'hub' });
+      setSelectedTrack(null);
+    }
+  }, [resetNonce]);
 
   // Persist learn progress outside state updaters, skipping initial mount write if unchanged
   useEffect(() => {

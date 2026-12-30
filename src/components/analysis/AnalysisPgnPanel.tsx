@@ -56,7 +56,7 @@ export const AnalysisPgnPanel: React.FC<AnalysisPgnPanelProps> = React.memo(
     };
 
     return (
-      <div className="p-4 space-y-3.5">
+      <div className="p-4 flex flex-col gap-4">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="w-[120px] shrink-0">
             <SlidingSegmentedControl<ImportFormat>
@@ -71,7 +71,7 @@ export const AnalysisPgnPanel: React.FC<AnalysisPgnPanelProps> = React.memo(
               ]}
             />
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             <input
               ref={fileInputRef}
               type="file"
@@ -82,7 +82,7 @@ export const AnalysisPgnPanel: React.FC<AnalysisPgnPanelProps> = React.memo(
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="h-9 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] whitespace-nowrap shrink-0 cursor-pointer"
+              className="h-9 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-2 border border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <FileUp className="w-3.5 h-3.5" />
               Upload
@@ -92,7 +92,7 @@ export const AnalysisPgnPanel: React.FC<AnalysisPgnPanelProps> = React.memo(
               disabled={!canExport}
               onClick={handleExport}
               title={format === 'fen' ? 'Export .fen file' : 'Export .pgn file'}
-              className="h-9 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer"
+              className="h-9 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-2 border border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               Export
@@ -101,7 +101,7 @@ export const AnalysisPgnPanel: React.FC<AnalysisPgnPanelProps> = React.memo(
               type="button"
               disabled={copyDisabled}
               onClick={onCopyPgn}
-              className="h-9 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer"
+              className="h-9 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-2 border border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer"
             >
               {copiedFlag === 'pgn' ? (
                 <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />

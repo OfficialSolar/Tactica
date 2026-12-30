@@ -1,5 +1,6 @@
-import React from 'react';
-import { Bot, Cpu, Minus, Play, Plus, Timer, Users, Zap } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { Chess } from 'chess.js';
+import { Bot, Cpu, Minus, Play, Plus, RotateCcw, Timer, Users, Zap } from 'lucide-react';
 import {
   BotProfile,
   LiveAidSettings,
@@ -12,9 +13,12 @@ import {
   buildCustomTimeControl,
   getTimeControlsByCategory,
 } from '../../utils/gameConfig';
+import { getOpeningPresets } from '../../utils/openingBook';
 import { SlidingSegmentedControl } from '../SlidingSegmentedControl';
 import { ToggleSwitch } from '../ToggleSwitch';
 import { ColorChoice, LIVE_AID_ITEMS } from './playHelpers';
+
+export type StartPositionMode = 'standard' | 'fen' | 'opening';
 
 const BulletIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3.5' }) => (
   <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className={className}>
@@ -34,6 +38,12 @@ interface PlaySetupPanelProps {
   customIncrement: string;
   autoFlipLocal: boolean;
   liveAids: LiveAidSettings;
+  startPositionMode?: StartPositionMode;
+  customFenInput?: string;
+  selectedOpeningPresetId?: string;
+  onSetStartPositionMode?: (mode: StartPositionMode) => void;
+  onSetCustomFenInput?: (fen: string) => void;
+  onSetOpeningPresetId?: (id: string) => void;
   onSetBotLevel: (fn: (prev: number) => number) => void;
   onSetColorChoice: (choice: ColorChoice) => void;
   onSetTimeCategory: (cat: TimeControlCategory) => void;
@@ -59,6 +69,12 @@ export const PlaySetupPanel: React.FC<PlaySetupPanelProps> = React.memo(
     customIncrement,
     autoFlipLocal,
     liveAids,
+    startPositionMode = 'standard',
+    customFenInput = '',
+    selectedOpeningPresetId = '',
+    onSetStartPositionMode,
+    onSetCustomFenInput,
+    onSetOpeningPresetId,
     onSetBotLevel,
     onSetColorChoice,
     onSetTimeCategory,
@@ -69,8 +85,25 @@ export const PlaySetupPanel: React.FC<PlaySetupPanelProps> = React.memo(
     onToggleAutoFlip,
     onToggleAid,
     onStartGame,
-  }) => (
-    <div className="p-5 space-y-5">
+  }) => {
+    const openingPresets = useMemo(() => getOpeningPresets(), []);
+    const customFenError = useMemo(() => {
+      if (startPositionMode !== 'fen') return null;
+      const trimmed = customFenInput.trim();
+      if (!trimmed) return 'Enter a valid FEN string.';
+      try {
+        const c = new Chess(trimmed);
+        if (c.isGameOver()) return 'Position is already game over.';
+        return null;
+      } catch {
+        return 'Invalid FEN position.';
+      }
+    }, [startPositionMode, customFenInput]);
+
+    const startDisabled = startPositionMode === 'fen' && Boolean(customFenError);
+
+    return (
+    <div className="p-4 flex flex-col gap-4 max-h-[calc(100dvh-112px)] overflow-y-auto">
       <div className="flex items-center gap-2">
         {mode === 'bot' ? (
           <Bot className="w-4 h-4 text-[#2F6F4E] dark:text-emerald-400 shrink-0" />
@@ -83,7 +116,7 @@ export const PlaySetupPanel: React.FC<PlaySetupPanelProps> = React.memo(
       </div>
 
       {mode === 'bot' && (
-        <div className="space-y-2.5">
+        <div className="flex flex-col gap-3">
           <div className="flex items-baseline justify-between gap-2">
             <span className="text-xs font-medium text-[#525866] dark:text-[#8B949E]">
               Bot Strength · Level {botProfile.level} of 25
@@ -148,7 +181,7 @@ export const PlaySetupPanel: React.FC<PlaySetupPanelProps> = React.memo(
         </div>
       )}
 
-      <div className="space-y-2">
+      <div className="flex flex-col gap-2">
         <div className="text-xs font-medium text-[#525866] dark:text-[#8B949E]">Time Control</div>
         <SlidingSegmentedControl<TimeControlCategory>
           ariaLabel="Time control category"
@@ -175,8 +208,8 @@ export const PlaySetupPanel: React.FC<PlaySetupPanelProps> = React.memo(
           }))}
         />
         {timeCategory !== 'untimed' && (
-          <div className="space-y-1.5 pt-1">
-            <div className="grid grid-cols-3 gap-1.5">
+          <div className="flex flex-col gap-2 pt-1">
+            <div className="grid grid-cols-3 gap-2">
               {getTimeControlsByCategory(timeCategory).map((tc) => {
                 const active = !isCustomRapid && selectedTimeControl.id === tc.id;
                 return (
@@ -187,7 +220,7 @@ export const PlaySetupPanel: React.FC<PlaySetupPanelProps> = React.memo(
                       onSetIsCustomRapid(false);
                       onSetSelectedTimeControl(tc);
                     }}
-                    className={`min-h-[38px] py-1.5 px-2 text-xs font-mono font-medium rounded-lg border transition-colors cursor-pointer ${
+                    className={`min-h-[38px] py-2 px-2 text-xs font-mono font-medium rounded-lg border transition-colors cursor-pointer ${
                       active
                         ? 'bg-[#2F6F4E] border-[#2F6F4E] text-white'
                         : 'border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630]'
@@ -200,7 +233,7 @@ export const PlaySetupPanel: React.FC<PlaySetupPanelProps> = React.memo(
             </div>
 
             {timeCategory === 'rapid' && (
-              <div className="space-y-2">
+              <div className="flex flex-col gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -209,7 +242,7 @@ export const PlaySetupPanel: React.FC<PlaySetupPanelProps> = React.memo(
                     const inc = parseInt(customIncrement, 10) || 0;
                     onSetSelectedTimeControl(buildCustomTimeControl(mins, inc));
                   }}
-                  className={`w-full min-h-[38px] py-1.5 px-3 text-xs font-medium rounded-lg border transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                  className={`w-full min-h-[38px] py-2 px-3 text-xs font-medium rounded-lg border transition-colors cursor-pointer flex items-center justify-between gap-2 ${
                     isCustomRapid
                       ? 'bg-[#2F6F4E] border-[#2F6F4E] text-white'
                       : 'border-[#E4E7EC] dark:border-[#2A323E] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630]'
@@ -257,7 +290,7 @@ export const PlaySetupPanel: React.FC<PlaySetupPanelProps> = React.memo(
                           onSetCustomIncrement(String(inc));
                           onSetSelectedTimeControl(buildCustomTimeControl(clamped, inc));
                         }}
-                        className="h-9 px-2.5 rounded-lg border border-[#D8DCE3] dark:border-[#2A323E] bg-white dark:bg-[#0E1116] text-xs font-mono tabular-nums text-[#111827] dark:text-[#F0F3F7] focus:outline-none focus:ring-2 focus:ring-[#2F6F4E]/40"
+                        className="h-9 px-3 rounded-lg border border-[#D8DCE3] dark:border-[#2A323E] bg-white dark:bg-[#0E1116] text-xs font-mono tabular-nums text-[#111827] dark:text-[#F0F3F7] focus:outline-none focus:ring-2 focus:ring-[#2F6F4E]/40"
                       />
                     </label>
                     <label className="flex flex-col gap-1">
@@ -290,7 +323,7 @@ export const PlaySetupPanel: React.FC<PlaySetupPanelProps> = React.memo(
                           onSetCustomIncrement(String(inc));
                           onSetSelectedTimeControl(buildCustomTimeControl(clamped, inc));
                         }}
-                        className="h-9 px-2.5 rounded-lg border border-[#D8DCE3] dark:border-[#2A323E] bg-white dark:bg-[#0E1116] text-xs font-mono tabular-nums text-[#111827] dark:text-[#F0F3F7] focus:outline-none focus:ring-2 focus:ring-[#2F6F4E]/40"
+                        className="h-9 px-3 rounded-lg border border-[#D8DCE3] dark:border-[#2A323E] bg-white dark:bg-[#0E1116] text-xs font-mono tabular-nums text-[#111827] dark:text-[#F0F3F7] focus:outline-none focus:ring-2 focus:ring-[#2F6F4E]/40"
                       />
                     </label>
                   </div>
@@ -307,9 +340,71 @@ export const PlaySetupPanel: React.FC<PlaySetupPanelProps> = React.memo(
         </div>
       )}
 
-      <div className="pt-2.5 border-t border-[#ECEEEB] dark:border-[#242B35] space-y-0.5">
-        <div className="flex items-center gap-1.5 px-1 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">
-          <Cpu className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-emerald-400 shrink-0" />
+      {onSetStartPositionMode && onSetCustomFenInput && onSetOpeningPresetId && (
+        <div className="pt-3 border-t border-[#ECEEEB] dark:border-[#242B35] flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-[#525866] dark:text-[#8B949E]">
+              Starting Position
+            </span>
+            {startPositionMode !== 'standard' && (
+              <button
+                type="button"
+                onClick={() => onSetStartPositionMode('standard')}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7] cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3 shrink-0" />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
+          <SlidingSegmentedControl<StartPositionMode>
+            ariaLabel="Starting position mode"
+            role="radiogroup"
+            size="sm"
+            textClassName="text-[11px]"
+            value={startPositionMode}
+            onChange={onSetStartPositionMode}
+            options={[
+              { value: 'standard', label: 'Standard' },
+              { value: 'fen', label: 'Custom FEN' },
+              { value: 'opening', label: 'Opening' },
+            ]}
+          />
+          {startPositionMode === 'fen' && (
+            <div className="flex flex-col gap-1">
+              <input
+                type="text"
+                value={customFenInput}
+                onChange={(e) => onSetCustomFenInput(e.target.value)}
+                placeholder="Paste FEN position..."
+                spellCheck={false}
+                className="w-full px-3 py-2 rounded-lg border border-[#D8DCE3] dark:border-[#2A323E] bg-white dark:bg-[#0E1116] text-[11px] font-mono text-[#111827] dark:text-[#F0F3F7] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#2F6F4E]/40"
+              />
+              {customFenError && (
+                <p className="text-[11px] text-rose-600 dark:text-rose-400">{customFenError}</p>
+              )}
+            </div>
+          )}
+          {startPositionMode === 'opening' && (
+            <select
+              value={selectedOpeningPresetId}
+              onChange={(e) => onSetOpeningPresetId(e.target.value)}
+              aria-label="Opening preset"
+              className="w-full px-3 py-2 rounded-lg border border-[#D8DCE3] dark:border-[#2A323E] bg-white dark:bg-[#0E1116] text-xs text-[#111827] dark:text-[#F0F3F7] focus:outline-none focus:ring-2 focus:ring-[#2F6F4E]/40 cursor-pointer"
+            >
+              {openingPresets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.eco} · {p.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
+
+      <div className="pt-3 border-t border-[#ECEEEB] dark:border-[#242B35] flex flex-col gap-1">
+        <div className="flex items-center gap-2 px-1 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">
+          <Cpu className="w-4 h-4 text-[#2F6F4E] dark:text-emerald-400 shrink-0" />
           <span>Engine Aids</span>
         </div>
         <div className="divide-y divide-[#ECEEEB]/70 dark:divide-[#242B35]/70">
@@ -326,14 +421,16 @@ export const PlaySetupPanel: React.FC<PlaySetupPanelProps> = React.memo(
 
       <button
         type="button"
+        disabled={startDisabled}
         onClick={onStartGame}
-        className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#2F6F4E] hover:bg-[#275D41] dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors cursor-pointer"
+        className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 py-2 px-4 rounded-xl text-sm font-semibold bg-[#2F6F4E] hover:bg-[#275D41] dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
       >
-        <Play className="w-4 h-4 fill-current" />
+        <Play className="w-4 h-4 fill-current shrink-0" />
         <span>Start Game</span>
       </button>
     </div>
-  )
+    );
+  }
 );
 
 PlaySetupPanel.displayName = 'PlaySetupPanel';

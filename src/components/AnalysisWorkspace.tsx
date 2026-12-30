@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { Chess } from 'chess.js';
 import {
   ArrowUp,
+  Bot,
   Check,
   ChevronFirst,
   ChevronLast,
@@ -52,7 +53,7 @@ import {
   classifyMoveEnhanced,
   computeGameReviewSummary,
 } from '../utils/moveClassification';
-import { findOpeningForLine } from '../utils/openingBook';
+import { findOpeningInfoForLine } from '../utils/openingBook';
 import {
   CastlingRights,
   EditorGrid,
@@ -73,6 +74,7 @@ import { MoveBadgeGlyph, ReviewSummaryCard } from './ReviewSummaryCard';
 import { AnalysisEditorPanel, EditorTool } from './analysis/AnalysisEditorPanel';
 import { AnalysisPgnPanel } from './analysis/AnalysisPgnPanel';
 import { MoveTreeView } from './analysis/MoveTreeView';
+import { OpeningExplorerCard } from './analysis/OpeningExplorerCard';
 import { formatPvWithNumbers } from './analysis/analysisHelpers';
 import { SlidingSegmentedControl } from './SlidingSegmentedControl';
 import { soundEngine } from '../utils/sound';
@@ -115,6 +117,7 @@ interface AnalysisWorkspaceProps {
   confirmPromotion?: boolean;
   autoQueen?: boolean;
   isActive?: boolean;
+  resetNonce?: number;
   evalBarTransitionHint?: EvalBarTransitionHint;
   evalBarTransitionSeq?: number;
   onEvalBarStateChange?: (visible: boolean) => void;
@@ -122,6 +125,7 @@ interface AnalysisWorkspaceProps {
   onInitialPgnConsumed?: () => void;
   initialFen?: string | null;
   onInitialFenConsumed?: () => void;
+  onPlayFromFen?: (fen: string) => void;
 }
 
 const SF_OWNER_ID = 'analysis';
@@ -135,6 +139,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
   confirmPromotion = false,
   autoQueen = false,
   isActive = true,
+  resetNonce = 0,
   evalBarTransitionHint = 'none',
   evalBarTransitionSeq = 0,
   onEvalBarStateChange,
@@ -142,6 +147,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
   onInitialPgnConsumed,
   initialFen,
   onInitialFenConsumed,
+  onPlayFromFen,
 }) => {
   // Core analysis tree & navigation state
   const [tree, setTree] = useState<AnalysisTree>(() => createTreeFromFen(START_FEN));
@@ -230,15 +236,35 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
     const lineage: Array<{ fen: string; ply: number }> = [];
     let cursor: AnalysisNode | undefined = currentNode;
     while (cursor && cursor.ply > 0) {
-      if (cursor.ply <= 16) {
+      if (cursor.ply <= 20) {
         lineage.push({ fen: cursor.fen, ply: cursor.ply });
       }
       cursor = cursor.parentId ? tree.nodes[cursor.parentId] : undefined;
     }
     if (lineage.length === 0) return null;
     lineage.reverse();
-    return findOpeningForLine(lineage);
+    const info = findOpeningInfoForLine(lineage);
+    return info ? `${info.eco} · ${info.name}` : null;
   }, [tree, currentNode]);
+
+  const prevResetNonceRef = useRef(resetNonce);
+  useEffect(() => {
+    if (resetNonce === prevResetNonceRef.current) return;
+    prevResetNonceRef.current = resetNonce;
+    reviewTokenRef.current++;
+    setIsReviewing(false);
+    setHasCompletedReview(false);
+    setTree(createTreeFromFen(START_FEN));
+    setCurrentNodeId('root');
+    setPanelTab('analyze');
+    setPgnText('');
+    setPgnError(null);
+    setPgnNotice(null);
+    setHoveredLineIdx(null);
+    setEngineLines([]);
+    setCurrentDepth(0);
+    setSearchFinished(false);
+  }, [resetNonce]);
 
   // Derived board status (turn / checkmate / stalemate / draw with full path repetition tracking)
   const positionMeta = useMemo(() => {
@@ -556,6 +582,44 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
     },
     [handleMoveAttempt]
   );
+
+  // Click an Opening Explorer continuation to play it into the tree
+  const handlePlayExplorerMove = useCallback(
+    (san: string) => {
+      try {
+        const sim = new Chess(currentFen);
+        const applied = sim.move(san);
+        if (!applied) return;
+        handleMoveAttempt(
+          applied.from,
+          applied.to,
+          applied.promotion as PromotionPiece | undefined
+        );
+      } catch {
+        // Ignore invalid book move for current position
+      }
+    },
+    [currentFen, handleMoveAttempt]
+  );
+
+  const handleRestartEngine = useCallback(() => {
+    setEngineLines([]);
+    setCurrentDepth(0);
+    setSearchFinished(false);
+    setSfReady(false);
+    setEngineStatus('loading');
+    setEngineStatusMessage(
+      variant === 'full' ? 'Restarting Stockfish 19 Full...' : 'Restarting Stockfish 19 Lite...'
+    );
+    stockfishService
+      .restart(SF_OWNER_ID, variant)
+      .then(() => {
+        setSfReady(true);
+      })
+      .catch(() => {
+        setSfReady(false);
+      });
+  }, [variant]);
 
   // Navigation helpers
   const goStart = useCallback(() => {
@@ -1218,7 +1282,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
     : 'Calculating...';
 
   return (
-    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
+    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-4 lg:gap-7 items-start justify-center">
       {/* Left Column: Mobile top engine line + Centered animated BoardStage + Mobile 1-row controls */}
       <div className="w-full min-w-0 flex flex-col items-center">
         {/* Mobile slim single-line top engine bar */}
@@ -1227,10 +1291,10 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
             type="button"
             disabled={positionMeta.isTerminal || !topLine || topLine.pvUci.length === 0}
             onClick={() => !positionMeta.isTerminal && topLine && handlePlayEngineLine(topLine)}
-            className="lg:hidden w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mb-1.5 h-9 px-2.5 rounded-xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#242B35] flex items-center gap-2 text-left disabled:cursor-default cursor-pointer"
+            className="lg:hidden w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mb-1.5 h-9 px-3 rounded-xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#242B35] flex items-center gap-2 text-left disabled:cursor-default cursor-pointer"
           >
             <span
-              className={`min-w-[44px] px-1.5 text-center py-0.5 rounded text-[11px] font-mono font-semibold tabular-nums shrink-0 ${
+              className={`min-w-[44px] px-2 text-center py-1 rounded text-[11px] font-mono font-semibold tabular-nums shrink-0 ${
                 positionMeta.isTerminal && positionMeta.terminalWinner === null
                   ? 'bg-[#ECEEEB] text-[#374151] dark:bg-[#242B35] dark:text-[#C9D1D9]'
                   : topWhiteLead
@@ -1259,7 +1323,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
           const resultBadge =
             tree.headers.Result && tree.headers.Result !== '*' ? tree.headers.Result : null;
           return (
-            <div className="w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-[#111827] dark:text-[#F0F3F7] px-0.5 select-none">
+            <div className="w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-[#111827] dark:text-[#F0F3F7] px-1 select-none">
               <div className="flex items-center gap-2 min-w-0">
                 <span
                   aria-hidden="true"
@@ -1323,7 +1387,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
           const nameFor = (side: Side) =>
             side === 'w' ? tree.headers.White || 'White' : tree.headers.Black || 'Black';
           return (
-            <div className="w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mt-1.5 flex items-center gap-2 text-xs font-medium text-[#111827] dark:text-[#F0F3F7] px-0.5 select-none">
+            <div className="w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mt-1.5 flex items-center gap-2 text-xs font-medium text-[#111827] dark:text-[#F0F3F7] px-1 select-none">
               <span
                 aria-hidden="true"
                 className={`w-3 h-3 rounded-[2px] border shrink-0 ${
@@ -1407,9 +1471,9 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
       </div>
 
       {/* Right Column: Clean Single-Surface Analysis / Board Editor / PGN Panel */}
-      <aside className="w-full max-w-[var(--tactica-board-max,656px)] lg:max-w-none mx-auto bg-white dark:bg-[#161B22] rounded-2xl border border-[#E4E7EC] dark:border-[#242B35] shadow-[0_8px_24px_-14px_rgba(15,23,42,0.12)] dark:shadow-none flex flex-col">
+      <aside className="w-full max-w-[var(--tactica-board-max,656px)] lg:max-w-none lg:max-h-[calc(100dvh-80px)] lg:overflow-y-auto mx-auto bg-white dark:bg-[#161B22] rounded-2xl border border-[#E4E7EC] dark:border-[#242B35] shadow-[0_8px_24px_-14px_rgba(15,23,42,0.12)] dark:shadow-none flex flex-col">
         {/* Top Sub-Tab Switcher: Analyze | Edit Board | Import */}
-        <div className="px-4 pt-3.5 pb-3 border-b border-[#ECEEEB] dark:border-[#242B35]">
+        <div className="px-4 pt-4 pb-3 border-b border-[#ECEEEB] dark:border-[#242B35]">
           <SlidingSegmentedControl<PanelTab>
             ariaLabel="Analysis workspace sections"
             value={panelTab}
@@ -1428,7 +1492,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
           <div className="flex flex-col">
             {/* 1. Branching Move Tree (Pinned at TOP so arrow-key stepping never shifts content) */}
             <div className="px-4 py-3 border-b border-[#ECEEEB] dark:border-[#242B35] flex flex-col gap-2">
-              <div className="flex flex-col gap-0.5">
+              <div className="flex flex-col gap-1">
                 <div className="flex items-center justify-between gap-2 min-h-[20px]">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E] truncate">
                     Moves · {positionMeta.status}
@@ -1440,7 +1504,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
                           type="button"
                           onClick={handlePromoteCurrentVariation}
                           title="Promote this variation to main line"
-                          className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#2F6F4E] dark:text-emerald-400 hover:underline cursor-pointer"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[#2F6F4E] dark:text-emerald-400 hover:underline cursor-pointer"
                         >
                           <ArrowUp className="w-3 h-3" />
                           Promote
@@ -1450,7 +1514,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
                         type="button"
                         onClick={handleDeleteCurrentLine}
                         title="Delete from this move onward"
-                        className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#6B7280] hover:text-rose-600 dark:text-[#8B949E] dark:hover:text-rose-400 cursor-pointer"
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6B7280] hover:text-rose-600 dark:text-[#8B949E] dark:hover:text-rose-400 cursor-pointer"
                       >
                         <Trash2 className="w-3 h-3" />
                         Delete
@@ -1465,7 +1529,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
 
               <div
                 ref={movesScrollRef}
-                className="h-[144px] sm:h-[156px] overflow-y-auto pr-1 leading-relaxed overscroll-contain"
+                className="h-[96px] sm:h-[112px] overflow-y-auto pr-1 leading-relaxed overscroll-contain"
               >
                 <MoveTreeView
                   tree={tree}
@@ -1476,8 +1540,11 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
               </div>
             </div>
 
+            {/* Offline Opening Explorer */}
+            <OpeningExplorerCard fen={currentFen} onPlayMove={handlePlayExplorerMove} />
+
             {/* 2. Engine Controls Header & Top 3 MultiPV Lines */}
-            <div className="px-4 py-3 border-b border-[#ECEEEB] dark:border-[#242B35] space-y-2.5">
+            <div className="px-4 py-3 border-b border-[#ECEEEB] dark:border-[#242B35] flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <button
@@ -1494,7 +1561,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
                     <Power className="w-3.5 h-3.5" />
                   </button>
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111827] dark:text-[#F0F3F7]">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-[#111827] dark:text-[#F0F3F7]">
                       <Cpu className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-emerald-400 shrink-0" />
                       <span className="whitespace-nowrap">Stockfish 19</span>
                     </div>
@@ -1517,7 +1584,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
                 </div>
 
                 {/* Lite | Full Variant Switcher */}
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-2 shrink-0">
                   <div className="w-[92px] shrink-0">
                     <SlidingSegmentedControl<'lite' | 'full'>
                       ariaLabel="Stockfish 19 model variant"
@@ -1538,7 +1605,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
                     onClick={handleGoDeeper}
                     disabled={!canGoDeeper}
                     title="Search 6 plies deeper"
-                    className="px-2 py-1.5 text-[11px] font-medium rounded-lg border border-[#D8DCE3] dark:border-[#2D3643] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="px-2 py-2 text-[11px] font-medium rounded-lg border border-[#D8DCE3] dark:border-[#2D3643] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     +Deeper
                   </button>
@@ -1546,11 +1613,11 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
               </div>
 
               {/* Top 3 MultiPV Lines (fixed height prevents layout shift while stepping moves) */}
-              <div className="space-y-1 min-h-[88px]">
+              <div className="flex flex-col gap-1 min-h-[88px]">
                 {positionMeta.isTerminal ? (
-                  <div className="flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg bg-[#F6F7F5] dark:bg-[#0E1116] border border-[#ECEEEB] dark:border-[#242B35]">
+                  <div className="flex items-center gap-3 px-3 py-3 rounded-lg bg-[#F6F7F5] dark:bg-[#0E1116] border border-[#ECEEEB] dark:border-[#242B35]">
                     <span
-                      className={`min-w-[48px] px-1.5 text-center py-0.5 rounded text-[11px] font-mono font-semibold tabular-nums shrink-0 ${
+                      className={`min-w-[48px] px-2 text-center py-1 rounded text-[11px] font-mono font-semibold tabular-nums shrink-0 ${
                         positionMeta.terminalWinner === null
                           ? 'bg-[#E4E7EC] text-[#374151] dark:bg-[#242B35] dark:text-[#C9D1D9]'
                           : positionMeta.terminalWinner === 'w'
@@ -1574,9 +1641,19 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
                     <span>{engineStatusMessage}</span>
                   </div>
                 ) : engineStatus === 'error' ? (
-                  <p className="text-xs text-rose-600 dark:text-rose-400 py-5 text-center">
-                    {engineStatusMessage}
-                  </p>
+                  <div className="flex flex-col items-center justify-center gap-2 py-4 text-center">
+                    <p className="text-xs text-rose-600 dark:text-rose-400 leading-snug max-w-[280px]">
+                      {engineStatusMessage}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleRestartEngine}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-lg border border-[#D8DCE3] dark:border-[#30363D] bg-white dark:bg-[#0E1116] hover:bg-[#F3F4F2] dark:hover:bg-[#21262D] text-xs font-medium text-[#111827] dark:text-[#F0F3F7] transition-colors cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3 shrink-0" />
+                      <span>Restart Engine</span>
+                    </button>
+                  </div>
                 ) : engineLines.length === 0 ? (
                   <div className="flex items-center justify-center gap-2 py-6 text-xs text-[#6B7280] dark:text-[#8B949E]">
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1607,10 +1684,10 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
                             ? `Play ${line.pvSan[0]} on the board`
                             : undefined
                         }
-                        className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left hover:bg-[#F2F4F1] dark:hover:bg-[#1F2630] disabled:hover:bg-transparent transition-colors cursor-pointer disabled:cursor-default group"
+                        className="w-full flex items-center gap-2 px-2 py-2 rounded-lg text-left hover:bg-[#F2F4F1] dark:hover:bg-[#1F2630] disabled:hover:bg-transparent transition-colors cursor-pointer disabled:cursor-default group"
                       >
                         <span
-                          className={`w-12 text-center py-0.5 rounded text-[11px] font-mono font-semibold tabular-nums shrink-0 ${
+                          className={`w-12 text-center py-1 rounded text-[11px] font-mono font-semibold tabular-nums shrink-0 ${
                             whiteLead
                               ? 'bg-[#ECEEEB] text-[#111827] dark:bg-[#E6EDF3] dark:text-[#0E1116]'
                               : 'bg-[#2A2D32] text-[#F3F4F1] dark:bg-[#0D1117] dark:text-[#E6EDF3] ring-1 ring-white/10'
@@ -1630,7 +1707,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
 
             {/* 3. Game Review Strip (Available whenever >= 2 main-line moves exist) */}
             {(mainLineIds.length >= 3 || headerSummary || hasCompletedReview || isReviewing) && (
-              <div className="px-4 py-3 border-b border-[#ECEEEB] dark:border-[#242B35] space-y-2.5">
+              <div className="px-4 py-3 border-b border-[#ECEEEB] dark:border-[#242B35] flex flex-col gap-3">
                 {headerSummary && (
                   <p className="text-xs font-medium text-[#374151] dark:text-[#C9D1D9] truncate">
                     {headerSummary}
@@ -1638,9 +1715,9 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
                 )}
 
                 {isReviewing ? (
-                  <div className="space-y-1.5">
+                  <div className="flex flex-col gap-2">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="inline-flex items-center gap-1.5 font-medium text-[#111827] dark:text-[#F0F3F7] tabular-nums">
+                      <span className="inline-flex items-center gap-2 font-medium text-[#111827] dark:text-[#F0F3F7] tabular-nums">
                         <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2F6F4E] dark:text-emerald-400" />
                         Reviewing move {reviewProgress.done} / {reviewProgress.total}
                       </span>
@@ -1667,7 +1744,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
                     </div>
                   </div>
                 ) : hasCompletedReview ? (
-                  <div className="space-y-2.5">
+                  <div className="flex flex-col gap-3">
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">
                         Game Review
@@ -1686,10 +1763,10 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
                       activeNodeId={currentNodeId}
                       onSelectNode={setCurrentNodeId}
                     />
-                    <div className="flex items-center justify-between gap-2 text-xs min-h-[20px] pt-0.5">
+                    <div className="flex items-center justify-between gap-2 text-xs min-h-[20px] pt-1">
                       {currentNode.review?.classification ? (
                         <>
-                          <span className="inline-flex items-center gap-1.5 min-w-0">
+                          <span className="inline-flex items-center gap-2 min-w-0">
                             <MoveBadgeGlyph
                               classification={currentNode.review.classification}
                               sizeClass="w-4 h-4 text-[9px]"
@@ -1736,7 +1813,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
                       type="button"
                       onClick={handleStartGameReview}
                       disabled={engineStatus === 'loading' || engineStatus === 'error' || mainLineIds.length < 2}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#2F6F4E] hover:bg-[#275D41] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45"
+                      className="px-3 py-2 rounded-lg bg-[#2F6F4E] hover:bg-[#275D41] text-white text-xs font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
                       Review Game
@@ -1747,9 +1824,9 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
             )}
 
             {/* 4. Scrubber & Action Footer */}
-            <div className="px-4 py-3 space-y-3">
+            <div className="px-4 py-3 flex flex-col gap-3">
               {/* Ply Scrubber */}
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-4 gap-2">
                 <button
                   type="button"
                   onClick={goStart}
@@ -1793,7 +1870,7 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
               </div>
 
               {/* Quick Actions */}
-              <div className="grid grid-cols-[repeat(4,minmax(0,1fr))_auto] gap-1.5 items-center">
+              <div className="grid grid-cols-[repeat(4,minmax(0,1fr))_auto] gap-2 items-center">
                 <button
                   type="button"
                   onClick={handleTakeback}
@@ -1847,11 +1924,23 @@ export const AnalysisWorkspace: React.FC<AnalysisWorkspaceProps> = React.memo(({
                   lastMove={lastMove}
                   filenamePrefix="tactica-analysis"
                   onAnalyze={() => setPanelTab('analyze')}
+                  onPlayVsBot={onPlayFromFen ? () => onPlayFromFen(currentFen) : undefined}
                   compact
                   align="right"
                   direction="up"
                 />
               </div>
+
+              {onPlayFromFen && !positionMeta.isTerminal && (
+                <button
+                  type="button"
+                  onClick={() => onPlayFromFen(currentFen)}
+                  className="w-full py-2 px-3 rounded-lg border border-[#E4E7EC] dark:border-[#2A323E] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] text-xs font-medium text-[#111827] dark:text-[#F0F3F7] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Bot className="w-4 h-4 text-[#2F6F4E] dark:text-emerald-400 shrink-0" />
+                  <span>Play vs. Bot from here</span>
+                </button>
+              )}
 
             </div>
           </div>

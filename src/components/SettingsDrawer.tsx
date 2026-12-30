@@ -54,6 +54,7 @@ interface SettingsDrawerProps {
   confirmPromotion: boolean;
   autoQueen: boolean;
   premovesEnabled: boolean;
+  victoryAnimations?: boolean;
   onClose: () => void;
   onThemeChange: (theme: 'light' | 'dark') => void;
   onBoardStyleChange: (style: BoardStyle) => void;
@@ -66,6 +67,7 @@ interface SettingsDrawerProps {
   onConfirmPromotionChange: (enabled: boolean) => void;
   onAutoQueenChange: (enabled: boolean) => void;
   onPremovesChange: (enabled: boolean) => void;
+  onVictoryAnimationsChange?: (enabled: boolean) => void;
   onExportBackup: () => string;
   onImportBackup: (rawJson: string) => void;
   updater?: DesktopUpdaterState;
@@ -105,6 +107,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
   confirmPromotion,
   autoQueen,
   premovesEnabled,
+  victoryAnimations = true,
   onClose,
   onThemeChange,
   onBoardStyleChange,
@@ -117,6 +120,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
   onConfirmPromotionChange,
   onAutoQueenChange,
   onPremovesChange,
+  onVictoryAnimationsChange,
   onExportBackup,
   onImportBackup,
   updater,
@@ -329,9 +333,9 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto modern-scrollbar px-6 py-5 space-y-6">
+        <div className="flex-1 overflow-y-auto modern-scrollbar px-6 py-4 flex flex-col gap-6">
           {/* 1. Appearance (Light / Dark) */}
-          <section className="space-y-2.5">
+          <section className="flex flex-col gap-3">
             <h3 className="text-xs font-medium text-[#525866] dark:text-[#8B949E]">
               Appearance
             </h3>
@@ -350,7 +354,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
           <div className="h-px bg-[#E9ECEF] dark:bg-[#262C36]" />
 
           {/* 2. Board Theme (Green | Brown | Blue) */}
-          <section className="space-y-2.5">
+          <section className="flex flex-col gap-3">
             <h3 className="text-xs font-medium text-[#525866] dark:text-[#8B949E]">
               Board Theme
             </h3>
@@ -370,7 +374,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
                     onClick={() => {
                       onBoardStyleChange(opt.value);
                     }}
-                    className={`flex flex-col items-center gap-2 p-2.5 rounded-xl border text-xs font-medium transition-all cursor-pointer ${
+                    className={`flex flex-col items-center gap-2 p-3 rounded-xl border text-xs font-medium transition-all cursor-pointer ${
                       active
                         ? 'border-[#2F6F4E] dark:border-emerald-400 bg-[#2F6F4E]/8 dark:bg-emerald-400/10 text-[#111827] dark:text-[#F0F3F7]'
                         : 'border-[#E4E7EC] dark:border-[#262C36] text-[#525866] dark:text-[#8B949E] hover:border-[#9CA3AF] dark:hover:border-[#484F58]'
@@ -393,7 +397,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
             </div>
 
             {/* Piece Set Picker (Default + 7 community SVG packs) */}
-            <div className="pt-2.5 border-t border-[#ECEEEB] dark:border-[#242B35] space-y-2">
+            <div className="pt-3 border-t border-[#ECEEEB] dark:border-[#242B35] flex flex-col gap-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-[#111827] dark:text-[#E6EDF3]">
                   Piece Set
@@ -405,7 +409,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
               <div
                 role="radiogroup"
                 aria-label="Piece set"
-                className="grid grid-cols-4 gap-1.5"
+                className="grid grid-cols-4 gap-2"
               >
                 {PIECE_SET_OPTIONS.map((opt) => {
                   const active = pieceSet === opt.value;
@@ -416,7 +420,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
                       role="radio"
                       aria-checked={active}
                       onClick={() => onPieceSetChange(opt.value)}
-                      className={`flex flex-col items-center gap-1 p-1.5 rounded-xl border text-[10.5px] font-medium transition-colors cursor-pointer ${
+                      className={`flex flex-col items-center gap-1 p-2 rounded-xl border text-[10.5px] font-medium transition-colors cursor-pointer ${
                         active
                           ? 'border-[#2F6F4E] dark:border-emerald-400 bg-[#2F6F4E]/8 dark:bg-emerald-400/10 text-[#111827] dark:text-[#F0F3F7]'
                           : 'border-[#E4E7EC] dark:border-[#262C36] text-[#525866] dark:text-[#8B949E] hover:border-[#9CA3AF] dark:hover:border-[#484F58]'
@@ -442,7 +446,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
             </div>
 
             {/* Board Size Preset (Viewport-aware auto-fill scaling) */}
-            <div className="pt-2.5 border-t border-[#ECEEEB] dark:border-[#242B35] space-y-2">
+            <div className="pt-3 border-t border-[#ECEEEB] dark:border-[#242B35] flex flex-col gap-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-[#111827] dark:text-[#E6EDF3]">
                   Board Size
@@ -470,7 +474,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
               />
             </div>
 
-            <div className="pt-2.5 border-t border-[#ECEEEB] dark:border-[#242B35] space-y-2.5">
+            <div className="pt-3 border-t border-[#ECEEEB] dark:border-[#242B35] flex flex-col gap-3">
               <div>
                 <ToggleSwitch
                   label="Auto-Queen"
@@ -498,24 +502,38 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
                 </p>
               </div>
 
-              <div>
+              <div className="flex flex-col gap-1">
                 <ToggleSwitch
                   label="Premoves"
                   checked={premovesEnabled}
                   onChange={() => onPremovesChange(!premovesEnabled)}
                   compact
                 />
-                <p className="text-[11px] text-[#6B7280] dark:text-[#8B949E] px-1 mt-0.5 leading-snug">
+                <p className="text-[11px] text-[#6B7280] dark:text-[#8B949E] px-1 leading-snug">
                   Queue one or more moves ahead during Bot games while waiting for the bot to move.
                 </p>
               </div>
+
+              {onVictoryAnimationsChange && (
+                <div className="flex flex-col gap-1">
+                  <ToggleSwitch
+                    label="Victory Animations"
+                    checked={victoryAnimations}
+                    onChange={() => onVictoryAnimationsChange(!victoryAnimations)}
+                    compact
+                  />
+                  <p className="text-[11px] text-[#6B7280] dark:text-[#8B949E] px-1 leading-snug">
+                    Subtle emerald glow on checkmate and win (respects reduced-motion).
+                  </p>
+                </div>
+              )}
             </div>
           </section>
 
           <div className="h-px bg-[#E9ECEF] dark:bg-[#262C36]" />
 
           {/* Practice Goals (Daily Goal & Streak toggle) */}
-          <section className="space-y-3">
+          <section className="flex flex-col gap-3">
             <h3 className="text-xs font-medium text-[#525866] dark:text-[#8B949E]">
               Practice Goals
             </h3>
@@ -532,8 +550,8 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
             </div>
 
             {showDailyGoal && (
-              <div className="pt-2 border-t border-[#ECEEEB] dark:border-[#242B35] space-y-2 animate-dropdown-in">
-                <div className="flex items-center justify-between text-xs px-0.5">
+              <div className="pt-2 border-t border-[#ECEEEB] dark:border-[#242B35] flex flex-col gap-2 animate-dropdown-in">
+                <div className="flex items-center justify-between text-xs px-1">
                   <span className="font-medium text-[#111827] dark:text-[#E6EDF3]">
                     Daily Puzzle Goal
                   </span>
@@ -560,7 +578,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
           <div className="h-px bg-[#E9ECEF] dark:bg-[#262C36]" />
 
           {/* 3. Volume Mixer */}
-          <section className="space-y-4">
+          <section className="flex flex-col gap-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-xs font-medium text-[#525866] dark:text-[#8B949E]">
                 Volume Mixer
@@ -582,7 +600,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
                   type="button"
                   onClick={() => updateChannel('muted', !volumeSettings.muted)}
                   aria-pressed={volumeSettings.muted}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-2 px-3 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
                     volumeSettings.muted
                       ? 'bg-rose-500/12 border-rose-500/35 text-rose-700 dark:text-rose-300'
                       : 'border-[#E4E7EC] dark:border-[#30363D] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D]'
@@ -599,7 +617,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
             </div>
 
             {/* Master Slider */}
-            <div className="space-y-1.5">
+            <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between text-xs">
                 <label
                   htmlFor="vol-master"
@@ -635,14 +653,14 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
 
             {/* Per-Category Mixer Channels */}
             <div
-              className={`space-y-3.5 pt-2 border-t border-[#ECEEEB] dark:border-[#242B35] transition-opacity ${
+              className={`flex flex-col gap-4 pt-2 border-t border-[#ECEEEB] dark:border-[#242B35] transition-opacity ${
                 volumeSettings.muted ? 'opacity-45' : 'opacity-100'
               }`}
             >
               {MIXER_CHANNELS.map((ch) => {
                 const pct = Math.round(volumeSettings[ch.key] * 100);
                 return (
-                  <div key={ch.key} className="space-y-1">
+                  <div key={ch.key} className="flex flex-col gap-1">
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <div className="min-w-0">
                         <label
@@ -693,7 +711,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
 
             {/* Haptic Feedback Toggle (hidden when vibration is unsupported) */}
             {hapticsSupported && (
-              <div className="pt-2.5 border-t border-[#ECEEEB] dark:border-[#242B35]">
+              <div className="pt-3 border-t border-[#ECEEEB] dark:border-[#242B35]">
                 <ToggleSwitch
                   label="Haptic Feedback"
                   checked={hapticsEnabled}
@@ -710,9 +728,9 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
           <div className="h-px bg-[#E9ECEF] dark:bg-[#262C36]" />
 
           {/* 3.5. Engine Cache (Stockfish 19 Full) */}
-          <section className="space-y-3">
+          <section className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-2">
                 <Cpu className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-emerald-400" />
                 <h3 className="text-xs font-medium text-[#525866] dark:text-[#8B949E]">
                   Manage Engine Cache
@@ -729,9 +747,9 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
             </p>
 
             {engineDownloading ? (
-              <div className="space-y-2 rounded-lg border border-[#E4E7EC] dark:border-[#262C36] bg-[#F6F7F5] dark:bg-[#0E1116] p-2.5">
+              <div className="flex flex-col gap-2 rounded-lg border border-[#E4E7EC] dark:border-[#262C36] bg-[#F6F7F5] dark:bg-[#0E1116] p-3">
                 <div className="flex items-center justify-between text-[11px] text-[#525866] dark:text-[#8B949E] tabular-nums">
-                  <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-flex items-center gap-2">
                     <Loader2 className="w-3 h-3 animate-spin text-[#2F6F4E] dark:text-emerald-400" />
                     {engineProgress.percent >= 100 ? 'Verifying...' : 'Downloading Full...'}
                   </span>
@@ -749,7 +767,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
                 <button
                   type="button"
                   onClick={() => engineAbortRef.current?.abort()}
-                  className="w-full py-1.5 px-3 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-white dark:bg-[#161B22] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] text-[11px] font-medium text-[#374151] dark:text-[#C9D1D9] cursor-pointer"
+                  className="w-full py-2 px-3 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-white dark:bg-[#161B22] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] text-[11px] font-medium text-[#374151] dark:text-[#C9D1D9] cursor-pointer"
                 >
                   Cancel Download
                 </button>
@@ -761,7 +779,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
                   onClick={() => {
                     void handleEngineDownload();
                   }}
-                  className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-white dark:bg-[#0E1116] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] text-xs font-medium transition-colors cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-white dark:bg-[#0E1116] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] text-xs font-medium transition-colors cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>Re-download</span>
@@ -770,7 +788,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
                   type="button"
                   onClick={deleteEngineConfirm.trigger}
                   onBlur={deleteEngineConfirm.disarm}
-                  className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                  className={`inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
                     deleteEngineConfirm.armed
                       ? 'border-rose-500/50 bg-rose-500/12 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20'
                       : 'border-[#D8DDE4] dark:border-[#30363D] bg-white dark:bg-[#0E1116] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] text-[#374151] dark:text-[#C9D1D9]'
@@ -786,7 +804,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
                 onClick={() => {
                   void handleEngineDownload();
                 }}
-                className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#2F6F4E] hover:bg-[#275C41] dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg bg-[#2F6F4E] hover:bg-[#275C41] dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Download Stockfish Full (~95 MB)</span>
@@ -803,7 +821,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
           <div className="h-px bg-[#E9ECEF] dark:bg-[#262C36]" />
 
           {/* 4. Data & Backup */}
-          <section className="space-y-3">
+          <section className="flex flex-col gap-3">
             <div>
               <h3 className="text-xs font-medium text-[#525866] dark:text-[#8B949E]">
                 Data & Backup
@@ -817,7 +835,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
               <button
                 type="button"
                 onClick={handleDownloadBackup}
-                className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#2F6F4E] hover:bg-[#275C41] dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg bg-[#2F6F4E] hover:bg-[#275C41] dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Export JSON</span>
@@ -827,7 +845,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
                 onClick={() => {
                   void handleCopyBackup();
                 }}
-                className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-white dark:bg-[#0E1116] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] text-xs font-medium transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-white dark:bg-[#0E1116] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] text-xs font-medium transition-colors cursor-pointer"
               >
                 {copiedBackup ? (
                   <Check className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-emerald-400" />
@@ -842,7 +860,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-white dark:bg-[#0E1116] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] text-xs font-medium transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-white dark:bg-[#0E1116] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] text-xs font-medium transition-colors cursor-pointer"
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span>Import File</span>
@@ -853,7 +871,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
                   setShowPasteBox((v) => !v);
                   setBackupFeedback(null);
                 }}
-                className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-white dark:bg-[#0E1116] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] text-xs font-medium transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-white dark:bg-[#0E1116] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] text-[#111827] dark:text-[#F0F3F7] text-xs font-medium transition-colors cursor-pointer"
               >
                 <span>{showPasteBox ? 'Hide Paste' : 'Paste JSON'}</span>
               </button>
@@ -867,18 +885,18 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
             </div>
 
             {showPasteBox && (
-              <div className="space-y-2 pt-1">
+              <div className="flex flex-col gap-2 pt-1">
                 <textarea
                   value={pasteText}
                   onChange={(e) => setPasteText(e.target.value)}
                   rows={4}
                   placeholder='{"app":"tactica","version":1,...}'
-                  className="w-full rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-[#F6F7F5] dark:bg-[#0E1116] px-2.5 py-2 text-[11px] font-mono text-[#111827] dark:text-[#E6EDF3] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-emerald-600/40 resize-y"
+                  className="w-full rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-[#F6F7F5] dark:bg-[#0E1116] px-3 py-2 text-[11px] font-mono text-[#111827] dark:text-[#E6EDF3] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-emerald-600/40 resize-y"
                 />
                 <button
                   type="button"
                   onClick={() => applyImportJson(pasteText)}
-                  className="w-full py-1.5 px-3 rounded-lg bg-[#111827] hover:bg-[#1F2937] dark:bg-[#21262D] dark:hover:bg-[#30363D] text-white text-xs font-medium transition-colors cursor-pointer"
+                  className="w-full py-2 px-3 rounded-lg bg-[#111827] hover:bg-[#1F2937] dark:bg-[#21262D] dark:hover:bg-[#30363D] text-white text-xs font-medium transition-colors cursor-pointer"
                 >
                   Restore from Pasted JSON
                 </button>
@@ -888,7 +906,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
             {backupFeedback && (
               <p
                 role="status"
-                className={`text-[11px] leading-snug px-2.5 py-2 rounded-lg border ${
+                className={`text-[11px] leading-snug px-3 py-2 rounded-lg border ${
                   backupFeedback.kind === 'success'
                     ? 'bg-emerald-500/10 border-emerald-500/25 text-[#1F5137] dark:text-emerald-300'
                     : 'bg-rose-500/10 border-rose-500/25 text-rose-700 dark:text-rose-300'
@@ -901,7 +919,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
             {updater?.isDesktop ? (
               <>
                 <div className="h-px bg-[#E9ECEF] dark:bg-[#262C36] my-1" />
-                <div className="space-y-2.5 pt-1">
+                <div className="flex flex-col gap-3 pt-1">
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-medium text-[#525866] dark:text-[#8B949E]">
                       App Updates
@@ -914,32 +932,39 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
                   </div>
 
                   {updater.status === 'available' && (
-                    <div className="space-y-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2.5">
-                      <p className="text-[11px] font-medium text-[#1F5137] dark:text-emerald-300">
+                    <div className="flex flex-col gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3">
+                      <p className="text-xs font-medium text-[#1F5137] dark:text-emerald-300">
                         Tactica v{updater.availableVersion} is available.
                       </p>
-                      {updater.releaseNotes && (
-                        <p className="text-[11px] text-[#374151] dark:text-[#C9D1D9] line-clamp-4 whitespace-pre-line">
-                          {updater.releaseNotes}
-                        </p>
-                      )}
+                      <p className="text-[11px] text-[#374151] dark:text-[#C9D1D9]">
+                        Visit{' '}
+                        <a
+                          href="https://github.com/OfficialSolar/Tactica/releases"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="font-medium underline text-[#1F5137] dark:text-emerald-300 hover:opacity-80"
+                        >
+                          OfficialSolar/Tactica
+                        </a>{' '}
+                        for patch notes.
+                      </p>
                       <button
                         type="button"
                         onClick={() => {
                           void updater.downloadAndInstall();
                         }}
-                        className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#2F6F4E] hover:bg-[#275C41] dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer"
+                        className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg bg-[#2F6F4E] hover:bg-[#275C41] dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer"
                       >
-                        <Download className="w-3.5 h-3.5" />
+                        <Download className="w-4 h-4 shrink-0" />
                         <span>Download & Install</span>
                       </button>
                     </div>
                   )}
 
                   {updater.status === 'downloading' && (
-                    <div className="space-y-1.5 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-[#F6F7F5] dark:bg-[#0E1116] p-2.5">
+                    <div className="flex flex-col gap-2 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-[#F6F7F5] dark:bg-[#0E1116] p-3">
                       <div className="flex items-center justify-between text-[11px] text-[#111827] dark:text-[#F0F3F7]">
-                        <span className="inline-flex items-center gap-1.5">
+                        <span className="inline-flex items-center gap-2">
                           <RefreshCw className="w-3 h-3 animate-spin text-[#2F6F4E] dark:text-emerald-400" />
                           <span>Downloading update…</span>
                         </span>
@@ -972,7 +997,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
                       onClick={() => {
                         void updater.restartApp();
                       }}
-                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#2F6F4E] hover:bg-[#275C41] dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer"
+                      className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg bg-[#2F6F4E] hover:bg-[#275C41] dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                       <span>Restart to Finish Update</span>
@@ -986,7 +1011,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
                       onClick={() => {
                         void updater.checkForUpdates({ silent: false });
                       }}
-                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-white dark:bg-[#0E1116] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] disabled:opacity-60 disabled:cursor-not-allowed text-[#111827] dark:text-[#F0F3F7] text-xs font-medium transition-colors cursor-pointer"
+                      className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg border border-[#D8DDE4] dark:border-[#30363D] bg-white dark:bg-[#0E1116] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] disabled:opacity-60 disabled:cursor-not-allowed text-[#111827] dark:text-[#F0F3F7] text-xs font-medium transition-colors cursor-pointer"
                     >
                       <RefreshCw
                         className={`w-3.5 h-3.5 ${updater.status === 'checking' ? 'animate-spin' : ''}`}
@@ -1009,7 +1034,7 @@ export const SettingsDrawer = React.memo<SettingsDrawerProps>(({
                   {updater.status === 'error' && updater.errorMessage && (
                     <p
                       role="status"
-                      className="text-[11px] leading-snug px-2.5 py-2 rounded-lg border bg-rose-500/10 border-rose-500/25 text-rose-700 dark:text-rose-300"
+                      className="text-[11px] leading-snug px-3 py-2 rounded-lg border bg-rose-500/10 border-rose-500/25 text-rose-700 dark:text-rose-300"
                     >
                       {updater.errorMessage}
                     </p>

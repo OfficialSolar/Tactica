@@ -254,8 +254,9 @@ export const OPENING_LESSONS: OpeningLineLesson[] = [
       },
       {
         san: 'g6',
-        note: 'Launch the Dragon fianchetto to unleash the g7 bishop straight down the h8–a1 diagonal.',
-        arrows: [{ from: 'g7', to: 'a1', color: 'emerald', opacity: 0.75 }],
+        note: 'Launch the Dragon fianchetto to prepare …Bg7 and fire straight down the h8–a1 diagonal.',
+        arrows: [{ from: 'f8', to: 'g7', color: 'emerald', opacity: 0.75 }],
+        squareHighlights: [{ square: 'g7', color: 'sky' }],
       },
     ],
   },
@@ -781,6 +782,647 @@ export const OPENING_LESSONS: OpeningLineLesson[] = [
         san: 'c5',
         note: 'Challenge White’s d4 pawn from the other flank to maximize piece activity and central tension.',
         arrows: [{ from: 'c5', to: 'd4', color: 'emerald' }],
+      },
+    ],
+  },
+  {
+    id: 'op-four-knights-white',
+    openingName: 'Four Knights Game',
+    variationName: 'Spanish Variation',
+    side: 'w',
+    difficulty: 'easy',
+    summary: 'Classical symmetrical development bringing all four knights out before contesting the center with Bb5 and O-O.',
+    moves: [
+      {
+        san: 'e4',
+        note: 'Occupy the center and open lines for your queen and light-squared bishop.',
+        squareHighlights: [
+          { square: 'd5', color: 'emerald' },
+          { square: 'f5', color: 'emerald' },
+        ],
+      },
+      {
+        san: 'e5',
+        note: 'Black claims an equal foothold in the center.',
+      },
+      {
+        san: 'Nf3',
+        note: 'Develop with tempo against Black’s e5 pawn.',
+        arrows: [{ from: 'f3', to: 'e5', color: 'amber', opacity: 0.75 }],
+      },
+      {
+        san: 'Nc6',
+        note: 'Black guards e5 with harmonious queenside development.',
+      },
+      {
+        san: 'Nc3',
+        note: 'Develop your second knight toward the center while solidly defending e4.',
+      },
+      {
+        san: 'Nf6',
+        note: 'Black completes the Four Knights formation and pressures e4.',
+        arrows: [{ from: 'f6', to: 'e4', color: 'amber', opacity: 0.75 }],
+      },
+      {
+        san: 'Bb5',
+        note: 'The Spanish Four Knights: pin or pressure the c6 defender of e5 and clear the way to castle.',
+        arrows: [
+          { from: 'b5', to: 'c6', color: 'emerald' },
+          { from: 'c6', to: 'e5', color: 'amber', opacity: 0.65 },
+        ],
+      },
+      {
+        san: 'Bb4',
+        note: 'Black mirrors your bishop pin, keeping the game dynamically balanced.',
+        arrows: [{ from: 'b4', to: 'c3', color: 'amber', opacity: 0.7 }],
+      },
+      {
+        san: 'O-O',
+        note: 'Secure your king early and prepare Re1 or Nd5 to create practical pressure.',
+        squareHighlights: [{ square: 'g1', color: 'emerald' }],
+      },
+    ],
+  },
+  {
+    id: 'op-kings-gambit-white',
+    openingName: "King's Gambit",
+    variationName: 'Modern Abbazia',
+    side: 'w',
+    difficulty: 'hard',
+    summary: 'Offer the f-pawn on move two to deflect Black’s center, open the f-file, and seize a rapid attacking lead.',
+    moves: [
+      {
+        san: 'e4',
+        note: 'Take central space and open diagonals for quick kingside development.',
+      },
+      {
+        san: 'e5',
+        note: 'Black meets your central claim directly.',
+      },
+      {
+        san: 'f4',
+        note: 'The romantic King’s Gambit! Offer a wing pawn to lure Black’s e5 pawn away from the center.',
+        arrows: [{ from: 'f4', to: 'e5', color: 'emerald' }],
+      },
+      {
+        san: 'exf4',
+        note: 'Black accepts the gambit, opening the f-file toward Black’s own f7 square.',
+      },
+      {
+        san: 'Nf3',
+        note: 'Stop the …Qh4+ check immediately while accelerating kingside development.',
+        squareHighlights: [{ square: 'h4', color: 'sky' }],
+      },
+      {
+        san: 'd5',
+        note: 'Black’s most principled counter-blow: strike back in the center right away.',
+        arrows: [{ from: 'd5', to: 'e4', color: 'amber', opacity: 0.75 }],
+      },
+      {
+        san: 'exd5',
+        note: 'Accept the pawn trade to open the e-file and keep Black’s king exposed.',
+      },
+      {
+        san: 'Nf6',
+        note: 'Black develops and targets your advanced d5 pawn.',
+        arrows: [{ from: 'f6', to: 'd5', color: 'amber', opacity: 0.75 }],
+      },
+      {
+        san: 'Bc4',
+        note: 'Develop actively toward the weak f7 square and get ready to castle into an open f-file attack.',
+        arrows: [{ from: 'c4', to: 'f7', color: 'emerald' }],
+        squareHighlights: [{ square: 'f7', color: 'rose' }],
+      },
+    ],
+  },
+  {
+    id: 'op-catalan-white',
+    openingName: 'Catalan Opening',
+    variationName: 'Open Main Line',
+    side: 'w',
+    difficulty: 'hard',
+    summary: 'Combine Queen’s Gambit space with a fierce g2 fianchetto that radiates long-term pressure down the h1–a8 diagonal.',
+    moves: [
+      {
+        san: 'd4',
+        note: 'Occupy the center and keep control over e5.',
+      },
+      {
+        san: 'Nf6',
+        note: 'Black develops flexibly while preventing an immediate e4.',
+      },
+      {
+        san: 'c4',
+        note: 'Claim queenside space and challenge the d5 square.',
+      },
+      {
+        san: 'e6',
+        note: 'Black opens the dark-squared bishop and prepares …d5.',
+      },
+      {
+        san: 'g3',
+        note: 'The Catalan signature: prepare to fianchetto your light-squared bishop onto the long diagonal.',
+        squareHighlights: [{ square: 'g2', color: 'sky' }],
+      },
+      {
+        san: 'd5',
+        note: 'Black stakes a classical central claim.',
+      },
+      {
+        san: 'Bg2',
+        note: 'Place the bishop on the monster h1–a8 diagonal eyeing d5, c6, and b7.',
+        arrows: [{ from: 'g2', to: 'd5', color: 'emerald', opacity: 0.75 }],
+      },
+      {
+        san: 'dxc4',
+        note: 'Black accepts the Open Catalan pawn, testing your long-diagonal compensation.',
+      },
+      {
+        san: 'Nf3',
+        note: 'Develop smoothly toward the center, keeping e5 covered while preparing O-O and regaining c4 on your terms.',
+        arrows: [{ from: 'g2', to: 'b7', color: 'emerald', opacity: 0.6 }],
+        squareHighlights: [{ square: 'e5', color: 'emerald' }],
+      },
+    ],
+  },
+  {
+    id: 'op-jobava-london-white',
+    openingName: 'Jobava London',
+    variationName: 'Dynamic Nb5',
+    side: 'w',
+    difficulty: 'medium',
+    summary: 'Pair the London bishop on f4 with an aggressive Nc3 knight to threaten Nb5 and target c7 immediately.',
+    moves: [
+      {
+        san: 'd4',
+        note: 'Control the center and open the diagonal for your dark-squared bishop.',
+      },
+      {
+        san: 'd5',
+        note: 'Black stakes an equal foothold in the center.',
+      },
+      {
+        san: 'Nc3',
+        note: 'The Jobava twist! Instead of c3, bring the knight out actively to support e4 and eye b5.',
+        arrows: [{ from: 'c3', to: 'b5', color: 'sky', opacity: 0.75 }],
+      },
+      {
+        san: 'Nf6',
+        note: 'Black develops smoothly and controls e4.',
+      },
+      {
+        san: 'Bf4',
+        note: 'Deploy the dark-squared bishop directly at Black’s c7 square.',
+        arrows: [{ from: 'f4', to: 'c7', color: 'emerald', opacity: 0.75 }],
+        squareHighlights: [{ square: 'c7', color: 'rose' }],
+      },
+      {
+        san: 'e6',
+        note: 'Black opens the f8 bishop, leaving the b5–c7 invasion route open for a moment.',
+      },
+      {
+        san: 'Nb5',
+        note: 'Strike immediately! Attack c7 with both knight and bishop, forcing Black onto the defensive.',
+        arrows: [
+          { from: 'b5', to: 'c7', color: 'emerald' },
+          { from: 'f4', to: 'c7', color: 'emerald', opacity: 0.75 },
+        ],
+      },
+      {
+        san: 'Na6',
+        note: 'Black defends c7 awkwardly by parking the knight on the rim.',
+      },
+      {
+        san: 'e3',
+        note: 'Solidify your bishop chain and prepare Nf3, c4, or a timely kingside attack while Black untangles.',
+        squareHighlights: [{ square: 'a6', color: 'amber' }],
+      },
+    ],
+  },
+  {
+    id: 'op-evans-gambit-white',
+    openingName: 'Evans Gambit',
+    variationName: 'Accepted Main Line',
+    side: 'w',
+    difficulty: 'medium',
+    summary: 'Sacrifice the b-pawn with tempo to build a massive c3–d4 pawn center and launch lightning-fast development.',
+    moves: [
+      {
+        san: 'e4',
+        note: 'Claim central space and open paths for your minor pieces.',
+      },
+      {
+        san: 'e5',
+        note: 'Black matches your central pawn.',
+      },
+      {
+        san: 'Nf3',
+        note: 'Develop with tempo by hitting e5.',
+      },
+      {
+        san: 'Nc6',
+        note: 'Black defends e5 solidly.',
+      },
+      {
+        san: 'Bc4',
+        note: 'Target Black’s tender f7 square right away.',
+        arrows: [{ from: 'c4', to: 'f7', color: 'emerald' }],
+      },
+      {
+        san: 'Bc5',
+        note: 'Black mirrors your bishop development on the active diagonal.',
+      },
+      {
+        san: 'b4',
+        note: 'The Evans Gambit! Deflect Black’s bishop off c5 to gain vital tempi for your central steamroller.',
+        arrows: [{ from: 'b4', to: 'c5', color: 'emerald' }],
+      },
+      {
+        san: 'Bxb4',
+        note: 'Black grabs the offered pawn, allowing your next tempo strike.',
+      },
+      {
+        san: 'c3',
+        note: 'Attack the bishop again while preparing a crushing d4 center push and a deadly Qb3/O-O attack.',
+        arrows: [{ from: 'c3', to: 'b4', color: 'emerald' }],
+        squareHighlights: [{ square: 'd4', color: 'sky' }],
+      },
+    ],
+  },
+  {
+    id: 'op-kia-white',
+    openingName: "King's Indian Attack",
+    variationName: 'Flexible Setup',
+    side: 'w',
+    difficulty: 'medium',
+    summary: 'A universal attacking system pairing a kingside fianchetto with rapid castling and a thematic e4–e5 launch.',
+    moves: [
+      {
+        san: 'Nf3',
+        note: 'Keep your central options completely flexible while fighting for e5 and d4.',
+      },
+      {
+        san: 'd5',
+        note: 'Black stakes a classical claim in the center.',
+      },
+      {
+        san: 'g3',
+        note: 'Prepare the kingside fianchetto that anchors the entire King’s Indian Attack.',
+        squareHighlights: [{ square: 'g2', color: 'sky' }],
+      },
+      {
+        san: 'Nf6',
+        note: 'Black develops the kingside knight naturally.',
+      },
+      {
+        san: 'Bg2',
+        note: 'Your bishop sweeps the long light-squared diagonal and guards your future king shelter.',
+        arrows: [{ from: 'g2', to: 'd5', color: 'emerald', opacity: 0.7 }],
+      },
+      {
+        san: 'e6',
+        note: 'Black builds a solid central base and readies …Be7 and castling.',
+      },
+      {
+        san: 'O-O',
+        note: 'Tuck your king away early so your central and kingside play runs without risk.',
+        squareHighlights: [{ square: 'g1', color: 'emerald' }],
+      },
+      {
+        san: 'Be7',
+        note: 'Black continues harmonious kingside development.',
+      },
+      {
+        san: 'd3',
+        note: 'Prevent …d4 clamps and prepare Nbd2 followed by the thematic e4 push.',
+        arrows: [{ from: 'e2', to: 'e4', color: 'sky', opacity: 0.75 }],
+      },
+    ],
+  },
+  {
+    id: 'op-caro-kann-classical-black',
+    openingName: 'Caro-Kann Defense',
+    variationName: 'Classical Variation',
+    side: 'b',
+    difficulty: 'medium',
+    summary: 'Trade central pawns cleanly, deploy your light-squared bishop to f5 before closing with …e6, and maintain rock-solid structure.',
+    moves: [
+      {
+        san: 'e4',
+        note: 'White opens with the king pawn.',
+      },
+      {
+        san: 'c6',
+        note: 'Prepare …d5 with pawn support while keeping the c8 bishop free.',
+      },
+      {
+        san: 'd4',
+        note: 'White constructs a broad pawn center.',
+      },
+      {
+        san: 'd5',
+        note: 'Challenge White’s e4 pawn directly.',
+        arrows: [{ from: 'd5', to: 'e4', color: 'emerald' }],
+      },
+      {
+        san: 'Nc3',
+        note: 'White defends e4 and keeps tension in the center.',
+      },
+      {
+        san: 'dxe4',
+        note: 'Release the tension to clear the d5 square and simplify into your preferred structure.',
+      },
+      {
+        san: 'Nxe4',
+        note: 'White recaptures centrally with the knight.',
+      },
+      {
+        san: 'Bf5',
+        note: 'The Classical Caro-Kann signature! Develop your bishop with tempo by attacking the e4 knight.',
+        arrows: [{ from: 'f5', to: 'e4', color: 'emerald' }],
+      },
+      {
+        san: 'Ng3',
+        note: 'White retreats the knight while kicking your bishop.',
+        arrows: [{ from: 'g3', to: 'f5', color: 'amber', opacity: 0.75 }],
+      },
+      {
+        san: 'Bg6',
+        note: 'Tuck your bishop safely onto the active g6–b1 diagonal where it can’t be trapped and remains super useful.',
+        arrows: [{ from: 'g6', to: 'b1', color: 'emerald', opacity: 0.75 }],
+      },
+    ],
+  },
+  {
+    id: 'op-petroff-black',
+    openingName: 'Petroff Defense',
+    variationName: 'Classical Main Line',
+    side: 'b',
+    difficulty: 'medium',
+    summary: 'Counter-attack e4 on move two instead of defending passively, achieving bulletproof classical symmetry and equality.',
+    moves: [
+      {
+        san: 'e4',
+        note: 'White claims the center.',
+      },
+      {
+        san: 'e5',
+        note: 'Meet White equally in the center.',
+      },
+      {
+        san: 'Nf3',
+        note: 'White attacks your e5 pawn.',
+      },
+      {
+        san: 'Nf6',
+        note: 'The Petroff counter-punch! Ignore the attack on e5 and hit White’s e4 pawn right back.',
+        arrows: [{ from: 'f6', to: 'e4', color: 'emerald' }],
+      },
+      {
+        san: 'Nxe5',
+        note: 'White captures e5, testing whether you know the exact recapture order.',
+      },
+      {
+        san: 'd6',
+        note: 'Crucial accuracy: kick White’s knight BEFORE recapturing on e4 (never play …Nxe4? immediately).',
+        arrows: [{ from: 'd6', to: 'e5', color: 'emerald' }],
+      },
+      {
+        san: 'Nf3',
+        note: 'White retreats the knight to safety.',
+      },
+      {
+        san: 'Nxe4',
+        note: 'Now safely regain the central pawn with an active knight outpost on e4.',
+        squareHighlights: [{ square: 'e4', color: 'emerald' }],
+      },
+      {
+        san: 'd4',
+        note: 'White claims central space and prepares to challenge your e4 knight.',
+      },
+      {
+        san: 'd5',
+        note: 'Anchor your knight firmly on e4 while opening diagonals for both bishops — rock-solid equality!',
+        arrows: [{ from: 'd5', to: 'e4', color: 'emerald' }],
+      },
+    ],
+  },
+  {
+    id: 'op-grunfeld-black',
+    openingName: 'Grünfeld Defense',
+    variationName: 'Modern Exchange',
+    side: 'b',
+    difficulty: 'hard',
+    summary: 'Let White occupy the center briefly, then immediately hammer d4 with …d5, …Bg7, and active piece pressure.',
+    moves: [
+      {
+        san: 'd4',
+        note: 'White takes central space with the queen pawn.',
+      },
+      {
+        san: 'Nf6',
+        note: 'Develop flexibly and stop e4.',
+      },
+      {
+        san: 'c4',
+        note: 'White expands on the queenside.',
+      },
+      {
+        san: 'g6',
+        note: 'Prepare the fianchetto that powers Black’s dark-square counterplay.',
+      },
+      {
+        san: 'Nc3',
+        note: 'White develops naturally and prepares e4.',
+      },
+      {
+        san: 'd5',
+        note: 'The Grünfeld strike! Challenge White’s center head-on instead of playing passively.',
+        arrows: [{ from: 'd5', to: 'c4', color: 'emerald' }],
+      },
+      {
+        san: 'Nf3',
+        note: 'White develops calmly while maintaining central tension.',
+      },
+      {
+        san: 'Bg7',
+        note: 'Deploy the powerhouse bishop onto the h8–a1 diagonal, aiming straight at d4.',
+        arrows: [{ from: 'g7', to: 'd4', color: 'emerald', opacity: 0.75 }],
+      },
+      {
+        san: 'cxd5',
+        note: 'White clarifies the center, inviting you to activate your knight.',
+      },
+      {
+        san: 'Nxd5',
+        note: 'Centralize strongly with combined pressure from your knight and Bg7 against d4 and c3.',
+        arrows: [
+          { from: 'd5', to: 'c3', color: 'emerald', opacity: 0.75 },
+          { from: 'g7', to: 'd4', color: 'sky', opacity: 0.65 },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'op-dutch-leningrad-black',
+    openingName: 'Dutch Defense',
+    variationName: 'Leningrad Setup',
+    side: 'b',
+    difficulty: 'hard',
+    summary: 'Fight aggressively for e4 with …f5, pair it with a King’s Indian fianchetto, and play dynamically for …e5.',
+    moves: [
+      {
+        san: 'd4',
+        note: 'White occupies the center.',
+      },
+      {
+        san: 'f5',
+        note: 'The bold Dutch Defense: immediately clamp down on e4 and create sharp asymmetrical winning chances.',
+        squareHighlights: [{ square: 'e4', color: 'emerald' }],
+      },
+      {
+        san: 'g3',
+        note: 'White prepares the strongest positional reply: a kingside fianchetto eyeing the weakened diagonal.',
+      },
+      {
+        san: 'Nf6',
+        note: 'Develop harmoniously and reinforce your iron grip on e4.',
+        arrows: [{ from: 'f6', to: 'e4', color: 'emerald', opacity: 0.75 }],
+      },
+      {
+        san: 'Bg2',
+        note: 'White completes the fianchetto targeting d5 and b7.',
+      },
+      {
+        san: 'g6',
+        note: 'Launch the Leningrad setup, preparing to fianchetto your own dark-squared bishop to g7.',
+        arrows: [{ from: 'f8', to: 'g7', color: 'sky', opacity: 0.75 }],
+      },
+      {
+        san: 'Nf3',
+        note: 'White develops naturally and prepares to castle.',
+      },
+      {
+        san: 'Bg7',
+        note: 'Control the long dark diagonal and help prepare the freeing …d6 and …e5 breaks.',
+        arrows: [{ from: 'g7', to: 'd4', color: 'emerald', opacity: 0.75 }],
+      },
+      {
+        san: 'O-O',
+        note: 'White secures the king first.',
+      },
+      {
+        san: 'O-O',
+        note: 'Castle smoothly! Next you’ll aim for …d6, …Qe8 or …Nc6, and the thematic …e5 counterattack.',
+        squareHighlights: [{ square: 'g8', color: 'emerald' }],
+      },
+    ],
+  },
+  {
+    id: 'op-qga-black',
+    openingName: "Queen's Gambit Accepted",
+    variationName: 'Classical Defense',
+    side: 'b',
+    difficulty: 'medium',
+    summary: 'Accept the gambit pawn temporarily to simplify White’s center, then hit back dynamically with …e6 and …c5.',
+    moves: [
+      {
+        san: 'd4',
+        note: 'White opens with the queen pawn.',
+      },
+      {
+        san: 'd5',
+        note: 'Claim an equal share of central space.',
+      },
+      {
+        san: 'c4',
+        note: 'White offers the Queen’s Gambit.',
+      },
+      {
+        san: 'dxc4',
+        note: 'Accept the pawn! You don’t try to cling to it forever — instead you gain rapid piece play and strike back centrally.',
+        squareHighlights: [{ square: 'c4', color: 'emerald' }],
+      },
+      {
+        san: 'Nf3',
+        note: 'White develops and prevents an early …e5 break.',
+      },
+      {
+        san: 'Nf6',
+        note: 'Develop actively toward the center while keeping an eye on e4.',
+      },
+      {
+        san: 'e3',
+        note: 'White opens the f1 bishop to recapture c4.',
+      },
+      {
+        san: 'e6',
+        note: 'Open the dark-squared bishop and prepare the freeing …c5 break.',
+        arrows: [{ from: 'c7', to: 'c5', color: 'sky', opacity: 0.75 }],
+      },
+      {
+        san: 'Bxc4',
+        note: 'White recaptures the pawn with harmonious development.',
+      },
+      {
+        san: 'c5',
+        note: 'The core QGA counter-strike! Immediately challenge White’s d4 pawn and free your queenside pieces.',
+        arrows: [{ from: 'c5', to: 'd4', color: 'emerald' }],
+      },
+    ],
+  },
+  {
+    id: 'op-sicilian-najdorf-black',
+    openingName: 'Sicilian Defense',
+    variationName: 'Najdorf Setup',
+    side: 'b',
+    difficulty: 'hard',
+    summary: 'The sharpest, most respected Sicilian weapon: fight asymmetrically for d4 and play …a6 to stop Bb5 and launch …e5 or …b5.',
+    moves: [
+      {
+        san: 'e4',
+        note: 'White stakes the center with the king pawn.',
+      },
+      {
+        san: 'c5',
+        note: 'Fight asymmetrically for d4 — ready to swap a flank pawn for White’s center pawn.',
+        squareHighlights: [{ square: 'd4', color: 'emerald' }],
+      },
+      {
+        san: 'Nf3',
+        note: 'White prepares to open the center with d4.',
+      },
+      {
+        san: 'd6',
+        note: 'Control e5 and keep your pawn structure compact and flexible.',
+      },
+      {
+        san: 'd4',
+        note: 'White opens the center.',
+      },
+      {
+        san: 'cxd4',
+        note: 'Capture the d-pawn to secure the semi-open c-file for your rook and queenside attack.',
+        squareHighlights: [{ square: 'c8', color: 'sky' }],
+      },
+      {
+        san: 'Nxd4',
+        note: 'White centralizes the knight.',
+      },
+      {
+        san: 'Nf6',
+        note: 'Develop with tempo by attacking White’s e4 pawn.',
+        arrows: [{ from: 'f6', to: 'e4', color: 'amber', opacity: 0.75 }],
+      },
+      {
+        san: 'Nc3',
+        note: 'White defends e4 naturally.',
+      },
+      {
+        san: 'a6',
+        note: 'The iconic Najdorf move! Guard b5 against Nb5/Bb5 checks and prepare either …e5 or queenside expansion with …b5.',
+        squareHighlights: [{ square: 'b5', color: 'emerald' }],
+        arrows: [{ from: 'e7', to: 'e5', color: 'sky', opacity: 0.7 }],
       },
     ],
   },

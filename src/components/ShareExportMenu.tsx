@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Bot,
   Check,
   Copy,
   Download,
@@ -25,6 +26,8 @@ interface ShareExportMenuProps {
   filenamePrefix?: string;
   /** Optional one-click handler to open this position directly in the Analyze tab */
   onAnalyze?: () => void;
+  /** Optional one-click handler to spar this position against a Bot */
+  onPlayVsBot?: () => void;
   /** Render compact icon-only button or labeled button */
   compact?: boolean;
   /** Align popover menu relative to trigger */
@@ -44,6 +47,7 @@ export const ShareExportMenu: React.FC<ShareExportMenuProps> = ({
   lastMove,
   filenamePrefix = 'tactica',
   onAnalyze,
+  onPlayVsBot,
   compact = false,
   align = 'right',
   direction = 'down',
@@ -170,8 +174,8 @@ export const ShareExportMenu: React.FC<ShareExportMenuProps> = ({
       {open && (
         <div
           role="menu"
-          className={`absolute z-40 w-52 rounded-xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#2A323E] shadow-xl p-1.5 space-y-0.5 ${
-            direction === 'up' ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
+          className={`absolute z-40 w-52 rounded-xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#2A323E] shadow-xl p-1 flex flex-col gap-1 ${
+            direction === 'up' ? 'bottom-full mb-2' : 'top-full mt-2'
           } ${align === 'left' ? 'left-0' : 'right-0'}`}
         >
           <button
@@ -244,17 +248,34 @@ export const ShareExportMenu: React.FC<ShareExportMenuProps> = ({
             }}
             className={itemCls}
           >
-            <span className="inline-flex items-center gap-2">
-              <Microscope className="w-3.5 h-3.5 text-[#6B7280] dark:text-[#8B949E]" />
-              Analyze
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <Microscope className="w-4 h-4 text-[#6B7280] dark:text-[#8B949E] shrink-0" />
+              <span className="truncate">Analyze</span>
             </span>
             {doneKey === 'link' && (
-              <span className="inline-flex items-center gap-0.5 text-[11px] text-emerald-600 dark:text-emerald-400">
-                <Check className="w-3 h-3" />
+              <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 shrink-0">
+                <Check className="w-3 h-3 shrink-0" />
                 Copied
               </span>
             )}
           </button>
+
+          {onPlayVsBot && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onPlayVsBot();
+              }}
+              className={itemCls}
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <Bot className="w-4 h-4 text-[#6B7280] dark:text-[#8B949E] shrink-0" />
+                <span className="truncate">Play vs. Bot</span>
+              </span>
+            </button>
+          )}
 
           <div className="my-1 h-px bg-[#ECEEEB] dark:bg-[#242B35]" />
 

@@ -50,8 +50,8 @@ export const AnalysisEditorPanel: React.FC<AnalysisEditorPanelProps> = React.mem
     onLoadFen,
     onAnalyzeCustomPosition,
   }) => (
-    <div className="p-4 space-y-4">
-      <div className="grid grid-cols-3 gap-1.5">
+    <div className="p-4 flex flex-col gap-4">
+      <div className="grid grid-cols-3 gap-2">
         <button
           type="button"
           onClick={onEmptyBoard}
@@ -75,7 +75,7 @@ export const AnalysisEditorPanel: React.FC<AnalysisEditorPanelProps> = React.mem
         </button>
       </div>
 
-      <div className="space-y-2.5">
+      <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">
             Place Pieces
@@ -84,7 +84,7 @@ export const AnalysisEditorPanel: React.FC<AnalysisEditorPanelProps> = React.mem
             <button
               type="button"
               onClick={() => onSetEditorTool({ kind: 'move' })}
-              className={`h-8 px-2.5 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 border transition-colors cursor-pointer ${
+              className={`h-8 px-3 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 border transition-colors cursor-pointer ${
                 editorTool.kind === 'move'
                   ? 'bg-[#2F6F4E] border-[#2F6F4E] text-white'
                   : 'border-[#E4E7EC] dark:border-[#2A323E] text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
@@ -96,7 +96,7 @@ export const AnalysisEditorPanel: React.FC<AnalysisEditorPanelProps> = React.mem
             <button
               type="button"
               onClick={() => onSetEditorTool({ kind: 'erase' })}
-              className={`h-8 px-2.5 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 border transition-colors cursor-pointer ${
+              className={`h-8 px-3 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 border transition-colors cursor-pointer ${
                 editorTool.kind === 'erase'
                   ? 'bg-rose-600 border-rose-600 text-white'
                   : 'border-[#E4E7EC] dark:border-[#2A323E] text-[#525866] dark:text-[#8B949E] hover:text-[#111827] dark:hover:text-[#F0F3F7]'
@@ -108,7 +108,7 @@ export const AnalysisEditorPanel: React.FC<AnalysisEditorPanelProps> = React.mem
           </div>
         </div>
 
-        <div className="grid grid-cols-6 gap-1.5">
+        <div className="grid grid-cols-6 gap-2">
           {PIECE_ORDER.map((type) => {
             const selected =
               editorTool.kind === 'place' &&
@@ -132,7 +132,7 @@ export const AnalysisEditorPanel: React.FC<AnalysisEditorPanelProps> = React.mem
           })}
         </div>
 
-        <div className="grid grid-cols-6 gap-1.5">
+        <div className="grid grid-cols-6 gap-2">
           {PIECE_ORDER.map((type) => {
             const selected =
               editorTool.kind === 'place' &&
@@ -161,7 +161,7 @@ export const AnalysisEditorPanel: React.FC<AnalysisEditorPanelProps> = React.mem
       </div>
 
       <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#ECEEEB] dark:border-[#242B35]">
-        <div className="space-y-1.5">
+        <div className="flex flex-col gap-2">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">
             Side to Move
           </span>
@@ -178,7 +178,7 @@ export const AnalysisEditorPanel: React.FC<AnalysisEditorPanelProps> = React.mem
           />
         </div>
 
-        <div className="space-y-1.5">
+        <div className="flex flex-col gap-2">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">
             Castling
           </span>
@@ -215,14 +215,14 @@ export const AnalysisEditorPanel: React.FC<AnalysisEditorPanelProps> = React.mem
         </div>
       </div>
 
-      <div className="space-y-1.5 pt-2 border-t border-[#ECEEEB] dark:border-[#242B35]">
+      <div className="flex flex-col gap-2 pt-2 border-t border-[#ECEEEB] dark:border-[#242B35]">
         <label
           htmlFor="editor-fen-input"
           className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]"
         >
           FEN Position
         </label>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2">
           <input
             id="editor-fen-input"
             type="text"
@@ -232,7 +232,7 @@ export const AnalysisEditorPanel: React.FC<AnalysisEditorPanelProps> = React.mem
               if (e.key === 'Enter') onLoadFen();
             }}
             spellCheck={false}
-            className="flex-1 min-w-0 h-9 px-2.5 rounded-lg bg-[#F6F7F5] dark:bg-[#0E1116] border border-[#E4E7EC] dark:border-[#2A323E] text-[11px] font-mono text-[#111827] dark:text-[#E6EDF3] focus:outline-none focus:border-[#2F6F4E]"
+            className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-[#F6F7F5] dark:bg-[#0E1116] border border-[#E4E7EC] dark:border-[#2A323E] text-[11px] font-mono text-[#111827] dark:text-[#E6EDF3] focus:outline-none focus:border-[#2F6F4E]"
           />
           <button
             type="button"
@@ -247,7 +247,7 @@ export const AnalysisEditorPanel: React.FC<AnalysisEditorPanelProps> = React.mem
         )}
       </div>
 
-      <div className="space-y-2 pt-1">
+      <div className="flex flex-col gap-2 pt-1">
         {!editorValidation.valid && (
           <p className="text-xs text-rose-600 dark:text-rose-400 leading-snug">
             {editorValidation.error}

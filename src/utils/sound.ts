@@ -19,21 +19,16 @@ const SOUND_FILES = {
   promote: assetUrl('assets/sounds/promote.mp3'),
   premove: assetUrl('assets/sounds/premove.mp3'),
   illegal: assetUrl('assets/sounds/illegal.mp3'),
-  correct: assetUrl('assets/sounds/correct.mp3'),
   puzzleCorrect: assetUrl('assets/sounds/puzzle-correct.mp3'),
   puzzleCorrect2: assetUrl('assets/sounds/puzzle-correct-2.mp3'),
   puzzleWrong: assetUrl('assets/sounds/puzzle-wrong.mp3'),
   incorrect: assetUrl('assets/sounds/incorrect.mp3'),
-  lessonPass: assetUrl('assets/sounds/lesson-pass.mp3'),
   lessonFail: assetUrl('assets/sounds/lesson-fail.mp3'),
   achievement: assetUrl('assets/sounds/achievement.mp3'),
   gameStart: assetUrl('assets/sounds/game-start.mp3'),
-  gameEnd: assetUrl('assets/sounds/game-end.mp3'),
   gameWin: assetUrl('assets/sounds/game-win.mp3'),
   gameWinLong: assetUrl('assets/sounds/game-win-long.mp3'),
-  gameLose: assetUrl('assets/sounds/game-lose.mp3'),
   gameLoseLong: assetUrl('assets/sounds/game-lose-long.mp3'),
-  gameDraw: assetUrl('assets/sounds/game-draw.mp3'),
   eventStart: assetUrl('assets/sounds/event-start.mp3'),
   eventEnd: assetUrl('assets/sounds/event-end.mp3'),
   eventWarning: assetUrl('assets/sounds/event-warning.mp3'),
@@ -63,7 +58,6 @@ const PRIORITY_KEYS: SoundKey[] = [
   'check',
   'castle',
   'promote',
-  'correct',
   'puzzleCorrect',
   'puzzleCorrect2',
   'puzzleWrong',
@@ -73,7 +67,6 @@ const PUZZLE_COMPLETE_GAIN = 0.45;
 const PUZZLE_COMPLETE_MAX_DURATION_SEC = 0.26;
 const PUZZLE_COMPLETE_FADE_SEC = 0.04;
 const LESSON_SOUND_GAIN = 0.36;
-const LESSON_PASS_MAX_DURATION_SEC = 0.38;
 const LESSON_FAIL_MAX_DURATION_SEC = 0.32;
 const EVENTS_GAIN_TRIM = 0.55;
 
@@ -475,6 +468,153 @@ class SoundEngine {
     });
   }
 
+  private scheduleTone(
+    ctx: AudioContext,
+    dest: AudioNode,
+    opts: {
+      type: OscillatorType;
+      freq: number;
+      startTime: number;
+      attackSec: number;
+      durationSec: number;
+      peakGain: number;
+      filterFreq?: number;
+      filterQ?: number;
+    }
+  ): void {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    let filter: BiquadFilterNode | null = null;
+
+    osc.type = opts.type;
+    osc.frequency.setValueAtTime(opts.freq, opts.startTime);
+
+    const endTime = opts.startTime + Math.max(opts.attackSec + 0.02, opts.durationSec);
+    const peakTime = opts.startTime + Math.max(0.003, opts.attackSec);
+    const peak = Math.max(0.0002, clamp01(opts.peakGain));
+
+    gain.gain.setValueAtTime(0.0001, opts.startTime);
+    gain.gain.linearRampToValueAtTime(peak, peakTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, endTime);
+    gain.gain.linearRampToValueAtTime(0, endTime + 0.008);
+
+    if (opts.filterFreq && opts.filterFreq > 0) {
+      filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(opts.filterFreq, opts.startTime);
+      filter.Q.setValueAtTime(opts.filterQ ?? 0.7, opts.startTime);
+      osc.connect(filter);
+      filter.connect(gain);
+    } else {
+      osc.connect(gain);
+    }
+    gain.connect(dest);
+
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+      if (filter) {
+        try {
+          filter.disconnect();
+        } catch {
+          // Ignore disconnect errors
+        }
+      }
+      try {
+        gain.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+    };
+
+    osc.start(opts.startTime);
+    osc.stop(endTime + 0.015);
+  }
+
+  private playSynth(
+    category: SoundCategory,
+    build: (ctx: AudioContext, dest: AudioNode, now: number) => void
+  ): void {
+    if (typeof window === 'undefined' || this.settings.muted) return;
+    if (this.settings.master <= 0.005 || this.settings[category] <= 0.005) return;
+    if (!this.hasUserGesture && !this.ctx) return;
+
+    this.configureAudioSession();
+    const ctx = this.ensureContext();
+    if (!ctx || !this.categoryGains) return;
+
+    const dest = this.categoryGains[category];
+    const run = () => {
+      try {
+        this.applyGains();
+        const now = ctx.currentTime + 0.004;
+        build(ctx, dest, now);
+      } catch {
+        // Ignore Web Audio scheduling errors
+      }
+    };
+
+    if (ctx.state === 'running') {
+      run();
+      return;
+    }
+
+    ctx
+      .resume()
+      .then(() => {
+        if (ctx.state === 'running') {
+          run();
+        }
+      })
+      .catch(() => {
+        // Ignore resume errors
+      });
+  }
+
+  private playCorrectTone(): void {
+    this.playSynth('puzzles', (ctx, dest, now) => {
+      // Crisp two-note ascending wood/marimba chime (E5 -> A5, smooth decay ~0.34s)
+      this.scheduleTone(ctx, dest, {
+        type: 'sine',
+        freq: 659.25,
+        startTime: now,
+        attackSec: 0.006,
+        durationSec: 0.2,
+        peakGain: 0.22,
+      });
+      this.scheduleTone(ctx, dest, {
+        type: 'triangle',
+        freq: 659.25,
+        startTime: now,
+        attackSec: 0.005,
+        durationSec: 0.11,
+        peakGain: 0.1,
+        filterFreq: 2000,
+      });
+
+      this.scheduleTone(ctx, dest, {
+        type: 'sine',
+        freq: 880.0,
+        startTime: now + 0.075,
+        attackSec: 0.006,
+        durationSec: 0.265,
+        peakGain: 0.26,
+      });
+      this.scheduleTone(ctx, dest, {
+        type: 'triangle',
+        freq: 880.0,
+        startTime: now + 0.075,
+        attackSec: 0.005,
+        durationSec: 0.145,
+        peakGain: 0.11,
+        filterFreq: 2400,
+      });
+    });
+  }
+
   // ---- Move category ----
   playMove(): void {
     triggerHaptic('move');
@@ -518,7 +658,7 @@ class SoundEngine {
   // ---- Puzzle category ----
   playCorrect(): void {
     triggerHaptic('move');
-    this.play('correct', 'puzzles');
+    this.playCorrectTone();
   }
 
   playSuccess(): void {
@@ -543,7 +683,33 @@ class SoundEngine {
   }
 
   playLessonPass(): void {
-    this.play('lessonPass', 'puzzles', LESSON_SOUND_GAIN, LESSON_PASS_MAX_DURATION_SEC);
+    this.playSynth('puzzles', (ctx, dest, now) => {
+      // Gentle, quieter 3-note major arpeggio (C5 -> E5 -> G5, natural decay ~0.75s, peak ~0.19-0.22)
+      const notes = [
+        { freq: 523.25, offset: 0.0, dur: 0.5, sineGain: 0.14, triGain: 0.05, cutoff: 1500 },
+        { freq: 659.25, offset: 0.11, dur: 0.51, sineGain: 0.14, triGain: 0.05, cutoff: 1650 },
+        { freq: 783.99, offset: 0.22, dur: 0.53, sineGain: 0.16, triGain: 0.06, cutoff: 1800 },
+      ];
+      for (const n of notes) {
+        this.scheduleTone(ctx, dest, {
+          type: 'sine',
+          freq: n.freq,
+          startTime: now + n.offset,
+          attackSec: 0.012,
+          durationSec: n.dur,
+          peakGain: n.sineGain,
+        });
+        this.scheduleTone(ctx, dest, {
+          type: 'triangle',
+          freq: n.freq,
+          startTime: now + n.offset,
+          attackSec: 0.01,
+          durationSec: n.dur * 0.58,
+          peakGain: n.triGain,
+          filterFreq: n.cutoff,
+        });
+      }
+    });
   }
 
   playLessonFail(): void {
@@ -561,7 +727,34 @@ class SoundEngine {
 
   playGameEnd(): void {
     triggerHaptic('end');
-    this.play('gameEnd', 'events', EVENTS_GAIN_TRIM);
+    this.playSynth('events', (ctx, dest, now) => {
+      // Muted soft neutral wooden ping (~0.28s)
+      this.scheduleTone(ctx, dest, {
+        type: 'sine',
+        freq: 392.0,
+        startTime: now,
+        attackSec: 0.006,
+        durationSec: 0.28,
+        peakGain: 0.2,
+      });
+      this.scheduleTone(ctx, dest, {
+        type: 'triangle',
+        freq: 392.0,
+        startTime: now,
+        attackSec: 0.005,
+        durationSec: 0.14,
+        peakGain: 0.09,
+        filterFreq: 950,
+      });
+      this.scheduleTone(ctx, dest, {
+        type: 'sine',
+        freq: 196.0,
+        startTime: now,
+        attackSec: 0.004,
+        durationSec: 0.085,
+        peakGain: 0.06,
+      });
+    });
   }
 
   playGameWin(): void {
@@ -571,12 +764,86 @@ class SoundEngine {
 
   playGameLose(): void {
     triggerHaptic('wrong');
-    this.play('gameLose', 'events', EVENTS_GAIN_TRIM);
+    this.playSynth('events', (ctx, dest, now) => {
+      // Warm descending minor third (G4 -> E4, gentle fade ~0.55s)
+      this.scheduleTone(ctx, dest, {
+        type: 'sine',
+        freq: 392.0,
+        startTime: now,
+        attackSec: 0.014,
+        durationSec: 0.28,
+        peakGain: 0.22,
+      });
+      this.scheduleTone(ctx, dest, {
+        type: 'triangle',
+        freq: 392.0,
+        startTime: now,
+        attackSec: 0.014,
+        durationSec: 0.23,
+        peakGain: 0.09,
+        filterFreq: 950,
+      });
+
+      this.scheduleTone(ctx, dest, {
+        type: 'sine',
+        freq: 329.63,
+        startTime: now + 0.16,
+        attackSec: 0.018,
+        durationSec: 0.39,
+        peakGain: 0.21,
+      });
+      this.scheduleTone(ctx, dest, {
+        type: 'triangle',
+        freq: 329.63,
+        startTime: now + 0.16,
+        attackSec: 0.018,
+        durationSec: 0.32,
+        peakGain: 0.08,
+        filterFreq: 820,
+      });
+    });
   }
 
   playGameDraw(): void {
     triggerHaptic('end');
-    this.play('gameDraw', 'events', EVENTS_GAIN_TRIM);
+    this.playSynth('events', (ctx, dest, now) => {
+      // Calm, balanced soft fifth dyad (D4 + A4, gentle warm fade ~0.55s)
+      this.scheduleTone(ctx, dest, {
+        type: 'sine',
+        freq: 293.66,
+        startTime: now,
+        attackSec: 0.022,
+        durationSec: 0.55,
+        peakGain: 0.17,
+      });
+      this.scheduleTone(ctx, dest, {
+        type: 'triangle',
+        freq: 293.66,
+        startTime: now,
+        attackSec: 0.022,
+        durationSec: 0.44,
+        peakGain: 0.05,
+        filterFreq: 900,
+      });
+
+      this.scheduleTone(ctx, dest, {
+        type: 'sine',
+        freq: 440.0,
+        startTime: now,
+        attackSec: 0.026,
+        durationSec: 0.55,
+        peakGain: 0.14,
+      });
+      this.scheduleTone(ctx, dest, {
+        type: 'triangle',
+        freq: 440.0,
+        startTime: now,
+        attackSec: 0.026,
+        durationSec: 0.42,
+        peakGain: 0.04,
+        filterFreq: 1100,
+      });
+    });
   }
 
   playEventStart(): void {
@@ -624,8 +891,7 @@ class SoundEngine {
     this.hasUserGesture = true;
     this.unlockContextNow();
     if (category === 'moves') this.play('moveSelf', 'moves');
-    else if (category === 'puzzles')
-      this.play('puzzleCorrect', 'puzzles', PUZZLE_COMPLETE_GAIN, PUZZLE_COMPLETE_MAX_DURATION_SEC);
+    else if (category === 'puzzles') this.playCorrectTone();
     else this.play('achievement', 'events', EVENTS_GAIN_TRIM);
   }
 }

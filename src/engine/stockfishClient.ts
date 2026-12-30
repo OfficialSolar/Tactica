@@ -90,6 +90,114 @@ const WORKER_URLS: Record<StockfishVariant, string> = {
   full: assetUrl('stockfish/stockfish-19-single.js'),
 };
 
+function variantDisplayName(variant: StockfishVariant): string {
+  return variant === 'full' ? 'Stockfish 19 Full' : 'Stockfish 19 Lite';
+}
+
+function isUnreadableErrorMessage(msg: string): boolean {
+  const trimmed = msg.trim();
+  if (!trimmed) return true;
+  const lower = trimmed.toLowerCase();
+  return (
+    lower.includes('[object object]') ||
+    lower === 'uncaught' ||
+    lower === 'script error' ||
+    lower === 'script error.'
+  );
+}
+
+function sanitizeErrorMessage(raw: string, fallback: string): string {
+  if (isUnreadableErrorMessage(raw)) return fallback;
+  const cleaned = raw.trim().replace(/^uncaught\s+/i, '').trim();
+  return isUnreadableErrorMessage(cleaned) ? fallback : cleaned;
+}
+
+function extractWorkerErrorDetails(err: unknown): Record<string, unknown> {
+  if (err === null || err === undefined) return { raw: err };
+  if (typeof err === 'string') return { message: err };
+  if (err instanceof Error) {
+    return { name: err.name, message: err.message, stack: err.stack };
+  }
+  if (typeof err === 'object') {
+    const obj = err as Record<string, unknown>;
+    const detail: Record<string, unknown> = {};
+    if ('type' in obj) detail.type = obj.type;
+    if ('message' in obj) detail.message = obj.message;
+    if ('filename' in obj) detail.filename = obj.filename;
+    if ('lineno' in obj) detail.lineno = obj.lineno;
+    if ('colno' in obj) detail.colno = obj.colno;
+    if ('reason' in obj) detail.reason = obj.reason;
+    if ('error' in obj) {
+      detail.error =
+        obj.error instanceof Error
+          ? { name: obj.error.name, message: obj.error.message, stack: obj.error.stack }
+          : obj.error;
+    }
+    if (Object.keys(detail).length === 0) {
+      detail.raw = err;
+    }
+    return detail;
+  }
+  return { raw: String(err) };
+}
+
+/**
+ * Formats Worker errors (`ErrorEvent`, `MessageEvent`, `Error`, strings, or plain objects)
+ * into a concise, readable user-facing message that never exposes `[object Object]`.
+ */
+export function formatWorkerError(err: unknown, variant: StockfishVariant): string {
+  const label = variantDisplayName(variant);
+  const fallback = `${label} encountered an unexpected engine error. Try restarting the engine.`;
+
+  if (typeof err === 'string') {
+    const msg = sanitizeErrorMessage(err, '');
+    return msg ? (msg.includes('Stockfish') ? msg : `${label}: ${msg}`) : fallback;
+  }
+
+  if (err instanceof Error) {
+    const msg = sanitizeErrorMessage(err.message ?? '', '');
+    return msg ? (msg.includes('Stockfish') ? msg : `${label}: ${msg}`) : fallback;
+  }
+
+  if (err && typeof err === 'object') {
+    const obj = err as Record<string, unknown>;
+
+    // ErrorEvent (or ErrorEvent-like object)
+    if (typeof obj.message === 'string') {
+      const cleaned = sanitizeErrorMessage(obj.message, '');
+      if (cleaned) {
+        const location =
+          typeof obj.filename === 'string' && obj.filename.trim()
+            ? ` (${obj.filename.split('/').pop() ?? obj.filename}${
+                typeof obj.lineno === 'number' && obj.lineno > 0 ? `:${obj.lineno}` : ''
+              })`
+            : '';
+        const text = cleaned.includes('Stockfish')
+          ? `${cleaned}${location}`
+          : `${label} error: ${cleaned}${location}`;
+        return isUnreadableErrorMessage(text) ? fallback : text;
+      }
+    }
+
+    // Fallback to nested error / reason field when message is empty or unreadable
+    if ('error' in obj && obj.error !== undefined && obj.error !== null && obj.error !== err) {
+      const nested = formatWorkerError(obj.error, variant);
+      if (nested !== fallback) return nested;
+    }
+
+    if (typeof obj.reason === 'string') {
+      const cleaned = sanitizeErrorMessage(obj.reason, '');
+      if (cleaned) return cleaned.includes('Stockfish') ? cleaned : `${label}: ${cleaned}`;
+    }
+
+    if (obj.type === 'messageerror') {
+      return `${label} lost communication with the engine worker. Try restarting the engine.`;
+    }
+  }
+
+  return fallback;
+}
+
 function flipFenTurn(fen: string): string | null {
   try {
     const chess = new Chess(fen);
@@ -147,6 +255,7 @@ export class StockfishClient {
 
   private onUpdateCb: ((payload: EngineUpdatePayload) => void) | null = null;
   private onStatusCb: ((status: EngineStatus, message?: string) => void) | null = null;
+  private onCrashCb: ((message: string) => boolean | void) | null = null;
 
   // Init handshake state
   private initGen = 0;
@@ -171,10 +280,12 @@ export class StockfishClient {
 
   constructor(
     onStatus?: (status: EngineStatus, message?: string) => void,
-    onUpdate?: (payload: EngineUpdatePayload) => void
+    onUpdate?: (payload: EngineUpdatePayload) => void,
+    onCrash?: (message: string) => boolean | void
   ) {
     this.onStatusCb = onStatus ?? null;
     this.onUpdateCb = onUpdate ?? null;
+    this.onCrashCb = onCrash ?? null;
   }
 
   getVariant(): StockfishVariant {
@@ -275,10 +386,60 @@ export class StockfishClient {
     this.waitingJob = { seq, start, cancel };
     if (this.awaitingBestMove && !this.stopSentForCurrentSearch) {
       this.stopSentForCurrentSearch = true;
-      this.send('stop');
+      if (!this.send('stop')) return;
     }
     this.pendingReadyAcks++;
     this.send('isready');
+  }
+
+  private handleWorkerCrash(msg: string, wasInitializing: boolean): void {
+    this.ready = false;
+    this.pendingLiveRequest = null;
+    if (wasInitializing) {
+      this.rejectInit(new Error(msg));
+    }
+    this.terminateWorker();
+    if (wasInitializing) {
+      this.onStatusCb?.('error', msg);
+      return;
+    }
+    const handled = this.onCrashCb?.(msg) === true;
+    if (!handled) {
+      this.onStatusCb?.('error', msg);
+    }
+  }
+
+  private validateFen(fen: string, context: string): Chess | null {
+    const label = variantDisplayName(this.variant);
+    if (typeof fen !== 'string' || !fen.trim()) {
+      const msg = `Invalid chess position (empty FEN) for ${label}.`;
+      console.error('[Stockfish]', {
+        variant: this.variant,
+        event: 'invalid_fen',
+        context,
+        fen,
+      });
+      this.onStatusCb?.('error', msg);
+      return null;
+    }
+    try {
+      return new Chess(fen);
+    } catch (err) {
+      const reason =
+        err instanceof Error && !isUnreadableErrorMessage(err.message)
+          ? err.message
+          : 'Unrecognized FEN format';
+      const msg = `Invalid chess position sent to ${label}: ${reason}`;
+      console.error('[Stockfish]', {
+        variant: this.variant,
+        event: 'invalid_fen',
+        context,
+        fen,
+        error: extractWorkerErrorDetails(err),
+      });
+      this.onStatusCb?.('error', msg);
+      return null;
+    }
   }
 
   async init(variant: StockfishVariant): Promise<void> {
@@ -323,15 +484,42 @@ export class StockfishClient {
         this.worker = worker;
 
         worker.onerror = (err) => {
-          const msg =
-            err?.message || `Failed to load Stockfish 19 ${variant === 'full' ? 'Full' : 'Lite'}.`;
-          this.onStatusCb?.('error', msg);
-          this.ready = false;
-          this.cancelInFlightJobs();
-          this.rejectInit(new Error(msg));
+          if (this.worker !== worker || this.disposed) return;
+          if (typeof err?.preventDefault === 'function') {
+            try {
+              err.preventDefault();
+            } catch {
+              // Ignore preventDefault failures
+            }
+          }
+          const wasInit = this.initReject !== null;
+          const msg = formatWorkerError(err, variant);
+          console.error('[Stockfish]', {
+            variant,
+            event: 'onerror',
+            wasInitializing: wasInit,
+            detail: extractWorkerErrorDetails(err),
+            formatted: msg,
+          });
+          this.handleWorkerCrash(msg, wasInit);
+        };
+
+        worker.onmessageerror = (event) => {
+          if (this.worker !== worker || this.disposed) return;
+          const wasInit = this.initReject !== null;
+          const msg = formatWorkerError(event, variant);
+          console.error('[Stockfish]', {
+            variant,
+            event: 'onmessageerror',
+            wasInitializing: wasInit,
+            detail: extractWorkerErrorDetails(event),
+            formatted: msg,
+          });
+          this.handleWorkerCrash(msg, wasInit);
         };
 
         worker.onmessage = (event: MessageEvent) => {
+          if (this.worker !== worker || this.disposed) return;
           const raw = typeof event.data === 'string' ? event.data : String(event.data ?? '');
           for (const line of raw.split(/\r?\n/)) {
             const trimmed = line.trim();
@@ -342,16 +530,37 @@ export class StockfishClient {
         this.waitingForUciOk = true;
         this.send('uci');
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to initialize Stockfish worker.';
-        this.onStatusCb?.('error', msg);
-        this.rejectInit(new Error(msg));
+        const msg = formatWorkerError(err, variant);
+        console.error('[Stockfish]', {
+          variant,
+          event: 'init_exception',
+          detail: extractWorkerErrorDetails(err),
+          formatted: msg,
+        });
+        this.handleWorkerCrash(msg, true);
       }
     });
   }
 
-  private send(cmd: string): void {
-    if (!this.worker || this.disposed) return;
-    this.worker.postMessage(cmd);
+  private send(cmd: string): boolean {
+    if (!this.worker || this.disposed) return false;
+    try {
+      this.worker.postMessage(cmd);
+      return true;
+    } catch (err) {
+      const wasInit = this.initReject !== null;
+      const msg = formatWorkerError(err, this.variant);
+      console.error('[Stockfish]', {
+        variant: this.variant,
+        event: 'postMessage_error',
+        cmd,
+        wasInitializing: wasInit,
+        detail: extractWorkerErrorDetails(err),
+        formatted: msg,
+      });
+      this.handleWorkerCrash(msg, wasInit);
+      return false;
+    }
   }
 
   private handleUciLine(line: string): void {
@@ -361,9 +570,9 @@ export class StockfishClient {
       if (!this.waitingForUciOk) return;
       this.waitingForUciOk = false;
       this.awaitingInitReady = true;
-      this.send('setoption name MultiPV value 3');
-      this.send('setoption name Hash value 32');
-      this.send('setoption name UCI_LimitStrength value false');
+      if (!this.send('setoption name MultiPV value 3')) return;
+      if (!this.send('setoption name Hash value 32')) return;
+      if (!this.send('setoption name UCI_LimitStrength value false')) return;
       this.send('isready');
       return;
     }
@@ -554,56 +763,60 @@ export class StockfishClient {
   analyzePosition(fen: string, depth = 18, multiPv = 3): void {
     if (this.disposed) return;
 
+    const chess = this.validateFen(fen, 'analyzePosition');
+    if (!chess) {
+      this.pendingLiveRequest = null;
+      return;
+    }
+
     if (!this.ready || !this.worker) {
       this.cancelInFlightJobs();
       this.pendingLiveRequest = { fen, depth, multiPv };
       return;
     }
 
-    this.startLiveSearch(fen, depth, multiPv);
+    this.startLiveSearch(fen, depth, multiPv, chess);
   }
 
-  private startLiveSearch(fen: string, depth: number, multiPv: number): void {
-    let turn: 'w' | 'b' = 'w';
-    try {
-      const chess = new Chess(fen);
-      if (chess.isGameOver()) {
-        this.stop();
-        const isMate = chess.isCheckmate();
-        const whiteWins = chess.turn() === 'b';
-        const lines: EngineLine[] = isMate
-          ? [
-              {
-                multipv: 1,
-                depth: 0,
-                scoreCp: whiteWins ? 100000 : -100000,
-                mateIn: whiteWins ? 0 : -0,
-                pvUci: [],
-                pvSan: [],
-                bestFrom: '',
-                bestTo: '',
-              },
-            ]
-          : [
-              {
-                multipv: 1,
-                depth: 0,
-                scoreCp: 0,
-                mateIn: null,
-                pvUci: [],
-                pvSan: [],
-                bestFrom: '',
-                bestTo: '',
-              },
-            ];
-        this.onStatusCb?.('ready');
-        this.emitLiveUpdate({ lines, depth: 0, searching: false, finished: true });
-        return;
-      }
-      turn = chess.turn();
-    } catch {
+  private startLiveSearch(fen: string, depth: number, multiPv: number, prevalidated?: Chess): void {
+    const chess = prevalidated ?? this.validateFen(fen, 'startLiveSearch');
+    if (!chess) return;
+
+    if (chess.isGameOver()) {
+      this.stop();
+      const isMate = chess.isCheckmate();
+      const whiteWins = chess.turn() === 'b';
+      const lines: EngineLine[] = isMate
+        ? [
+            {
+              multipv: 1,
+              depth: 0,
+              scoreCp: whiteWins ? 100000 : -100000,
+              mateIn: whiteWins ? 0 : -0,
+              pvUci: [],
+              pvSan: [],
+              bestFrom: '',
+              bestTo: '',
+            },
+          ]
+        : [
+            {
+              multipv: 1,
+              depth: 0,
+              scoreCp: 0,
+              mateIn: null,
+              pvUci: [],
+              pvSan: [],
+              bestFrom: '',
+              bestTo: '',
+            },
+          ];
+      this.onStatusCb?.('ready');
+      this.emitLiveUpdate({ lines, depth: 0, searching: false, finished: true });
       return;
     }
+
+    const turn: 'w' | 'b' = chess.turn();
 
     this.scheduleJob(
       () => {
@@ -618,9 +831,9 @@ export class StockfishClient {
           },
         };
         this.onStatusCb?.('searching');
-        this.send('setoption name UCI_LimitStrength value false');
-        this.send(`setoption name MultiPV value ${multiPv}`);
-        this.send(`position fen ${fen}`);
+        if (!this.send('setoption name UCI_LimitStrength value false')) return;
+        if (!this.send(`setoption name MultiPV value ${multiPv}`)) return;
+        if (!this.send(`position fen ${fen}`)) return;
         this.awaitingBestMove = true;
         this.stopSentForCurrentSearch = false;
         this.send(`go depth ${depth}`);
@@ -638,7 +851,7 @@ export class StockfishClient {
     if (this.worker && this.ready && this.awaitingBestMove && !this.stopSentForCurrentSearch) {
       this.stopSentForCurrentSearch = true;
       this.pendingReadyAcks++;
-      this.send('stop');
+      if (!this.send('stop')) return;
       this.send('isready');
     }
 
@@ -660,33 +873,32 @@ export class StockfishClient {
       return Promise.resolve(null);
     }
 
-    let turn: 'w' | 'b' = 'w';
-    try {
-      const chess = new Chess(fen);
-      turn = chess.turn();
-      if (chess.isCheckmate()) {
-        const whiteWon = turn === 'b';
-        return Promise.resolve({
-          scoreCp: whiteWon ? 100000 : -100000,
-          mateIn: whiteWon ? 0 : -0,
-          bestMoveUci: null,
-          bestMoveSan: null,
-          secondBestScoreCp: null,
-          secondBestMateIn: null,
-        });
-      }
-      if (chess.isDraw()) {
-        return Promise.resolve({
-          scoreCp: 0,
-          mateIn: null,
-          bestMoveUci: null,
-          bestMoveSan: null,
-          secondBestScoreCp: null,
-          secondBestMateIn: null,
-        });
-      }
-    } catch {
+    const chess = this.validateFen(fen, 'evaluateSinglePosition');
+    if (!chess) {
       return Promise.resolve(null);
+    }
+
+    const turn: 'w' | 'b' = chess.turn();
+    if (chess.isCheckmate()) {
+      const whiteWon = turn === 'b';
+      return Promise.resolve({
+        scoreCp: whiteWon ? 100000 : -100000,
+        mateIn: whiteWon ? 0 : -0,
+        bestMoveUci: null,
+        bestMoveSan: null,
+        secondBestScoreCp: null,
+        secondBestMateIn: null,
+      });
+    }
+    if (chess.isDraw()) {
+      return Promise.resolve({
+        scoreCp: 0,
+        mateIn: null,
+        bestMoveUci: null,
+        bestMoveSan: null,
+        secondBestScoreCp: null,
+        secondBestMateIn: null,
+      });
     }
 
     return new Promise<SingleEvalResult | null>((resolve) => {
@@ -707,9 +919,9 @@ export class StockfishClient {
             resolve: settle,
             cancel: () => settle(null),
           };
-          this.send('setoption name UCI_LimitStrength value false');
-          this.send(`setoption name MultiPV value ${Math.max(1, multiPv)}`);
-          this.send(`position fen ${fen}`);
+          if (!this.send('setoption name UCI_LimitStrength value false')) return;
+          if (!this.send(`setoption name MultiPV value ${Math.max(1, multiPv)}`)) return;
+          if (!this.send(`position fen ${fen}`)) return;
           this.awaitingBestMove = true;
           this.stopSentForCurrentSearch = false;
           this.send(`go depth ${depth}`);
@@ -743,21 +955,19 @@ export class StockfishClient {
   async findBotMove(fen: string, profile: BotProfile): Promise<BotMoveResult | null> {
     if (this.disposed || !this.ready || !this.worker) return null;
 
-    let turn: 'w' | 'b' = 'w';
-    let legalMoves: Array<{ from: string; to: string; promotion?: string }> = [];
-    try {
-      const chess = new Chess(fen);
-      if (chess.isGameOver()) return null;
-      turn = chess.turn();
-      legalMoves = chess.moves({ verbose: true }).map((m) => ({
+    const chess = this.validateFen(fen, 'findBotMove');
+    if (!chess) return null;
+    if (chess.isGameOver()) return null;
+
+    const turn: 'w' | 'b' = chess.turn();
+    const legalMoves: Array<{ from: string; to: string; promotion?: string }> = chess
+      .moves({ verbose: true })
+      .map((m) => ({
         from: m.from,
         to: m.to,
         promotion: m.promotion,
       }));
-      if (legalMoves.length === 0) return null;
-    } catch {
-      return null;
-    }
+    if (legalMoves.length === 0) return null;
 
     const searchResult = await new Promise<{ lines: EngineLine[]; bestMove: string | null }>(
       (resolve) => {
@@ -782,17 +992,23 @@ export class StockfishClient {
 
             if (profile.useUciLimit) {
               const clampedElo = Math.max(1320, Math.min(3190, profile.elo));
-              this.send('setoption name UCI_LimitStrength value true');
-              this.send(`setoption name UCI_Elo value ${clampedElo}`);
-              this.send('setoption name MultiPV value 1');
+              if (!this.send('setoption name UCI_LimitStrength value true')) return;
+              if (!this.send(`setoption name UCI_Elo value ${clampedElo}`)) return;
+              if (!this.send('setoption name MultiPV value 1')) return;
             } else {
-              this.send('setoption name UCI_LimitStrength value false');
-              this.send(
-                `setoption name MultiPV value ${Math.max(1, Math.min(profile.multiPv, legalMoves.length))}`
-              );
+              if (!this.send('setoption name UCI_LimitStrength value false')) return;
+              if (
+                !this.send(
+                  `setoption name MultiPV value ${Math.max(1, Math.min(profile.multiPv, legalMoves.length))}`
+                )
+              ) {
+                return;
+              }
             }
 
-            this.send(`position fen ${fen}`);
+            if (!this.send(`position fen ${fen}`)) return;
+            this.awaitingBestMove = true;
+            this.stopSentForCurrentSearch = false;
             if (profile.moveTimeMs > 0 && (profile.useUciLimit || profile.level === 25)) {
               this.send(`go depth ${profile.searchDepth} movetime ${profile.moveTimeMs}`);
             } else {
@@ -847,6 +1063,9 @@ export class StockfishClient {
   private terminateWorker(): void {
     this.clearLiveThrottle();
     if (this.worker) {
+      this.worker.onerror = null;
+      this.worker.onmessageerror = null;
+      this.worker.onmessage = null;
       this.worker.terminate();
       this.worker = null;
     }

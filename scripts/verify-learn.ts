@@ -1,11 +1,18 @@
-import { Chess } from 'chess.js';
+import { Chess, type Square } from 'chess.js';
 import {
   ALL_LESSONS,
   ALL_OPENINGS,
   VISION_HANGING_POSITIONS,
 } from '../src/data/learnCurriculum';
 import { getActiveMotifsByDifficulty } from '../src/engine/generator';
-import { lookupOpeningBook } from '../src/utils/openingBook';
+import {
+  OPENING_LINES,
+  findOpeningInfoForLine,
+  getOpeningPresets,
+  lookupOpeningBook,
+  lookupOpeningInfo,
+  lookupOpeningMoves,
+} from '../src/utils/openingBook';
 
 const SQUARE_RE = /^[a-h][1-8]$/;
 
@@ -258,16 +265,29 @@ function main() {
     }
   }
 
+  const seenOpeningIds = new Set<string>();
   for (const opening of ALL_OPENINGS) {
     const ctx = `opening:${opening.id}`;
+    if (seenOpeningIds.has(opening.id)) {
+      errors.push(`[${ctx}] Duplicate opening lesson id "${opening.id}"`);
+    }
+    seenOpeningIds.add(opening.id);
+
     const chess = new Chess();
     for (let i = 0; i < opening.moves.length; i++) {
       const m = opening.moves[i];
-      checkAnnotations(`${ctx}#${i + 1}`, m.arrows, m.squareHighlights, errors);
       const res = tryMove(chess, m.san);
       if (!res) {
         errors.push(`[${ctx}] Illegal opening move #${i + 1} "${m.san}" at FEN "${chess.fen()}"`);
         break;
+      }
+      checkAnnotations(`${ctx}#${i + 1}`, m.arrows, m.squareHighlights, errors);
+      for (const a of m.arrows ?? []) {
+        if (isValidSquare(a.from) && !chess.get(a.from as Square)) {
+          errors.push(
+            `[${ctx}#${i + 1}] Arrow from "${a.from}" -> "${a.to}" after "${m.san}" has NO piece on "${a.from}" (FEN: ${chess.fen()})`
+          );
+        }
       }
       openingMovesCount++;
     }
@@ -297,8 +317,123 @@ function main() {
     }
   }
 
+  // Verify every line in OPENING_LINES plays legally and has valid ECO + name
+  const ECO_RE = /^[A-E]\d{2}$/;
+  const seenBookKeys = new Set<string>();
+  let bookMoveTotal = 0;
+  for (let idx = 0; idx < OPENING_LINES.length; idx++) {
+    const entry = OPENING_LINES[idx];
+    const ctx = `openingBook[${idx}]:${entry.name}`;
+    if (!ECO_RE.test(entry.eco)) {
+      errors.push(`[${ctx}] Invalid ECO code "${entry.eco}"`);
+    }
+    if (!entry.name.trim()) {
+      errors.push(`[${ctx}] Empty opening name`);
+    }
+    if (!Array.isArray(entry.moves) || entry.moves.length === 0) {
+      errors.push(`[${ctx}] Empty moves list`);
+      continue;
+    }
+    const c = new Chess();
+    for (let mi = 0; mi < entry.moves.length; mi++) {
+      const san = entry.moves[mi];
+      const res = tryMove(c, san);
+      if (!res) {
+        errors.push(`[${ctx}] Illegal move #${mi + 1} "${san}" at FEN "${c.fen()}"`);
+        break;
+      }
+      bookMoveTotal++;
+    }
+    const sig = entry.moves.join(' ');
+    if (seenBookKeys.has(sig)) {
+      errors.push(`[${ctx}] Duplicate OPENING_LINES move sequence: "${sig}"`);
+    }
+    seenBookKeys.add(sig);
+  }
+  if (OPENING_LINES.length < 160) {
+    errors.push(`[openingBook] Expected 160+ OPENING_LINES, got ${OPENING_LINES.length}`);
+  }
+
+  // Verify lookupOpeningMoves on the starting position
+  const startFen = new Chess().fen();
+  const startMoves = lookupOpeningMoves(startFen);
+  const startSans = new Set(startMoves.map((m) => m.san));
+  for (const required of ['e4', 'd4', 'c4', 'Nf3']) {
+    if (!startSans.has(required)) {
+      errors.push(`[openingBook] lookupOpeningMoves(startingFen) missing "${required}"`);
+    }
+  }
+  for (let i = 1; i < startMoves.length; i++) {
+    const prev = startMoves[i - 1];
+    const curr = startMoves[i];
+    if (
+      prev.lineCount < curr.lineCount ||
+      (prev.lineCount === curr.lineCount && prev.san.localeCompare(curr.san) > 0)
+    ) {
+      errors.push(
+        `[openingBook] lookupOpeningMoves not sorted properly between ${prev.san}(${prev.lineCount}) and ${curr.san}(${curr.lineCount})`
+      );
+    }
+  }
+  for (const mv of startMoves) {
+    if (!mv.uci || !mv.eco || !mv.name || mv.lineCount < 1) {
+      errors.push(`[openingBook] Invalid start continuation entry: ${JSON.stringify(mv)}`);
+    }
+  }
+
+  // Verify getOpeningPresets()
+  const presets = getOpeningPresets();
+  if (presets.length === 0) {
+    errors.push('[openingBook] getOpeningPresets() returned empty array');
+  }
+  const seenPresetIds = new Set<string>();
+  const seenPresetFens = new Set<string>();
+  for (const p of presets) {
+    if (seenPresetIds.has(p.id)) {
+      errors.push(`[openingBook:preset:${p.id}] Duplicate preset id`);
+    }
+    seenPresetIds.add(p.id);
+    if (!ECO_RE.test(p.eco)) {
+      errors.push(`[openingBook:preset:${p.id}] Invalid ECO "${p.eco}"`);
+    }
+    if (p.moves.length < 4 || p.moves.length > 8) {
+      errors.push(`[openingBook:preset:${p.id}] Expected 4–8 plies, got ${p.moves.length}`);
+    }
+    const c = new Chess();
+    for (const san of p.moves) {
+      if (!tryMove(c, san)) {
+        errors.push(`[openingBook:preset:${p.id}] Illegal move "${san}"`);
+        break;
+      }
+    }
+    if (c.fen() !== p.fen) {
+      errors.push(`[openingBook:preset:${p.id}] FEN mismatch for moves ${p.moves.join(' ')}`);
+    }
+    const key = normalizeBoardFen(p.fen);
+    if (seenPresetFens.has(key)) {
+      errors.push(`[openingBook:preset:${p.id}] Duplicate preset position key`);
+    }
+    seenPresetFens.add(key);
+  }
+
+  // Verify lookupOpeningInfo and findOpeningInfoForLine
+  const ruyChess = new Chess();
+  const ruyPositions: Array<{ fen: string; ply: number }> = [];
+  for (let i = 0; i < 5; i++) {
+    ruyChess.move(['e4', 'e5', 'Nf3', 'Nc6', 'Bb5'][i]);
+    ruyPositions.push({ fen: ruyChess.fen(), ply: i + 1 });
+  }
+  const ruyInfo = lookupOpeningInfo(ruyChess.fen(), 5);
+  if (!ruyInfo || !ECO_RE.test(ruyInfo.eco) || ruyInfo.name !== 'Ruy Lopez') {
+    errors.push(`[openingBook] lookupOpeningInfo failed for Ruy Lopez: ${JSON.stringify(ruyInfo)}`);
+  }
+  const lineInfo = findOpeningInfoForLine(ruyPositions);
+  if (!lineInfo || lineInfo.name !== 'Ruy Lopez' || lineInfo.eco !== ruyInfo?.eco) {
+    errors.push(`[openingBook] findOpeningInfoForLine failed for Ruy Lopez: ${JSON.stringify(lineInfo)}`);
+  }
+
   console.log(
-    `Checked ${ALL_LESSONS.length} lessons (${stepCount} steps: ${drillCount} drills, ${sparCount} spars), ${ALL_OPENINGS.length} openings (${openingMovesCount} moves), ${VISION_HANGING_POSITIONS.length} vision positions, ${bookChecks.length} book prefix checks.`
+    `Checked ${ALL_LESSONS.length} lessons (${stepCount} steps: ${drillCount} drills, ${sparCount} spars), ${ALL_OPENINGS.length} openings (${openingMovesCount} moves), ${VISION_HANGING_POSITIONS.length} vision positions, ${OPENING_LINES.length} book lines (${bookMoveTotal} moves), ${startMoves.length} start continuations, ${presets.length} presets, ${bookChecks.length} book prefix checks.`
   );
 
   if (errors.length > 0) {

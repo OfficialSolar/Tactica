@@ -1,4 +1,5 @@
 import { BotProfile, StockfishVariant } from '../types/chess';
+import { EngineNotDownloadedError } from './engineCache';
 import {
   BotMoveResult,
   EngineStatus,
@@ -24,32 +25,107 @@ class StockfishService {
   private activeOwner: string | null = null;
   private ownerCallbacks = new Map<string, StockfishOwnerCallbacks>();
   private currentVariant: StockfishVariant | null = null;
+  private lastVariant: StockfishVariant = 'lite';
   private initPromise: Promise<void> | null = null;
   private lastStatus: EngineStatus = 'idle';
   private lastStatusMessage: string | undefined = undefined;
+  private autoRestartAttempted = false;
+  private intentionalTeardown = false;
 
   private ensureClient(): StockfishClient {
     if (!this.client) {
-      this.client = new StockfishClient(
+      const client = new StockfishClient(
         (status, message) => {
+          if (this.client !== client) return;
           this.lastStatus = status;
           this.lastStatusMessage = message;
+          if (status === 'ready') {
+            this.autoRestartAttempted = false;
+          }
           if (this.activeOwner) {
             this.ownerCallbacks.get(this.activeOwner)?.onStatus?.(status, message);
           }
         },
         (payload) => {
+          if (this.client !== client) return;
           if (this.activeOwner) {
             this.ownerCallbacks.get(this.activeOwner)?.onUpdate?.(payload);
           }
+        },
+        (message) => {
+          if (this.client !== client) return false;
+          return this.handleClientCrash(message);
         }
       );
+      this.client = client;
     }
     return this.client;
   }
 
+  private handleClientCrash(message: string): boolean {
+    if (this.intentionalTeardown || !this.activeOwner) {
+      return false;
+    }
+    if (this.autoRestartAttempted) {
+      // Retry already failed — let StockfishClient expose status='error' for manual Restart.
+      return false;
+    }
+
+    const ownerId = this.activeOwner;
+    const variant = this.currentVariant ?? this.lastVariant;
+    this.autoRestartAttempted = true;
+    console.warn('[StockfishService] Active worker crashed; attempting 1 automatic restart.', {
+      ownerId,
+      variant,
+      message,
+    });
+
+    void this.performRestart(ownerId, variant, true).catch((err) => {
+      if (err instanceof EngineNotDownloadedError) {
+        this.lastStatus = 'error';
+        this.lastStatusMessage = err.message;
+        if (this.activeOwner === ownerId) {
+          this.ownerCallbacks.get(ownerId)?.onStatus?.('error', err.message);
+        }
+        return;
+      }
+      if (this.lastStatus !== 'error') {
+        const errMsg =
+          err instanceof Error && err.message && !err.message.toLowerCase().includes('[object object]')
+            ? err.message
+            : message;
+        this.lastStatus = 'error';
+        this.lastStatusMessage = errMsg;
+        if (this.activeOwner === ownerId) {
+          this.ownerCallbacks.get(ownerId)?.onStatus?.('error', errMsg);
+        }
+      }
+    });
+
+    return true;
+  }
+
+  private async performRestart(
+    ownerId: string,
+    variant: StockfishVariant,
+    silent: boolean
+  ): Promise<void> {
+    this.intentionalTeardown = true;
+    try {
+      this.client?.dispose();
+      this.client = null;
+      this.initPromise = null;
+      this.currentVariant = null;
+    } finally {
+      this.intentionalTeardown = false;
+    }
+
+    this.activeOwner = ownerId;
+    return this.loadVariant(ownerId, variant, silent);
+  }
+
   getVariant(): StockfishVariant {
-    return this.currentVariant ?? 'lite';
+    return this.currentVariant ?? this.lastVariant;
   }
 
   getStatus(): EngineStatus {
@@ -118,6 +194,16 @@ class StockfishService {
   }
 
   /**
+   * Disposes any crashed/existing client, clears init state, and cleanly re-initializes
+   * Stockfish for `ownerId`.
+   */
+  async restart(ownerId: string, variant?: StockfishVariant): Promise<void> {
+    const targetVariant = variant ?? this.currentVariant ?? this.lastVariant;
+    this.autoRestartAttempted = false;
+    return this.performRestart(ownerId, targetVariant, false);
+  }
+
+  /**
    * Switches between Stockfish 19 Lite and Full on demand.
    */
   async setVariant(ownerId: string, variant: StockfishVariant): Promise<void> {
@@ -137,10 +223,21 @@ class StockfishService {
     return this.loadVariant(ownerId, variant);
   }
 
-  private async loadVariant(ownerId: string, variant: StockfishVariant): Promise<void> {
+  private async loadVariant(
+    ownerId: string,
+    variant: StockfishVariant,
+    silent = false
+  ): Promise<void> {
     const client = this.ensureClient();
     this.currentVariant = variant;
-    const msg = variant === 'full' ? 'Loading Stockfish 19 Full...' : 'Loading Stockfish 19 Lite...';
+    this.lastVariant = variant;
+    const msg = silent
+      ? variant === 'full'
+        ? 'Restarting Stockfish 19 Full...'
+        : 'Restarting Stockfish 19 Lite...'
+      : variant === 'full'
+        ? 'Loading Stockfish 19 Full...'
+        : 'Loading Stockfish 19 Lite...';
     this.lastStatus = 'loading';
     this.lastStatusMessage = msg;
     if (this.activeOwner === ownerId) {
@@ -150,12 +247,12 @@ class StockfishService {
     const promise = client
       .init(variant)
       .then(() => {
-        if (this.currentVariant === variant) {
+        if (this.client === client && this.currentVariant === variant) {
           this.initPromise = null;
         }
       })
       .catch((err) => {
-        if (this.currentVariant === variant) {
+        if (this.client === client && this.currentVariant === variant) {
           this.initPromise = null;
           this.currentVariant = null;
         }
@@ -190,13 +287,20 @@ class StockfishService {
    * Terminates an active Full worker cleanly when the cached Full WASM is deleted.
    */
   resetToLiteIfFullCleared(): void {
-    if (this.currentVariant === 'full') {
-      this.currentVariant = null;
-      this.initPromise = null;
-      this.client?.dispose();
-      this.client = null;
-      this.lastStatus = 'idle';
-      this.lastStatusMessage = undefined;
+    if (this.currentVariant === 'full' || this.lastVariant === 'full') {
+      this.intentionalTeardown = true;
+      try {
+        this.currentVariant = null;
+        this.lastVariant = 'lite';
+        this.initPromise = null;
+        this.autoRestartAttempted = false;
+        this.client?.dispose();
+        this.client = null;
+        this.lastStatus = 'idle';
+        this.lastStatusMessage = undefined;
+      } finally {
+        this.intentionalTeardown = false;
+      }
     }
   }
 

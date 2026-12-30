@@ -56,6 +56,7 @@ interface ControlPanelProps {
   onDeckFilterChange: (filter: PuzzleDeckFilter) => void;
   onToggleBookmark: () => void;
   onOpenInAnalysis?: (fen: string) => void;
+  onPlayFromFen?: (fen: string) => void;
   boardStyle: BoardStyle;
   boardFen: string;
   orientation: Side;
@@ -107,6 +108,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
   onDeckFilterChange,
   onToggleBookmark,
   onOpenInAnalysis,
+  onPlayFromFen,
   boardStyle,
   boardFen,
   orientation,
@@ -177,7 +179,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
     : [];
 
   return (
-    <aside className="flex flex-col lg:max-h-full lg:overflow-y-auto bg-white/95 dark:bg-[#141920]/95 backdrop-blur-sm border border-[#E4E7EC] dark:border-[#262C36] rounded-2xl shadow-[0_12px_32px_-16px_rgba(15,23,42,0.14)] dark:shadow-[0_18px_42px_-20px_rgba(0,0,0,0.65)] p-4 sm:p-5">
+    <aside className="flex flex-col lg:max-h-full lg:overflow-y-auto bg-white/95 dark:bg-[#141920]/95 backdrop-blur-sm border border-[#E4E7EC] dark:border-[#262C36] rounded-2xl shadow-[0_12px_32px_-16px_rgba(15,23,42,0.14)] dark:shadow-[0_18px_42px_-20px_rgba(0,0,0,0.65)] p-4 sm:p-4">
       {/* 1. Weakness Drill Banner OR Compact Dynamic Difficulty + Deck + Type Selector */}
       {activeDrill ? (
         <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#2F6F4E]/10 dark:bg-emerald-400/12 text-[#1F4F37] dark:text-emerald-200 animate-subtle-pop">
@@ -198,7 +200,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
           </button>
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="flex flex-col gap-2">
           {/* Row 1: Dynamic draggable Difficulty selector */}
           <SlidingSegmentedControl
             ariaLabel="Puzzle difficulty mode"
@@ -260,7 +262,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
               </p>
             </>
           ) : deckEmpty && deckFilter !== 'all' ? (
-            <div className="space-y-1">
+            <div className="flex flex-col gap-1">
               <h2 className="text-base font-semibold tracking-tight text-[#111827] dark:text-[#F0F3F7]">
                 {deckFilter === 'saved' ? 'No saved puzzles' : 'No missed puzzles'}
               </h2>
@@ -271,7 +273,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
               </p>
             </div>
           ) : (
-            <div className="space-y-1.5">
+            <div className="flex flex-col gap-2">
               <div className="h-5 w-32 rounded bg-slate-200 dark:bg-slate-800 animate-pulse" />
               <div className="h-3.5 w-24 rounded bg-slate-100 dark:bg-slate-800/70 animate-pulse" />
             </div>
@@ -279,7 +281,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
         </div>
 
         {puzzle && (
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <ShareExportMenu
               fen={boardFen || puzzle.fen}
               orientation={orientation}
@@ -287,6 +289,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
               lastMove={lastMove}
               filenamePrefix={`tactica-puzzle-${puzzle.motifKey}`}
               onAnalyze={onOpenInAnalysis ? () => onOpenInAnalysis(boardFen || puzzle.fen) : undefined}
+              onPlayVsBot={onPlayFromFen ? () => onPlayFromFen(boardFen || puzzle.fen) : undefined}
               compact
               align="right"
             />
@@ -318,7 +321,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
 
       {/* Status / Refutation Strip */}
       {isRefuting && activeRefutation ? (
-        <div className="mt-4 rounded-lg bg-rose-500/10 dark:bg-rose-400/12 px-3.5 py-3 text-xs">
+        <div className="mt-4 rounded-lg bg-rose-500/10 dark:bg-rose-400/12 px-4 py-3 text-xs">
           <div className="flex items-center justify-between gap-2">
             <span className="font-semibold text-rose-800 dark:text-rose-200">
               Why {activeRefutation.wrongMove.san} fails
@@ -338,7 +341,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
               : activeRefutation.summary}
           </p>
           {activeRefutation.details && activeRefutation.details.length > 0 && refutationPly <= 1 && (
-            <ul className="mt-1.5 space-y-0.5 pl-3.5 list-disc text-[11px] text-rose-900/80 dark:text-rose-200/80 leading-relaxed">
+            <ul className="mt-1.5 flex flex-col gap-1 pl-4 list-disc text-[11px] text-rose-900/80 dark:text-rose-200/80 leading-relaxed">
               {activeRefutation.details.map((line, i) => (
                 <li key={i}>{line}</li>
               ))}
@@ -361,7 +364,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
                     key={`${m.uci}-${idx}`}
                     type="button"
                     onClick={() => onRefutationScrub(ply)}
-                    className={`px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
+                    className={`px-2 py-1 rounded transition-colors cursor-pointer ${
                       active
                         ? 'bg-rose-600/20 text-rose-900 dark:bg-rose-300/25 dark:text-rose-100 font-semibold'
                         : 'text-rose-800/75 dark:text-rose-200/75 hover:bg-rose-500/15'
@@ -373,7 +376,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
               })}
             </div>
 
-            <div className="inline-flex items-center gap-0.5 shrink-0 text-rose-800 dark:text-rose-200">
+            <div className="inline-flex items-center gap-1 shrink-0 text-rose-800 dark:text-rose-200">
               <button
                 type="button"
                 onClick={() => onRefutationScrub(Math.max(0, refutationPly - 1))}
@@ -403,7 +406,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
               e.currentTarget.blur();
               onExitRefutation();
             }}
-            className="mt-2.5 w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md text-xs font-medium bg-white/80 dark:bg-[#161B22]/90 text-rose-900 dark:text-rose-200 border border-rose-500/25 hover:bg-white dark:hover:bg-[#21262D] transition-colors cursor-pointer"
+            className="mt-2.5 w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-md text-xs font-medium bg-white/80 dark:bg-[#161B22]/90 text-rose-900 dark:text-rose-200 border border-rose-500/25 hover:bg-white dark:hover:bg-[#21262D] transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back to Puzzle</span>
@@ -412,7 +415,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
       ) : (
         <div
           aria-live="polite"
-          className={`mt-4 min-h-[44px] flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors duration-150 ${
+          className={`mt-4 min-h-[44px] flex items-center justify-between gap-3 px-4 py-3 rounded-lg text-sm font-medium transition-colors duration-150 ${
             isSolved
               ? 'bg-emerald-500/12 text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-300'
               : isWrong
@@ -480,7 +483,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
               const plyNum = idx + 1;
               const isSelectedPly = canScrub && viewPly === plyNum;
               return (
-                <span key={`${san}-${idx}`} className="inline-flex items-center gap-0.5">
+                <span key={`${san}-${idx}`} className="inline-flex items-center gap-1">
                   {idx % 2 === 0 && (
                     <span className="text-[#9CA3AF] dark:text-[#6E7681]">
                       {Math.floor(idx / 2) + 1}.
@@ -493,7 +496,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
                         e.currentTarget.blur();
                         onScrubPly(plyNum);
                       }}
-                      className={`px-1 py-0.5 rounded transition-colors cursor-pointer ${
+                      className={`px-1 py-1 rounded transition-colors cursor-pointer ${
                         isSelectedPly
                           ? 'bg-[#2F6F4E]/15 text-[#2F6F4E] dark:bg-emerald-400/20 dark:text-emerald-300 font-semibold'
                           : idx % 2 === 0
@@ -522,7 +525,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
 
         {/* Step Backward / Forward Scrubber Controls */}
         {canScrub && totalPlies > 0 && (
-          <div className="inline-flex items-center gap-0.5 shrink-0 text-[#525866] dark:text-[#8B949E]">
+          <div className="inline-flex items-center gap-1 shrink-0 text-[#525866] dark:text-[#8B949E]">
             <button
               type="button"
               onClick={(e) => {
@@ -580,7 +583,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
       </div>
 
       {/* 3. Action Controls */}
-      <div className="mt-4 flex flex-col gap-2.5">
+      <div className="mt-4 flex flex-col gap-3">
         {deckEmpty && deckFilter !== 'all' ? (
           <button
             type="button"
@@ -588,7 +591,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
               e.currentTarget.blur();
               onDeckFilterChange('all');
             }}
-            className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap bg-[#2F6F4E] hover:bg-[#275D41] text-white dark:bg-emerald-600 dark:hover:bg-emerald-500"
+            className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-lg text-sm font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap bg-[#2F6F4E] hover:bg-[#275D41] text-white dark:bg-emerald-600 dark:hover:bg-emerald-500"
           >
             <span>Back to All Puzzles</span>
             <ArrowRight className="w-4 h-4" />
@@ -601,7 +604,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
               onNextPuzzle();
             }}
             disabled={phase === 'loading'}
-            className={`w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/60 disabled:opacity-50 disabled:cursor-not-allowed ${
+            className={`w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-lg text-sm font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/60 disabled:opacity-50 disabled:cursor-not-allowed ${
               spaceMeansNext
                 ? 'bg-[#2F6F4E] hover:bg-[#275D41] text-white dark:bg-emerald-600 dark:hover:bg-emerald-500'
                 : 'bg-[#111827] hover:bg-[#1F2937] text-white dark:bg-[#F0F3F7] dark:hover:bg-white dark:text-[#0E1116]'
@@ -627,7 +630,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
             }}
             disabled={!canHint || isBusy}
             title="Show hint"
-            className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-medium border border-[#E4E7EC] dark:border-[#30363D] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50"
+            className="inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-medium border border-[#E4E7EC] dark:border-[#30363D] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50"
           >
             <Lightbulb className="w-3.5 h-3.5 shrink-0" />
             <span>{hintStage === 1 ? 'Target' : 'Hint'}</span>
@@ -641,7 +644,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
             }}
             disabled={!canRetry || isBusy}
             title="Retry puzzle"
-            className={`inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50 ${
+            className={`inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50 ${
               spaceMeansRetry
                 ? 'border-rose-500/40 bg-rose-500/10 text-rose-800 hover:bg-rose-500/15 dark:border-rose-400/40 dark:bg-rose-400/12 dark:text-rose-200 dark:hover:bg-rose-400/20'
                 : 'border-[#E4E7EC] dark:border-[#30363D] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D]'
@@ -659,7 +662,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
             }}
             disabled={!canShowSolution}
             title="Animate winning line"
-            className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-medium border border-[#E4E7EC] dark:border-[#30363D] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50"
+            className="inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-medium border border-[#E4E7EC] dark:border-[#30363D] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F6F7F5] dark:hover:bg-[#21262D] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/50"
           >
             <Eye className="w-3.5 h-3.5 shrink-0" />
             <span>Solution</span>
@@ -670,7 +673,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
       <div className="my-4 h-px bg-[#E9ECEF] dark:bg-[#262C36]" />
 
       {/* 4. Session Stats (Clean unboxed typography, tabular numerals) */}
-      <div className="space-y-3">
+      <div className="flex flex-col gap-3">
         <div className="grid grid-cols-3 gap-2">
           <div>
             <div className="text-xs text-[#525866] dark:text-[#8B949E]">Streak</div>
@@ -693,7 +696,7 @@ export const ControlPanel = React.memo<ControlPanelProps>(({
         </div>
 
         {showDailyGoal && (
-          <div className="pt-2.5 border-t border-[#E9ECEF] dark:border-[#262C36] space-y-1.5">
+          <div className="pt-3 border-t border-[#E9ECEF] dark:border-[#262C36] flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2 text-[11px]">
               <span className="font-medium text-[#525866] dark:text-[#8B949E] inline-flex items-center gap-1">
                 {daily.completedToday && (

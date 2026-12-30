@@ -49,7 +49,7 @@ import {
   CLASSIFICATION_META,
   classifyMoveEnhanced,
 } from '../utils/moveClassification';
-import { findOpeningForLine } from '../utils/openingBook';
+import { findOpeningForLine, getOpeningPresets } from '../utils/openingBook';
 import { resolveLegalPremove } from '../utils/premoves';
 import { BoardStage, EvalBarTransitionHint } from './BoardStage';
 import { BoardArrowOverlay, ChessBoard } from './ChessBoard';
@@ -57,7 +57,7 @@ import { EvalBar } from './EvalBar';
 import { MoveBadgeGlyph, ReviewSummaryCard } from './ReviewSummaryCard';
 import { ShareExportMenu } from './ShareExportMenu';
 import { ToggleSwitch } from './ToggleSwitch';
-import { PlaySetupPanel } from './play/PlaySetupPanel';
+import { PlaySetupPanel, StartPositionMode } from './play/PlaySetupPanel';
 import { PremoveQueueBanner } from './play/PremoveQueueBanner';
 import { PlayerClockBar, createClockStore } from './play/PlayerClockBar';
 import {
@@ -80,12 +80,15 @@ interface PlayWorkspaceProps {
   confirmPromotion?: boolean;
   autoQueen?: boolean;
   premovesEnabled?: boolean;
+  victoryAnimations?: boolean;
   isActive?: boolean;
   evalBarTransitionHint?: EvalBarTransitionHint;
   evalBarTransitionSeq?: number;
   onEvalBarStateChange?: (visible: boolean) => void;
   onGameFinished?: (record: Omit<SavedGameRecord, 'id' | 'playedAt'>) => void;
   onOpenInAnalysis: (pgn: string) => void;
+  initialFen?: string | null;
+  onInitialFenConsumed?: () => void;
 }
 
 export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
@@ -94,14 +97,18 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
   confirmPromotion = false,
   autoQueen = false,
   premovesEnabled = true,
+  victoryAnimations = true,
   isActive = true,
   evalBarTransitionHint = 'none',
   evalBarTransitionSeq = 0,
   onEvalBarStateChange,
   onGameFinished,
   onOpenInAnalysis,
+  initialFen,
+  onInitialFenConsumed,
 }) => {
   const sfOwnerId = mode === 'bot' ? 'play-bot' : 'play-local';
+  const openingPresets = useMemo(() => getOpeningPresets(), []);
   const [mobileOptionsOpen, setMobileOptionsOpen] = useState(false);
   const [mobileMovesOpen, setMobileMovesOpen] = useState(false);
   const [gameOverDismissed, setGameOverDismissed] = useState(false);
@@ -119,17 +126,26 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
   const [colorChoice, setColorChoice] = useState<ColorChoice>('w');
   const [humanSide, setHumanSide] = useState<Side>('w');
   const [autoFlipLocal, setAutoFlipLocal] = useState<boolean>(false);
+  const [startPositionMode, setStartPositionMode] = useState<StartPositionMode>('standard');
+  const [customFenInput, setCustomFenInput] = useState<string>('');
+  const [selectedOpeningPresetId, setSelectedOpeningPresetId] = useState<string>(
+    () => openingPresets[0]?.id ?? ''
+  );
 
   // Live Engine Aids (ALL OFF by default per user choice)
   const [liveAids, setLiveAids] = useState<LiveAidSettings>({ ...DEFAULT_LIVE_AIDS });
 
   // Active Game state
+  const [startFen, setStartFen] = useState<string>(START_FEN);
+  const startFenRef = useRef<string>(START_FEN);
+  startFenRef.current = startFen;
   const [fen, setFen] = useState<string>(START_FEN);
   const [orientation, setOrientation] = useState<Side>('w');
   const [history, setHistory] = useState<GameHistoryEntry[]>([]);
   const [viewPly, setViewPly] = useState<number>(0); // 0 = start, history.length = live
   const [resultText, setResultText] = useState<string>('');
   const [pgnResult, setPgnResult] = useState<string>('*');
+  const [celebration, setCelebration] = useState<'win' | 'mate' | null>(null);
   const [drawOfferedBy, setDrawOfferedBy] = useState<Side | null>(null);
   const [drawNotice, setDrawNotice] = useState<string | null>(null);
 
@@ -251,11 +267,16 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
       if (mode !== 'bot' || !premovesEnabled || !activePremoveSide) return;
       const owner = premoveOwnerRef.current ?? activePremoveSide;
       if (owner !== activePremoveSide) {
+        premoveOwnerRef.current = activePremoveSide;
+        premoveQueueRef.current = [item];
         setPremoveOwner(activePremoveSide);
         setPremoveQueue([item]);
       } else {
+        const next = [...premoveQueueRef.current, item];
+        premoveOwnerRef.current = owner;
+        premoveQueueRef.current = next;
         setPremoveOwner(owner);
-        setPremoveQueue((prev) => [...prev, item]);
+        setPremoveQueue(next);
       }
       soundEngine.playPremove();
     },
@@ -416,6 +437,48 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
     setEndingPending(false);
   }, []);
 
+  // Consume handed-off FEN from Analyze / Puzzle ("Play vs. Bot from here")
+  useEffect(() => {
+    if (!initialFen) return;
+    try {
+      const c = new Chess(initialFen);
+      if (!c.isGameOver()) {
+        const validFen = c.fen();
+        const turn = c.turn() as Side;
+        clearEndSoundTimer();
+        clearDrawNoticeTimer();
+        clearPremoves();
+        botTokenRef.current++;
+        aidTokenRef.current++;
+        reviewTokenRef.current++;
+        botThinkingRef.current = false;
+        setIsBotThinking(false);
+        setIsReviewing(false);
+        setHasQuickReview(false);
+        setCelebration(null);
+        setStartPositionMode('fen');
+        setCustomFenInput(validFen);
+        setStartFen(validFen);
+        startFenRef.current = validFen;
+        setFen(validFen);
+        fenRef.current = validFen;
+        setColorChoice(turn);
+        setHumanSide(turn);
+        setOrientation(turn);
+        setHistory([]);
+        historyRef.current = [];
+        setViewPly(0);
+        setResultText('');
+        setPgnResult('*');
+        setStatus('setup');
+        statusRef.current = 'setup';
+      }
+    } catch {
+      // Ignore invalid handed-off FEN
+    }
+    onInitialFenConsumed?.();
+  }, [initialFen, onInitialFenConsumed, clearEndSoundTimer, clearDrawNoticeTimer, clearPremoves]);
+
   useEffect(() => {
     return () => {
       if (endSoundTimerRef.current !== null) {
@@ -474,6 +537,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
           White: wName,
           Black: bName,
           Result: result,
+          ...(startFenRef.current !== START_FEN ? { FEN: startFenRef.current } : {}),
         });
         onGameFinished({
           mode,
@@ -487,12 +551,18 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
         });
       }
 
+      if (sound === 'win' && victoryAnimations) {
+        setCelebration(label.toLowerCase().includes('checkmate') ? 'mate' : 'win');
+      } else {
+        setCelebration(null);
+      }
+
       if (sound === 'win') soundEngine.playGameWin();
       else if (sound === 'lose') soundEngine.playGameLose();
       else if (sound === 'draw') soundEngine.playGameDraw();
       else soundEngine.playGameEnd();
     },
-    [sfOwnerId, clearEndSoundTimer, clearDrawNoticeTimer, onGameFinished, mode, humanSide, botProfile.elo]
+    [sfOwnerId, clearEndSoundTimer, clearDrawNoticeTimer, onGameFinished, mode, humanSide, botProfile.elo, victoryAnimations]
   );
 
   // Accurate timestamp-delta chess clocks backed by clockStore (no 10 Hz PlayWorkspace re-renders)
@@ -668,7 +738,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
       // Count threefold repetition directly across full game history (chess.js from FEN lacks history)
       const repCounts = new Map<string, number>();
       let isThreefold = false;
-      const allFens = [START_FEN, ...nextHistory.map((e) => e.fenAfter)];
+      const allFens = [startFenRef.current, ...nextHistory.map((e) => e.fenAfter)];
       for (const f of allFens) {
         const key = fenPositionKey(f);
         const count = (repCounts.get(key) ?? 0) + 1;
@@ -1050,11 +1120,28 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
           : colorChoice
         : 'w';
 
+    let nextStartFen = START_FEN;
+    if (startPositionMode === 'fen') {
+      try {
+        const c = new Chess(customFenInput.trim());
+        if (c.isGameOver()) return;
+        nextStartFen = c.fen();
+      } catch {
+        return;
+      }
+    } else if (startPositionMode === 'opening') {
+      const preset = openingPresets.find((p) => p.id === selectedOpeningPresetId);
+      if (preset) nextStartFen = preset.fen;
+    }
+
+    setStartFen(nextStartFen);
+    startFenRef.current = nextStartFen;
+    setCelebration(null);
     setHumanSide(chosenSide);
     setOrientation(mode === 'bot' ? chosenSide : 'w');
-    fenRef.current = START_FEN;
+    fenRef.current = nextStartFen;
     historyRef.current = [];
-    setFen(START_FEN);
+    setFen(nextStartFen);
     setHistory([]);
     setViewPly(0);
     setResultText('');
@@ -1080,6 +1167,10 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
     clearDrawNoticeTimer,
     mode,
     colorChoice,
+    startPositionMode,
+    customFenInput,
+    openingPresets,
+    selectedOpeningPresetId,
     selectedTimeControl.baseSeconds,
     clockStore,
     clearPremoves,
@@ -1097,6 +1188,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
     drawCheckInFlightRef.current = false;
     setIsBotThinking(false);
     setIsReviewing(false);
+    setCelebration(null);
     setMobileMovesOpen(false);
     setMobileOptionsOpen(false);
     stockfishService.stop(sfOwnerId);
@@ -1129,7 +1221,8 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
       removeCount = 2;
     }
     const nextHistory = curHistory.slice(0, Math.max(0, curHistory.length - removeCount));
-    const nextFen = nextHistory.length > 0 ? nextHistory[nextHistory.length - 1].fenAfter : START_FEN;
+    const nextFen =
+      nextHistory.length > 0 ? nextHistory[nextHistory.length - 1].fenAfter : startFenRef.current;
     historyRef.current = nextHistory;
     fenRef.current = nextFen;
     setHistory(nextHistory);
@@ -1266,7 +1359,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
     };
 
     // 1. Evaluate start FEN
-    let prevEval = await evalFen(START_FEN);
+    let prevEval = await evalFen(startFenRef.current);
     if (reviewTokenRef.current !== token) return;
     if (!prevEval) {
       setEngineError('Engine analysis was interrupted. Please try again.');
@@ -1354,13 +1447,14 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
       White: whiteName,
       Black: blackName,
       Result: pgnResult,
+      ...(startFenRef.current !== START_FEN ? { FEN: startFenRef.current } : {}),
     });
     onOpenInAnalysis(pgn);
   }, [mode, humanSide, botProfile.elo, pgnResult, onOpenInAnalysis]);
 
   // Board display state (supports scrubbing finished games & past moves)
   const displayedEntry = viewPly > 0 ? history[viewPly - 1] ?? null : null;
-  const displayedFen = viewPly === 0 ? START_FEN : displayedEntry?.fenAfter ?? fen;
+  const displayedFen = viewPly === 0 ? startFen : displayedEntry?.fenAfter ?? fen;
   const isViewingLive = viewPly === history.length;
 
   const { whiteLead } = useMemo(() => computeMaterialDiff(displayedFen), [displayedFen]);
@@ -1385,8 +1479,9 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
       White: whiteLabel,
       Black: blackLabel,
       Result: status === 'ended' ? pgnResult : '*',
+      ...(startFen !== START_FEN ? { FEN: startFen } : {}),
     });
-  }, [history, mode, botProfile.elo, whiteLabel, blackLabel, status, pgnResult]);
+  }, [history, mode, botProfile.elo, whiteLabel, blackLabel, status, pgnResult, startFen]);
 
   const currentOpeningName = useMemo(() => {
     if (viewPly <= 0 || history.length === 0) return null;
@@ -1508,11 +1603,11 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
   );
 
   return (
-    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-5 lg:gap-7 items-start justify-center">
+    <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,min(100%,var(--tactica-board-max,656px)))_minmax(340px,380px)] gap-4 lg:gap-7 items-start justify-center">
       {/* Left Column: Mobile player bars + Centered animated BoardStage + Mobile action bar */}
       <div className="w-full min-w-0 flex flex-col items-center">
         {status !== 'setup' && (
-          <div className="lg:hidden w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mb-1.5 space-y-1">
+          <div className="lg:hidden w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mb-1.5 flex flex-col gap-1">
             {status === 'playing' && liveAids.engine && (() => {
               const top = engineLines[0] ?? null;
               const scoreStr = top ? formatEvalScore(top.scoreCp, top.mateIn) : '—';
@@ -1544,10 +1639,10 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                     const promo = uci.length >= 5 ? (uci[4] as PromotionPiece) : undefined;
                     commitMove(uci.slice(0, 2), uci.slice(2, 4), promo, false);
                   }}
-                  className="w-full h-8 px-2.5 rounded-xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#242B35] flex items-center gap-2 text-left disabled:cursor-default cursor-pointer"
+                  className="w-full h-8 px-3 rounded-xl bg-white dark:bg-[#161B22] border border-[#E4E7EC] dark:border-[#242B35] flex items-center gap-2 text-left disabled:cursor-default cursor-pointer"
                 >
                   <span
-                    className={`min-w-[44px] px-1.5 text-center py-0.5 rounded text-[11px] font-mono font-semibold tabular-nums shrink-0 ${
+                    className={`min-w-[44px] px-2 text-center py-1 rounded text-[11px] font-mono font-semibold tabular-nums shrink-0 ${
                       whiteLead
                         ? 'bg-[#ECEEEB] text-[#111827] dark:bg-[#E6EDF3] dark:text-[#0E1116]'
                         : 'bg-[#2A2D32] text-[#F3F4F1] dark:bg-[#0D1117] dark:text-[#E6EDF3]'
@@ -1568,15 +1663,15 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
             })()}
             {renderMobilePlayerBar(orientation === 'w' ? 'b' : 'w')}
             {drawOfferedBy && status === 'playing' && (
-              <div className="px-2.5 py-1.5 rounded-xl bg-amber-500/12 border border-amber-500/35 flex items-center justify-between gap-2 text-xs">
+              <div className="px-3 py-2 rounded-xl bg-amber-500/12 border border-amber-500/35 flex items-center justify-between gap-2 text-xs">
                 <span className="truncate text-[#374151] dark:text-[#E6EDF3]">
                   {drawOfferedBy === 'w' ? 'White' : 'Black'} offered a draw
                 </span>
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => endGame('Draw by agreement', '1/2-1/2', 'draw')}
-                    className="h-7 px-2.5 rounded-lg bg-[#2F6F4E] text-white text-[11px] font-semibold cursor-pointer"
+                    className="h-7 px-3 rounded-lg bg-[#2F6F4E] text-white text-[11px] font-semibold cursor-pointer"
                   >
                     Accept
                   </button>
@@ -1624,6 +1719,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
             lastMove={lastMove}
             engineArrows={engineArrows}
             moveBadge={activeBadge}
+            celebration={celebration}
             onMoveAttempt={handleBoardMoveAttempt}
           />
         </BoardStage>
@@ -1635,16 +1731,16 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
         )}
 
         {status !== 'setup' && (
-          <div className="lg:hidden w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mt-1.5 space-y-1.5">
+          <div className="lg:hidden w-full max-w-[min(100%,var(--tactica-board-max,656px))] mx-auto mt-1.5 flex flex-col gap-2">
             {renderMobilePlayerBar(orientation)}
 
             {/* Mobile Action Bar: active controls during play, Rematch/Analyze/Settings/Summary after game ends */}
             {status === 'ended' ? (
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-4 gap-2">
                 <button
                   type="button"
                   onClick={handleStartGame}
-                  className="h-11 rounded-xl bg-[#2F6F4E] hover:bg-[#275D41] text-white text-[11px] font-semibold inline-flex flex-col items-center justify-center gap-0.5 cursor-pointer"
+                  className="h-11 rounded-xl bg-[#2F6F4E] hover:bg-[#275D41] text-white text-[11px] font-semibold inline-flex flex-col items-center justify-center gap-1 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span className="leading-none">Rematch</span>
@@ -1653,7 +1749,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                   type="button"
                   disabled={history.length === 0}
                   onClick={handleOpenAnalysisTab}
-                  className="h-11 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[11px] font-medium text-[#111827] dark:text-[#F0F3F7] inline-flex flex-col items-center justify-center gap-0.5 disabled:opacity-35 cursor-pointer"
+                  className="h-11 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[11px] font-medium text-[#111827] dark:text-[#F0F3F7] inline-flex flex-col items-center justify-center gap-1 disabled:opacity-35 cursor-pointer"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                   <span className="leading-none">Analyze</span>
@@ -1661,7 +1757,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                 <button
                   type="button"
                   onClick={handleNewGame}
-                  className="h-11 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[11px] font-medium text-[#374151] dark:text-[#C9D1D9] inline-flex flex-col items-center justify-center gap-0.5 cursor-pointer"
+                  className="h-11 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[11px] font-medium text-[#374151] dark:text-[#C9D1D9] inline-flex flex-col items-center justify-center gap-1 cursor-pointer"
                 >
                   <Settings className="w-3.5 h-3.5" />
                   <span className="leading-none">Settings</span>
@@ -1669,7 +1765,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => setGameOverDismissed(false)}
-                  className="h-11 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[11px] font-medium text-[#374151] dark:text-[#C9D1D9] inline-flex flex-col items-center justify-center gap-0.5 cursor-pointer"
+                  className="h-11 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[11px] font-medium text-[#374151] dark:text-[#C9D1D9] inline-flex flex-col items-center justify-center gap-1 cursor-pointer"
                 >
                   {isReviewing ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2F6F4E] dark:text-emerald-400" />
@@ -1684,7 +1780,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
-                  className="h-10 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[10px] font-medium text-[#374151] dark:text-[#C9D1D9] inline-flex flex-col items-center justify-center gap-0.5 cursor-pointer"
+                  className="h-10 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[10px] font-medium text-[#374151] dark:text-[#C9D1D9] inline-flex flex-col items-center justify-center gap-1 cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span className="leading-none">Flip</span>
@@ -1693,7 +1789,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                   type="button"
                   disabled={status !== 'playing' || history.length === 0 || endingPending}
                   onClick={handleTakeback}
-                  className="h-10 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[10px] font-medium text-[#374151] dark:text-[#C9D1D9] inline-flex flex-col items-center justify-center gap-0.5 disabled:opacity-35 cursor-pointer"
+                  className="h-10 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[10px] font-medium text-[#374151] dark:text-[#C9D1D9] inline-flex flex-col items-center justify-center gap-1 disabled:opacity-35 cursor-pointer"
                 >
                   <Undo2 className="w-3.5 h-3.5" />
                   <span className="leading-none">Undo</span>
@@ -1705,7 +1801,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                     setMobileMovesOpen((v) => !v);
                   }}
                   aria-expanded={mobileMovesOpen}
-                  className={`h-10 rounded-xl border text-[10px] font-medium inline-flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                  className={`h-10 rounded-xl border text-[10px] font-medium inline-flex flex-col items-center justify-center gap-1 cursor-pointer ${
                     mobileMovesOpen
                       ? 'bg-[#2F6F4E] border-[#2F6F4E] text-white'
                       : 'border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[#374151] dark:text-[#C9D1D9]'
@@ -1718,7 +1814,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                   type="button"
                   disabled={status !== 'playing' || endingPending}
                   onClick={handleDrawAction}
-                  className="h-10 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[10px] font-medium text-[#374151] dark:text-[#C9D1D9] inline-flex flex-col items-center justify-center gap-0.5 disabled:opacity-35 cursor-pointer"
+                  className="h-10 rounded-xl border border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[10px] font-medium text-[#374151] dark:text-[#C9D1D9] inline-flex flex-col items-center justify-center gap-1 disabled:opacity-35 cursor-pointer"
                 >
                   <Handshake className="w-3.5 h-3.5" />
                   <span className="leading-none">Draw</span>
@@ -1728,7 +1824,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                   disabled={status !== 'playing' || endingPending}
                   onClick={resignConfirm.trigger}
                   onBlur={resignConfirm.disarm}
-                  className={`h-10 rounded-xl border text-[10px] font-medium inline-flex flex-col items-center justify-center gap-0.5 disabled:opacity-35 cursor-pointer transition-colors ${
+                  className={`h-10 rounded-xl border text-[10px] font-medium inline-flex flex-col items-center justify-center gap-1 disabled:opacity-35 cursor-pointer transition-colors ${
                     resignConfirm.armed
                       ? 'bg-rose-600 border-rose-600 text-white'
                       : 'border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-rose-600 dark:text-rose-400'
@@ -1744,7 +1840,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                     setMobileOptionsOpen((v) => !v);
                   }}
                   aria-expanded={mobileOptionsOpen}
-                  className={`h-10 rounded-xl border text-[10px] font-medium inline-flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                  className={`h-10 rounded-xl border text-[10px] font-medium inline-flex flex-col items-center justify-center gap-1 cursor-pointer ${
                     mobileOptionsOpen
                       ? 'bg-[#2F6F4E] border-[#2F6F4E] text-white'
                       : 'border-[#E4E7EC] dark:border-[#242B35] bg-white dark:bg-[#161B22] text-[#374151] dark:text-[#C9D1D9]'
@@ -1767,9 +1863,9 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
         {/* Mobile Slide-Up Move List Sheet */}
         {status === 'playing' && mobileMovesOpen && (
           <div className="lg:hidden fixed inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-40 animate-sheet-up">
-            <div className="rounded-2xl bg-white/98 dark:bg-[#161B22]/98 backdrop-blur-md border border-[#E4E7EC] dark:border-[#2A323E] shadow-[0_16px_44px_-12px_rgba(15,23,42,0.28)] dark:shadow-[0_18px_48px_-12px_rgba(0,0,0,0.75)] p-3.5 space-y-2.5">
-              <div className="w-10 h-1 rounded-full bg-[#D8DCE3] dark:bg-[#30363D] mx-auto -mt-1" />
-              <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#ECEEEB] dark:border-[#242B35]">
+            <div className="rounded-2xl bg-white/98 dark:bg-[#161B22]/98 backdrop-blur-md border border-[#E4E7EC] dark:border-[#2A323E] shadow-[0_16px_44px_-12px_rgba(15,23,42,0.28)] dark:shadow-[0_18px_48px_-12px_rgba(0,0,0,0.75)] p-4 flex flex-col gap-3">
+              <div className="w-10 h-1 rounded-full bg-[#D8DCE3] dark:bg-[#30363D] mx-auto" />
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#ECEEEB] dark:border-[#242B35]">
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-[#111827] dark:text-[#F0F3F7]">
                     Moves
@@ -1838,7 +1934,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                 )}
               </div>
 
-              <div className="grid grid-cols-4 gap-1.5 pt-1 border-t border-[#ECEEEB] dark:border-[#242B35]">
+              <div className="grid grid-cols-4 gap-2 pt-1 border-t border-[#ECEEEB] dark:border-[#242B35]">
                 <button
                   type="button"
                   onClick={() => setViewPly(0)}
@@ -1883,9 +1979,9 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
         {/* Mobile Floating Engine Aids / Options Sheet */}
         {status === 'playing' && mobileOptionsOpen && (
           <div className="lg:hidden fixed inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-40 animate-sheet-up">
-            <div className="rounded-2xl bg-white/98 dark:bg-[#161B22]/98 backdrop-blur-md border border-[#E4E7EC] dark:border-[#2A323E] shadow-[0_16px_44px_-12px_rgba(15,23,42,0.28)] dark:shadow-[0_18px_48px_-12px_rgba(0,0,0,0.75)] p-3.5 space-y-2">
+            <div className="rounded-2xl bg-white/98 dark:bg-[#161B22]/98 backdrop-blur-md border border-[#E4E7EC] dark:border-[#2A323E] shadow-[0_16px_44px_-12px_rgba(15,23,42,0.28)] dark:shadow-[0_18px_48px_-12px_rgba(0,0,0,0.75)] p-4 flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2 pb-1 border-b border-[#ECEEEB] dark:border-[#242B35]">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111827] dark:text-[#F0F3F7]">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#111827] dark:text-[#F0F3F7]">
                   <Cpu className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-emerald-400" />
                   <span>Options &amp; Engine Aids</span>
                 </div>
@@ -1936,7 +2032,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
         {/* Mobile Floating Game Over Pop-up */}
         {status === 'ended' && !gameOverDismissed && (
           <div className="lg:hidden fixed inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-40 animate-sheet-up">
-            <div className="max-h-[82dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white/98 dark:bg-[#161B22]/98 backdrop-blur-md border border-[#E4E7EC] dark:border-[#2A323E] shadow-[0_16px_44px_-12px_rgba(15,23,42,0.28)] dark:shadow-[0_18px_48px_-12px_rgba(0,0,0,0.75)] p-4 space-y-3">
+            <div className="max-h-[82dvh] overflow-y-auto overscroll-contain rounded-2xl bg-white/98 dark:bg-[#161B22]/98 backdrop-blur-md border border-[#E4E7EC] dark:border-[#2A323E] shadow-[0_16px_44px_-12px_rgba(15,23,42,0.28)] dark:shadow-[0_18px_48px_-12px_rgba(0,0,0,0.75)] p-4 flex flex-col gap-3">
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">
@@ -1957,16 +2053,16 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
               </div>
 
               {isReviewing ? (
-                <div className="space-y-1.5 rounded-xl bg-[#F6F7F5] dark:bg-[#0E1116] border border-[#E4E7EC] dark:border-[#242B35] p-3">
+                <div className="flex flex-col gap-2 rounded-xl bg-[#F6F7F5] dark:bg-[#0E1116] border border-[#E4E7EC] dark:border-[#242B35] p-3">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="inline-flex items-center gap-1.5 font-medium tabular-nums text-[#111827] dark:text-[#F0F3F7]">
+                    <span className="inline-flex items-center gap-2 font-medium tabular-nums text-[#111827] dark:text-[#F0F3F7]">
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2F6F4E] dark:text-emerald-400" />
                       Analyzing {reviewProgress.done}/{reviewProgress.total}...
                     </span>
                     <button
                       type="button"
                       onClick={handleCancelQuickAnalysis}
-                      className="inline-flex items-center gap-0.5 text-[11px] text-[#6B7280] hover:text-rose-600 cursor-pointer"
+                      className="inline-flex items-center gap-1 text-[11px] text-[#6B7280] hover:text-rose-600 cursor-pointer"
                     >
                       <X className="w-3 h-3" />
                       Cancel
@@ -2002,7 +2098,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                 <button
                   type="button"
                   onClick={handleStartGame}
-                  className="h-10 rounded-xl bg-[#2F6F4E] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="h-10 rounded-xl bg-[#2F6F4E] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   Play Again
@@ -2011,7 +2107,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                   <button
                     type="button"
                     onClick={handleOpenAnalysisTab}
-                    className="h-10 rounded-xl border border-[#D8DCE3] dark:border-[#2D3643] text-[#111827] dark:text-[#F0F3F7] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="h-10 rounded-xl border border-[#D8DCE3] dark:border-[#2D3643] text-[#111827] dark:text-[#F0F3F7] text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                     Analyze
@@ -2024,7 +2120,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                   <button
                     type="button"
                     onClick={handleQuickAnalysis}
-                    className="flex-1 h-10 rounded-xl border border-[#E4E7EC] dark:border-[#2A323E] text-xs font-medium text-[#374151] dark:text-[#C9D1D9] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="flex-1 h-10 rounded-xl border border-[#E4E7EC] dark:border-[#2A323E] text-xs font-medium text-[#374151] dark:text-[#C9D1D9] inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-emerald-400" />
                     {hasQuickReview ? 'Re-analyze Game' : 'Quick Analysis'}
@@ -2067,6 +2163,12 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
             customIncrement={customIncrement}
             autoFlipLocal={autoFlipLocal}
             liveAids={liveAids}
+            startPositionMode={startPositionMode}
+            customFenInput={customFenInput}
+            selectedOpeningPresetId={selectedOpeningPresetId}
+            onSetStartPositionMode={setStartPositionMode}
+            onSetCustomFenInput={setCustomFenInput}
+            onSetOpeningPresetId={setSelectedOpeningPresetId}
             onSetBotLevel={setBotLevel}
             onSetColorChoice={setColorChoice}
             onSetTimeCategory={setTimeCategory}
@@ -2084,7 +2186,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
         {status !== 'setup' && (
           <div className="flex flex-col">
             {/* Players & Clocks */}
-            <div className="px-4 py-3 border-b border-[#ECEEEB] dark:border-[#242B35] space-y-2">
+            <div className="px-4 py-3 border-b border-[#ECEEEB] dark:border-[#242B35] flex flex-col gap-2">
               {(() => {
                 const topSide: Side = orientation === 'w' ? 'b' : 'w';
                 const bottomSide: Side = orientation;
@@ -2111,7 +2213,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
 
               {/* Engine / Bot status line */}
               {mode === 'bot' && status === 'playing' && (
-                <div className="px-2.5 text-[11px] text-[#6B7280] dark:text-[#8B949E] flex items-center gap-1.5 min-h-[18px]">
+                <div className="px-3 text-[11px] text-[#6B7280] dark:text-[#8B949E] flex items-center gap-2 min-h-[18px]">
                   {engineError ? (
                     <div className="flex items-center justify-between gap-2 w-full">
                       <span className="text-rose-600 dark:text-rose-400 truncate">{engineError}</span>
@@ -2119,7 +2221,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                         <button
                           type="button"
                           onClick={handleRetryBotMove}
-                          className="shrink-0 px-2 py-0.5 rounded border border-rose-500/40 text-rose-600 dark:text-rose-300 hover:bg-rose-500/10 font-medium cursor-pointer"
+                          className="shrink-0 px-2 py-1 rounded border border-rose-500/40 text-rose-600 dark:text-rose-300 hover:bg-rose-500/10 font-medium cursor-pointer"
                         >
                           Retry
                         </button>
@@ -2142,25 +2244,25 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
               )}
 
               {drawNotice && (
-                <p className="px-2.5 text-[11px] text-amber-700 dark:text-amber-300">{drawNotice}</p>
+                <p className="px-3 text-[11px] text-amber-700 dark:text-amber-300">{drawNotice}</p>
               )}
               {drawOfferedBy && status === 'playing' && (
-                <div className="mx-1 px-2.5 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-2 text-xs">
+                <div className="mx-1 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-2 text-xs">
                   <span className="text-[#374151] dark:text-[#E6EDF3]">
                     {drawOfferedBy === 'w' ? 'White' : 'Black'} offered a draw
                   </span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => endGame('Draw by agreement', '1/2-1/2', 'draw')}
-                      className="px-2 py-0.5 rounded bg-[#2F6F4E] text-white text-[11px] font-medium cursor-pointer"
+                      className="px-2 py-1 rounded bg-[#2F6F4E] text-white text-[11px] font-medium cursor-pointer"
                     >
                       Accept
                     </button>
                     <button
                       type="button"
                       onClick={() => setDrawOfferedBy(null)}
-                      className="px-2 py-0.5 rounded border border-[#D8DCE3] dark:border-[#30363D] text-[11px] cursor-pointer"
+                      className="px-2 py-1 rounded border border-[#D8DCE3] dark:border-[#30363D] text-[11px] cursor-pointer"
                     >
                       Decline
                     </button>
@@ -2171,7 +2273,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
 
             {/* End-of-Game Summary & Quick Analysis */}
             {status === 'ended' && (
-              <div className="px-4 py-3.5 border-b border-[#ECEEEB] dark:border-[#242B35] space-y-3 bg-[#FAFBFA] dark:bg-[#12161C]">
+              <div className="px-4 py-4 border-b border-[#ECEEEB] dark:border-[#242B35] flex flex-col gap-3 bg-[#FAFBFA] dark:bg-[#12161C]">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">
@@ -2196,16 +2298,16 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                 </div>
 
                 {isReviewing ? (
-                  <div className="space-y-1.5">
+                  <div className="flex flex-col gap-2">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="inline-flex items-center gap-1.5 font-medium tabular-nums">
+                      <span className="inline-flex items-center gap-2 font-medium tabular-nums">
                         <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2F6F4E] dark:text-emerald-400" />
                         Analyzing {reviewProgress.done}/{reviewProgress.total}...
                       </span>
                       <button
                         type="button"
                         onClick={handleCancelQuickAnalysis}
-                        className="inline-flex items-center gap-0.5 text-[11px] text-[#6B7280] hover:text-rose-600 cursor-pointer"
+                        className="inline-flex items-center gap-1 text-[11px] text-[#6B7280] hover:text-rose-600 cursor-pointer"
                       >
                         <X className="w-3 h-3" />
                         Cancel
@@ -2237,12 +2339,12 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                   </p>
                 ) : null}
 
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-2 gap-2">
                   {history.length > 0 && !isReviewing && (
                     <button
                       type="button"
                       onClick={handleQuickAnalysis}
-                      className="h-9 px-3 rounded-lg bg-[#2F6F4E] hover:bg-[#275D41] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="h-9 px-3 rounded-lg bg-[#2F6F4E] hover:bg-[#275D41] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
                       {hasQuickReview ? 'Re-analyze' : 'Quick Analysis'}
@@ -2252,7 +2354,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                     <button
                       type="button"
                       onClick={handleOpenAnalysisTab}
-                      className="h-9 px-3 rounded-lg border border-[#D8DCE3] dark:border-[#2D3643] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="h-9 px-3 rounded-lg border border-[#D8DCE3] dark:border-[#2D3643] text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       Open in Analysis
@@ -2263,7 +2365,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                 <button
                   type="button"
                   onClick={handleStartGame}
-                  className="w-full h-8 rounded-lg border border-[#E4E7EC] dark:border-[#2A323E] text-xs font-medium text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="w-full h-8 rounded-lg border border-[#E4E7EC] dark:border-[#2A323E] text-xs font-medium text-[#374151] dark:text-[#C9D1D9] hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   Play Again
@@ -2273,9 +2375,9 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
 
             {/* Live Top 3 Engine Lines (when Engine aid is toggled on during play) */}
             {status === 'playing' && liveAids.engine && (
-              <div className="px-4 py-2.5 border-b border-[#ECEEEB] dark:border-[#242B35] space-y-1.5">
+              <div className="px-4 py-3 border-b border-[#ECEEEB] dark:border-[#242B35] flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#111827] dark:text-[#F0F3F7]">
+                  <div className="flex items-center gap-2 text-[11px] font-semibold text-[#111827] dark:text-[#F0F3F7]">
                     <Cpu className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-emerald-400 shrink-0" />
                     <span>Stockfish 19</span>
                   </div>
@@ -2294,7 +2396,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                   </span>
                 </div>
 
-                <div className="space-y-1 min-h-[76px]">
+                <div className="flex flex-col gap-1 min-h-[76px]">
                   {engineError ? (
                     <p className="text-xs text-rose-600 dark:text-rose-400 py-3 text-center">
                       {engineError}
@@ -2304,12 +2406,12 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                       Game finished
                     </p>
                   ) : !engineReady || isBotThinking ? (
-                    <div className="flex items-center justify-center gap-1.5 py-4 text-xs text-[#6B7280] dark:text-[#8B949E]">
+                    <div className="flex items-center justify-center gap-2 py-4 text-xs text-[#6B7280] dark:text-[#8B949E]">
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2F6F4E] dark:text-emerald-400" />
                       <span>{!engineReady ? 'Loading engine...' : 'Waiting for bot move...'}</span>
                     </div>
                   ) : engineLines.length === 0 ? (
-                    <div className="flex items-center justify-center gap-1.5 py-4 text-xs text-[#6B7280] dark:text-[#8B949E]">
+                    <div className="flex items-center justify-center gap-2 py-4 text-xs text-[#6B7280] dark:text-[#8B949E]">
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       <span>Calculating top 3 lines...</span>
                     </div>
@@ -2345,10 +2447,10 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                               ? `Play ${line.pvSan[0]}`
                               : undefined
                           }
-                          className="w-full flex items-center gap-2 px-1.5 py-1 rounded-md text-left hover:bg-[#F2F4F1] dark:hover:bg-[#1F2630] disabled:hover:bg-transparent transition-colors cursor-pointer disabled:cursor-default group"
+                          className="w-full flex items-center gap-2 px-2 py-1 rounded-md text-left hover:bg-[#F2F4F1] dark:hover:bg-[#1F2630] disabled:hover:bg-transparent transition-colors cursor-pointer disabled:cursor-default group"
                         >
                           <span
-                            className={`w-11 text-center py-0.5 rounded text-[11px] font-mono font-semibold tabular-nums shrink-0 ${
+                            className={`w-11 text-center py-1 rounded text-[11px] font-mono font-semibold tabular-nums shrink-0 ${
                               whiteLead
                                 ? 'bg-[#ECEEEB] text-[#111827] dark:bg-[#E6EDF3] dark:text-[#0E1116]'
                                 : 'bg-[#2A2D32] text-[#F3F4F1] dark:bg-[#0D1117] dark:text-[#E6EDF3] ring-1 ring-white/10'
@@ -2369,7 +2471,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
 
             {/* Move List */}
             <div className="px-4 py-3 border-b border-[#ECEEEB] dark:border-[#242B35]">
-              <div className="flex flex-col gap-0.5 mb-1.5">
+              <div className="flex flex-col gap-1 mb-1.5">
                 <div className="flex items-center justify-between gap-2 min-h-[18px]">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">
                     Moves
@@ -2408,14 +2510,14 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                       const bEntry = history[bIdx];
                       return (
                         <React.Fragment key={pairIdx}>
-                          <span className="text-[#8A92A0] dark:text-[#6E7681] py-0.5">
+                          <span className="text-[#8A92A0] dark:text-[#6E7681] py-1">
                             {pairIdx + 1}.
                           </span>
                           <button
                             ref={viewPly === wIdx + 1 ? activeMoveBtnRef : undefined}
                             type="button"
                             onClick={() => setViewPly(wIdx + 1)}
-                            className={`text-left px-1.5 py-0.5 rounded inline-flex items-center gap-1 cursor-pointer ${
+                            className={`text-left px-2 py-1 rounded inline-flex items-center gap-1 cursor-pointer ${
                               viewPly === wIdx + 1
                                 ? 'bg-[#2F6F4E] text-white font-semibold'
                                 : 'text-[#111827] dark:text-[#E6EDF3] hover:bg-[#ECEEEB] dark:hover:bg-[#242B35]'
@@ -2442,7 +2544,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                               ref={viewPly === bIdx + 1 ? activeMoveBtnRef : undefined}
                               type="button"
                               onClick={() => setViewPly(bIdx + 1)}
-                              className={`text-left px-1.5 py-0.5 rounded inline-flex items-center gap-1 cursor-pointer ${
+                              className={`text-left px-2 py-1 rounded inline-flex items-center gap-1 cursor-pointer ${
                                 viewPly === bIdx + 1
                                   ? 'bg-[#2F6F4E] text-white font-semibold'
                                   : 'text-[#111827] dark:text-[#E6EDF3] hover:bg-[#ECEEEB] dark:hover:bg-[#242B35]'
@@ -2476,8 +2578,8 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
             </div>
 
             {/* Scrubber & Controls */}
-            <div className="px-4 py-3 space-y-2.5">
-              <div className="grid grid-cols-4 gap-1.5">
+            <div className="px-4 py-3 flex flex-col gap-3">
+              <div className="grid grid-cols-4 gap-2">
                 <button
                   type="button"
                   onClick={() => setViewPly(0)}
@@ -2516,11 +2618,11 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                 </button>
               </div>
 
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-4 gap-2">
                 <button
                   type="button"
                   onClick={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
-                  className="h-8 px-1.5 rounded-lg text-[11px] font-medium border border-[#E4E7EC] dark:border-[#2A323E] inline-flex items-center justify-center gap-1 hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] cursor-pointer"
+                  className="h-8 px-2 rounded-lg text-[11px] font-medium border border-[#E4E7EC] dark:border-[#2A323E] inline-flex items-center justify-center gap-1 hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] cursor-pointer"
                 >
                   <RefreshCw className="w-3 h-3" />
                   Flip
@@ -2529,7 +2631,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                   type="button"
                   disabled={status !== 'playing' || history.length === 0 || endingPending}
                   onClick={handleTakeback}
-                  className="h-8 px-1.5 rounded-lg text-[11px] font-medium border border-[#E4E7EC] dark:border-[#2A323E] inline-flex items-center justify-center gap-1 hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] disabled:opacity-35 cursor-pointer"
+                  className="h-8 px-2 rounded-lg text-[11px] font-medium border border-[#E4E7EC] dark:border-[#2A323E] inline-flex items-center justify-center gap-1 hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] disabled:opacity-35 cursor-pointer"
                 >
                   <Undo2 className="w-3 h-3" />
                   Undo
@@ -2538,7 +2640,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                   type="button"
                   disabled={status !== 'playing' || endingPending}
                   onClick={handleDrawAction}
-                  className="h-8 px-1.5 rounded-lg text-[11px] font-medium border border-[#E4E7EC] dark:border-[#2A323E] inline-flex items-center justify-center gap-1 hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] disabled:opacity-35 cursor-pointer"
+                  className="h-8 px-2 rounded-lg text-[11px] font-medium border border-[#E4E7EC] dark:border-[#2A323E] inline-flex items-center justify-center gap-1 hover:bg-[#F3F4F2] dark:hover:bg-[#1F2630] disabled:opacity-35 cursor-pointer"
                 >
                   <Handshake className="w-3 h-3" />
                   Draw
@@ -2548,7 +2650,7 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                   disabled={status !== 'playing' || endingPending}
                   onClick={resignConfirm.trigger}
                   onBlur={resignConfirm.disarm}
-                  className={`h-8 px-1.5 rounded-lg text-[11px] font-medium border inline-flex items-center justify-center gap-1 disabled:opacity-35 cursor-pointer transition-colors ${
+                  className={`h-8 px-2 rounded-lg text-[11px] font-medium border inline-flex items-center justify-center gap-1 disabled:opacity-35 cursor-pointer transition-colors ${
                     resignConfirm.armed
                       ? 'bg-rose-600 border-rose-600 text-white'
                       : 'border-[#E4E7EC] dark:border-[#2A323E] text-rose-600 dark:text-rose-400 hover:bg-rose-500/10'
@@ -2572,8 +2674,8 @@ export const PlayWorkspace: React.FC<PlayWorkspaceProps> = React.memo(({
                       />
                     </div>
                   )}
-                  <div className="pt-2 border-t border-[#ECEEEB] dark:border-[#242B35] space-y-0.5">
-                    <div className="flex items-center gap-1.5 px-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">
+                  <div className="pt-2 border-t border-[#ECEEEB] dark:border-[#242B35] flex flex-col gap-1">
+                    <div className="flex items-center gap-2 px-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#8B949E]">
                       <Cpu className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-emerald-400 shrink-0" />
                       <span>Engine Aids</span>
                     </div>

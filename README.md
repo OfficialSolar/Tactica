@@ -6,7 +6,7 @@ A fast, 100% offline chess trainer with procedural puzzles, interactive lessons,
 [![Build Desktop App](https://github.com/OfficialSolar/Tactica/actions/workflows/build-desktop.yml/badge.svg)](https://github.com/OfficialSolar/Tactica/actions/workflows/build-desktop.yml)
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Web-2F6F4E)](https://github.com/OfficialSolar/Tactica/releases)
 
-![Tactica desktop](docs/screenshots/desktop.png?v=0.1.5)
+![Tactica desktop](docs/screenshots/desktop.png?v=0.1.7)
 
 <!-- Mobile screenshot will be added after mobile header polish:
 ![Tactica mobile](docs/screenshots/mobile.png)
@@ -14,10 +14,10 @@ A fast, 100% offline chess trainer with procedural puzzles, interactive lessons,
 
 ## Features
 
-- **Puzzles:** 147 procedural tactical motifs (Easy, Medium, Hard, and Adaptive Elo) including animated human blunder setups, advanced multi-move patterns, category filters (`Blunders`, `Advanced`, `Forks`, `Pins`, `Mates`, `Endgames`, `Saves`), daily goal & streak tracking, post-solve coaching blurbs, Puzzle Rush, Survival, Review/Saved/Missed decks, and move refutations ("See why").
-- **Play:** Local pass-and-play or vs. calibrated bots (Levels 1–25), clocks, premoves, optional live engine aids, and post-game quick analysis.
-- **Analyze:** Move tree with variations, PGN import/export, board editor, eval bar, and full game review with move classifications and accuracy graphs.
-- **Learn:** 25 guided tactics, checkmate, and endgame lessons plus 14 interactive opening lessons, spaced-repetition daily review, and vision/coordinate drills.
+- **Puzzles:** 147 procedural tactical motifs (Easy, Medium, Hard, and Adaptive Elo) including animated human blunder setups, advanced multi-move patterns, category filters (`Blunders`, `Advanced`, `Forks`, `Pins`, `Mates`, `Endgames`, `Saves`), daily goal & streak tracking, post-solve coaching blurbs, Puzzle Rush, Survival, `All` / `Saved` / `Missed` decks, and move refutations ("See why").
+- **Play:** Local pass-and-play or vs. calibrated bots (Levels 1–25), custom starting positions (`Standard`, `Custom FEN`, or `Opening` presets), clocks, premoves, optional live engine aids, and post-game quick analysis.
+- **Analyze:** Move tree with variations, offline ECO **Opening Explorer**, `Import` (`PGN`/`FEN`) & export, board editor, eval bar, **Play vs. Bot from here**, and full game review with move classifications and accuracy graphs.
+- **Learn:** 25 guided tactics, checkmate, and endgame lessons plus 26 interactive opening lessons (backed by a 282-line ECO opening book), spaced-repetition daily review, and vision/coordinate drills.
 - **Offline Desktop & PWA:** Runs offline with **Stockfish 19 Lite** (1.8 MB) bundled; **Stockfish 19 Full** (~95 MB) downloads once on demand and caches locally across updates (manageable under **Settings → Manage Engine Cache**). Built with **Tauri v2** for Windows (`.exe` / `.msi`, with branded dark slate NSIS installer/updater and signed in-app auto-updates) and macOS Apple Silicon (`.dmg`), plus PWA support on web and mobile.
 
 ## Download

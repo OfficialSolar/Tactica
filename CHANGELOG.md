@@ -4,6 +4,27 @@ All notable changes to Tactica are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.7] - 2026-12-30
+
+### Added
+- **Offline Opening Explorer (Analyze):** Collapsible book tree card with ECO codes, click-to-play SAN continuations, 4 unclipped rows, and clean bottom frequency bars.
+- **Expanded opening book & lessons:** Grew the offline opening book to **282 ECO-tagged lines (2,488 moves)** with **46 starting-position presets**, and added **12 new interactive opening lessons** (**26 total**, 13 White / 13 Black, 255 moves).
+- **Custom starting positions in Play vs. Bot:** Start from **Standard**, a validated **Custom FEN**, or any **Opening** preset, with custom-FEN-aware repetition checks, takebacks, Quick Review, and `[SetUp "1"]` / `[FEN]` PGN headers.
+- **`Play vs. Bot from here` handoff:** Launch a bot game straight from the current Analysis position (or via the Share menu in Puzzles and Analysis).
+- **Victory & checkmate animations:** Refined spring piece-glide and capture-ghost easing, plus an optional checkmate/victory celebration glow with a **Victory Animations** toggle in Settings (persisted and backed up).
+- **Active-tab reset:** Preserves `Play`, `Analyze`, and `Learn` state across tab switches; clicking the already-active tab resets it to its first view (`Puzzle` → Practice, `Learn` → Hub, `Analyze` → starting position). `Play` is intentionally skipped so misclicks never erase a game.
+- **Stockfish crash recovery & `Restart Engine`:** Added silent single auto-restart on runtime crashes, FEN validation, `postMessage` guards, readable worker error messages, and a manual **Restart Engine** button on error in Analyze.
+
+### Changed
+- **Warm Web Audio cues:** Replaced `correct`, `lessonPass`, `gameEnd`, `gameLose`, and `gameDraw` MP3s with smooth ADSR-synthesized Web Audio cues routed through category gains (no early cut-off, quieter lesson complete, non-scratchy loss/draw/resign sounds).
+- **Settings updater notice:** Removed clipped release notes in Settings and replaced them with a `"Visit OfficialSolar/Tactica for patch notes"` link to GitHub Releases.
+- **4px/8px spacing refactor:** Standardized spacing tokens, converted `space-y-*` stacks to parent-owned `flex flex-col gap-*`, and removed negative margins across core desktop components (mobile overhaul deferred to `v1.0`).
+- **Refreshed dark-mode previews:** Updated `docs/screenshots/desktop.png` and `docs/screenshots/social-preview.png`.
+
+### Fixed
+- **Premoves in Bot games:** Fixed `precomputedGrid !== undefined` → `!= null` in `src/utils/premoves.ts` so the first click/drag premove works when the queue is empty.
+- **Learn premature arrows & highlights:** Fixed `OpeningTrainer` rendering the upcoming move's arrow/red square early, and corrected a pre-existing invalid arrow in `op-sicilian-black` move #10 (`g6`).
+
 ## [0.1.6] - 2026-12-29
 
 ### Added

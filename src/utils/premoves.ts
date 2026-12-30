@@ -136,7 +136,7 @@ export function getPremovePseudoLegalTargets(
   precomputedGrid?: VirtualGrid | null
 ): Map<string, { isCapture: boolean }> {
   const targets = new Map<string, { isCapture: boolean }>();
-  const grid = precomputedGrid !== undefined ? precomputedGrid : computeVirtualGrid(fen, queue, side);
+  const grid = precomputedGrid != null ? precomputedGrid : computeVirtualGrid(fen, queue, side);
   const from = sqToCoords(fromSq);
   if (!grid || !from) return targets;
 
@@ -270,7 +270,7 @@ export function isPremovePromotionMove(
   toSq: string,
   precomputedGrid?: VirtualGrid | null
 ): boolean {
-  const grid = precomputedGrid !== undefined ? precomputedGrid : computeVirtualGrid(fen, queue, side);
+  const grid = precomputedGrid != null ? precomputedGrid : computeVirtualGrid(fen, queue, side);
   const from = sqToCoords(fromSq);
   const to = sqToCoords(toSq);
   if (!grid || !from || !to) return false;
